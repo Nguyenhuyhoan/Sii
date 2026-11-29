@@ -173,6 +173,7 @@ public final class Polyglot: ObservableObject {
         "Ứng dụng của tôi": [.en: "My Apps", .zh: "我的应用", .ja: "マイアプリ"],
 
         // --- NÚT BẤM CHUNG ---
+        "OK": [.en: "OK", .zh: "好", .ja: "OK"],
         "Xong": [.en: "Done", .zh: "完成", .ja: "完了"],
         "Hủy": [.en: "Cancel", .zh: "取消", .ja: "キャンセル"],
         "Huỷ": [.en: "Cancel", .zh: "取消", .ja: "キャンセル"],
@@ -458,10 +459,26 @@ extension UIViewController {
     }
 }
 
-// MARK: - 4. EXTENSION HỖ TRỢ GỌI TRỰC TIẾP TRÊN STRING
+// MARK: - 4. EXTENSION HỖ TRỢ GỌI TRỰC TIẾP TRÊN STRING & HÀM HỆ THỐNG GỐC
 public extension String {
     /// Trả về chuỗi đã được dịch sang ngôn ngữ hiện tại của ứng dụng
     var loc: String {
         return Polyglot.shared.t(self)
     }
+
+    /// Khôi phục hàm khởi tạo chuỗi có định dạng gốc của SideStore/AltStore
+    init(formatted: String, comment: String? = nil, _ args: String...) {
+        let formatString = Polyglot.shared.t(NSLocalizedString(formatted, comment: comment ?? ""))
+        self.init(format: formatString, arguments: args)
+    }
+}
+
+/// Khôi phục hàm dịch chuỗi hệ thống gốc của SideStore/AltStore (kết hợp Polyglot)
+public func systemLocalizedString(_ string: String) -> String {
+    let bundle = Bundle(for: UIApplication.self)
+    let localizedString = bundle.localizedString(forKey: string, value: "com.sidestore.SystemLocalizedStringNotFound", table: nil)
+    if localizedString == "com.sidestore.SystemLocalizedStringNotFound" {
+        return Polyglot.shared.t(NSLocalizedString(string, comment: ""))
+    }
+    return Polyglot.shared.t(localizedString)
 }

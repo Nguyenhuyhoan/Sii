@@ -1654,10 +1654,9 @@ extension SettingsViewController
         }
     }
 
-    // MARK: - 📦 GỘP TẤT CẢ CÁC MỤC CÀI ĐẶT THÀNH 1 MỤC DUY NHẤT CHUẨN GỐC (CÓ THÊM MỤC NGÔN NGỮ)
+    // MARK: - 📦 GỘP TẤT CẢ CÁC MỤC CÀI ĐẶT THÀNH 1 MỤC DUY NHẤT (NGÔN NGỮ NẰM DƯỚI NHẬT KÝ LỖI HỆ THỐNG)
     fileprivate enum UnifiedSettingsItem: CaseIterable
     {
-        case appLanguage
         case anisetteServers
         case pairingAndDevices
         case refreshAttempts
@@ -1665,11 +1664,11 @@ extension SettingsViewController
         case certificateManagement
         case userCustomizations
         case errorLog
+        case appLanguage
         case clearCache
 
         static var activeItems: [UnifiedSettingsItem] {
             return [
-                .appLanguage,
                 .anisetteServers,
                 .pairingAndDevices,
                 .refreshAttempts,
@@ -1677,6 +1676,7 @@ extension SettingsViewController
                 .certificateManagement,
                 .userCustomizations,
                 .errorLog,
+                .appLanguage,   // Nằm ngay dưới mục Nhật ký lỗi hệ thống
                 .clearCache
             ]
         }
@@ -1684,8 +1684,6 @@ extension SettingsViewController
         // Cấu hình Icon SF Symbols & Màu sắc riêng biệt cho từng mục
         var iconSpec: (symbol: String, color: UIColor, showChevron: Bool) {
             switch self {
-            case .appLanguage:
-                return ("globe", CSSTheme.blue, true)
             case .anisetteServers:
                 return ("server.rack", CSSTheme.blue, true)
             case .pairingAndDevices:
@@ -1700,17 +1698,16 @@ extension SettingsViewController
                 return ("paintbrush.pointed.fill", CSSTheme.indigo, true)
             case .errorLog:
                 return ("doc.text.magnifyingglass", CSSTheme.teal, true)
+            case .appLanguage:
+                return ("globe", CSSTheme.blue, true)
             case .clearCache:
                 return ("trash.fill", CSSTheme.magenta, false)
             }
         }
 
-        // Ánh xạ chính xác về IndexPath gốc trên Storyboard để giữ nguyên UI và Segue
+        // Mỗi mục có 1 IndexPath gốc RIÊNG BIỆT (1-1) trên Storyboard để UITableView KHÔNG BAO GIỜ dùng chung 1 instance UITableViewCell
         var originalIndexPath: IndexPath {
             switch self {
-            case .appLanguage:
-                // Mượn mẫu cell tĩnh chuẩn từ dòng anisetteServers trên Storyboard, chặn segue và mở Sheet Ngôn ngữ
-                return IndexPath(row: AdvancedSettingsRow.anisetteServers.rawValue, section: Section.advancedSettings.rawValue)
             case .anisetteServers:
                 return IndexPath(row: AdvancedSettingsRow.anisetteServers.rawValue, section: Section.advancedSettings.rawValue)
             case .pairingAndDevices:
@@ -1725,6 +1722,9 @@ extension SettingsViewController
                 return IndexPath(row: AdvancedSettingsRow.userCustomizations.rawValue, section: Section.advancedSettings.rawValue)
             case .errorLog:
                 return IndexPath(row: TechyThingsRow.errorLog.rawValue, section: Section.techyThings.rawValue)
+            case .appLanguage:
+                // Dùng riêng cell tĩnh connectionConfig (hoàn toàn chưa được mục nào khác sử dụng) để có 1 instance InsetGroupTableViewCell độc lập 100%
+                return IndexPath(row: AdvancedSettingsRow.connectionConfig.rawValue, section: Section.advancedSettings.rawValue)
             case .clearCache:
                 return IndexPath(row: TechyThingsRow.clearCache.rawValue, section: Section.techyThings.rawValue)
             }
@@ -1807,7 +1807,8 @@ final class SettingsViewController: UITableViewController
     @objc private func handleAppLanguageDidChange(_ notification: Notification) {
         guard self.isViewLoaded else { return }
         self.refreshLocalizedStaticViews()
-        self.update()
+        self.tableView.reloadData()
+        self.restoreVisibleCellsWhiteBackground()
     }
 
     private func refreshLocalizedStaticViews() {
@@ -1956,7 +1957,7 @@ final class SettingsViewController: UITableViewController
     }
 
     override func shouldPerformSegue(withIdentifier identifier: String, sender: Any?) -> Bool {
-        if identifier == "anisetteServers" || identifier == "pairingFileManagement" {
+        if identifier == "anisetteServers" || identifier == "pairingFileManagement" || identifier == "connectionConfig" {
             return false
         }
         return super.shouldPerformSegue(withIdentifier: identifier, sender: sender)
@@ -2576,9 +2577,12 @@ private extension SettingsViewController {
         translateAndStyleLabelsInside(view: cell.contentView, section: section, row: indexPath.row)
     }
 
+    // Duyệt theo indexPathsForVisibleRows để luôn khớp chính xác 100% với vị trí hàng đang hiển thị
     private func restoreVisibleCellsWhiteBackground() {
-        for cell in self.tableView.visibleCells {
-            guard let indexPath = self.tableView.indexPath(for: cell) else { continue }
+        guard self.isViewLoaded else { return }
+        let visibleIndexPaths = self.tableView.indexPathsForVisibleRows ?? []
+        for indexPath in visibleIndexPaths {
+            guard let cell = self.tableView.cellForRow(at: indexPath) else { continue }
             let section = Section.allCases[indexPath.section]
             if section == .account && indexPath.row == 3 { continue }
             let totalRows = self.tableView(self.tableView, numberOfRowsInSection: indexPath.section)
@@ -2639,8 +2643,6 @@ private extension SettingsViewController {
     // Lấy tên chuẩn theo ngôn ngữ cho từng mục trong UnifiedSettingsItem
     private func localizedTitle(for item: UnifiedSettingsItem) -> String {
         switch item {
-        case .appLanguage:
-            return L("Ngôn ngữ", "Language", "语言")
         case .anisetteServers:
             return L("Máy chủ Anisette", "Anisette Servers", "Anisette 服务器")
         case .pairingAndDevices:
@@ -2655,6 +2657,8 @@ private extension SettingsViewController {
             return L("Tùy chỉnh giao diện & người dùng", "User & UI Customizations", "界面与用户自定义")
         case .errorLog:
             return L("Nhật ký lỗi hệ thống", "System Error Log", "系统错误日志")
+        case .appLanguage:
+            return L("Ngôn ngữ", "Language", "语言")
         case .clearCache:
             return L("Xóa bộ nhớ đệm (Cache)", "Clear App Cache", "清除应用缓存 (Cache)")
         }
@@ -3066,9 +3070,9 @@ private extension SettingsViewController
                 )
             } else {
                 settingsHeaderFooterView.secondaryLabel.text = L(
-                    "Quản lý ngôn ngữ hiển thị, máy chủ Anisette, tệp Pairing & thiết bị ghép nối, cấu hình chứng chỉ, tùy chỉnh giao diện và dọn dẹp bộ nhớ đệm để tối ưu hóa hiệu suất hoạt động của SideStore.",
-                    "Manage display language, Anisette servers, pairing files & devices, certificates, UI customizations, and clear cache to optimize SideStore performance.",
-                    "管理显示语言、Anisette 服务器、配对文件与设备、证书配置、界面自定义以及清理缓存，以优化 SideStore 运行性能。"
+                    "Quản lý máy chủ Anisette, tệp Pairing & thiết bị ghép nối, cấu hình chứng chỉ, tùy chỉnh giao diện, ngôn ngữ hiển thị và dọn dẹp bộ nhớ đệm để tối ưu hóa hiệu suất hoạt động của SideStore.",
+                    "Manage Anisette servers, pairing files & devices, certificates, UI customizations, display language, and clear cache to optimize SideStore performance.",
+                    "管理 Anisette 服务器、配对文件与设备、证书配置、界面自定义、显示语言以及清理缓存，以优化 SideStore 运行性能。"
                 )
             }
             
@@ -3692,9 +3696,6 @@ extension SettingsViewController
             let item = activeItems[indexPath.row]
             
             switch item {
-            case .appLanguage:
-                self.presentLanguageSheet()
-
             case .anisetteServers:
                 self.presentAnisetteSheet()
                 
@@ -3706,6 +3707,9 @@ extension SettingsViewController
 
             case .errorLog:
                 self.performSegue(withIdentifier: "showErrorLog", sender: nil)
+
+            case .appLanguage:
+                self.presentLanguageSheet()
                 
             case .refreshSideJITServer:
                 let vc = UIHostingController(rootView: SideJITServerConfigView())

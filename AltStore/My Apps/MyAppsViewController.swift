@@ -21,20 +21,25 @@ import Nuke
 
 private let maximumCollapsedUpdatesCount = 2
 
-// MARK: - 🌍 HỆ THỐNG ĐA NGÔN NGỮ (VI / EN / ZH) ĐỒNG BỘ VỚI TAB CÀI ĐẶT
+// MARK: - 🌍 HỆ THỐNG ĐA NGÔN NGỮ (VI / EN / ZH) ĐỒNG BỘ 2 CHIỀU VỚI TAB CÀI ĐẶT
 private enum MyAppsLang: String, CaseIterable {
     case vi = "vi"
     case en = "en"
     case zh = "zh"
     
     static let storageKey = "SideStore.AppLanguage"
+    static let fallbackKeys = ["SideStore.AppLanguage", "AppLanguage", "SelectedLanguage", "SideStore.Language"]
     static let didChangeNotification = Notification.Name("SideStoreLanguageDidChangeNotification")
+    static let settingsChangedNotification = Notification.Name("AppLanguageDidChangeNotification")
     
     static var current: MyAppsLang {
         get {
-            if let saved = UserDefaults.standard.string(forKey: storageKey),
-               let lang = MyAppsLang(rawValue: saved) {
-                return lang
+            for key in fallbackKeys {
+                if let saved = UserDefaults.standard.string(forKey: key)?.lowercased() {
+                    if saved.hasPrefix("vi") { return .vi }
+                    if saved.hasPrefix("en") { return .en }
+                    if saved.hasPrefix("zh") { return .zh }
+                }
             }
             let preferred = Locale.preferredLanguages.first?.lowercased() ?? "vi"
             if preferred.hasPrefix("zh") { return .zh }
@@ -42,9 +47,14 @@ private enum MyAppsLang: String, CaseIterable {
             return .vi
         }
         set {
-            guard current != newValue else { return }
-            UserDefaults.standard.set(newValue.rawValue, forKey: storageKey)
-            NotificationCenter.default.post(name: didChangeNotification, object: newValue)
+            let oldLang = current
+            for key in fallbackKeys {
+                UserDefaults.standard.set(newValue.rawValue, forKey: key)
+            }
+            UserDefaults.standard.synchronize()
+            guard oldLang != newValue else { return }
+            NotificationCenter.default.post(name: didChangeNotification, object: newValue.rawValue)
+            NotificationCenter.default.post(name: settingsChangedNotification, object: newValue.rawValue)
         }
     }
     
@@ -63,14 +73,14 @@ private enum MyAppsLang: String, CaseIterable {
         case .zh: return "🇨🇳 中文简体 (Tiếng Trung)"
         }
     }
-}
-
-@inline(__always)
-private func L(_ vi: String, _ en: String, _ zh: String) -> String {
-    switch MyAppsLang.current {
-    case .vi: return vi
-    case .en: return en
-    case .zh: return zh
+    
+    @inline(__always)
+    static func tr(_ vi: String, _ en: String, _ zh: String) -> String {
+        switch current {
+        case .vi: return vi
+        case .en: return en
+        case .zh: return zh
+        }
     }
 }
 
@@ -136,6 +146,17 @@ extension MyAppsViewController
         case updates
         case activeApps
         case inactiveApps
+    }
+    
+    // Đóng gói hàm dịch L bên trong scope của MyAppsViewController để tránh lỗi "invalid redeclaration of 'L'" khi build IPA
+    @inline(__always)
+    fileprivate func L(_ vi: String, _ en: String, _ zh: String) -> String {
+        return MyAppsLang.tr(vi, en, zh)
+    }
+    
+    @inline(__always)
+    fileprivate static func L(_ vi: String, _ en: String, _ zh: String) -> String {
+        return MyAppsLang.tr(vi, en, zh)
     }
 }
 
@@ -227,6 +248,7 @@ class MyAppsViewController: UICollectionViewController
         NotificationCenter.default.addObserver(self, selector: #selector(MyAppsViewController.importApp(_:)), name: AppDelegate.importAppDeepLinkNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(MyAppsViewController.appIDsViewControllerDidDismiss(_:)), name: AppIDsViewController.didDismissNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(MyAppsViewController.handleLanguageChangedNotification(_:)), name: MyAppsLang.didChangeNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(MyAppsViewController.handleLanguageChangedNotification(_:)), name: MyAppsLang.settingsChangedNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(MyAppsViewController.handleUserDefaultsChanged(_:)), name: UserDefaults.didChangeNotification, object: nil)
     }
     
@@ -328,11 +350,12 @@ class MyAppsViewController: UICollectionViewController
         super.viewWillAppear(animated)
         self.navigationController?.setNavigationBarHidden(true, animated: animated)
         
-        // Kiểm tra và đồng bộ lại ngôn ngữ nếu người dùng vừa đổi ở Tab Cài đặt
+        // Kiểm tra và đồng bộ lại ngôn ngữ ngay lập tức nếu người dùng vừa đổi ở Tab Cài đặt
         if self.lastAppliedLanguage != MyAppsLang.current {
             self.refreshLocalizedUI()
         } else {
             self.localizeAllTabBarItems()
+            self.updateHeroLocalizedTexts()
         }
         
         // Chỉ bật luồng lắng nghe chấm trạng thái khi mở tab Ứng dụng
@@ -671,8 +694,9 @@ private extension MyAppsViewController {
         for lang in MyAppsLang.allCases {
             let isCurrent = (lang == MyAppsLang.current)
             let title = isCurrent ? "✓ \(lang.displayName)" : lang.displayName
-            let action = UIAlertAction(title: title, style: .default) { _ in
+            let action = UIAlertAction(title: title, style: .default) { [weak self] _ in
                 MyAppsLang.current = lang
+                self?.refreshLocalizedUI()
             }
             alert.addAction(action)
         }
@@ -824,7 +848,7 @@ private extension MyAppsViewController {
         lcBtn.backgroundColor = CSSTheme.white.withAlphaComponent(0.24)
         lcBtn.layer.cornerRadius = 14
         lcBtn.layer.borderWidth = 1.0
-        lcBtn.layer.borderColor = CSSTheme.white.withAlphaComponent(0.55).cgColor
+        lcBtn.layer.borderColor = UIColor.white.withAlphaComponent(0.55).cgColor
         lcBtn.layer.shadowColor = UIColor.black.cgColor
         lcBtn.layer.shadowOffset = CGSize(width: 0, height: 2)
         lcBtn.layer.shadowRadius = 4
@@ -845,7 +869,7 @@ private extension MyAppsViewController {
         doctorBtn.backgroundColor = CSSTheme.white.withAlphaComponent(0.20)
         doctorBtn.layer.cornerRadius = 13.5
         doctorBtn.layer.borderWidth = 1.0
-        doctorBtn.layer.borderColor = CSSTheme.white.withAlphaComponent(0.48).cgColor
+        doctorBtn.layer.borderColor = UIColor.white.withAlphaComponent(0.48).cgColor
         doctorBtn.contentEdgeInsets = UIEdgeInsets(top: 5, left: 10, bottom: 5, right: 10)
         doctorBtn.addTarget(self, action: #selector(openSystemDiagnostic(_:)), for: .touchUpInside)
         self.heroDoctorButton = doctorBtn
@@ -991,8 +1015,8 @@ private extension MyAppsViewController {
             UIApplication.shared.open(lcURL, options: [:]) { [weak self] success in
                 if !success, let self = self {
                     ToastView(
-                        text: L("Không tìm thấy LiveContainer", "LiveContainer Not Found", "未找到 LiveContainer"),
-                        detailText: L("Bản cài đặt này chưa được gộp hoặc chưa cài đặt LiveContainer.", "This build is not merged with LiveContainer or LiveContainer is not installed.", "当前安装包未集成或未安装 LiveContainer。")
+                        text: self.L("Không tìm thấy LiveContainer", "LiveContainer Not Found", "未找到 LiveContainer"),
+                        detailText: self.L("Bản cài đặt này chưa được gộp hoặc chưa cài đặt LiveContainer.", "This build is not merged with LiveContainer or LiveContainer is not installed.", "当前安装包未集成或未安装 LiveContainer。")
                     ).show(in: self)
                 }
             }
@@ -1584,7 +1608,7 @@ private extension MyAppsViewController
             cell.tintColor = CSSTheme.blue
             cell.versionDescriptionTextView.maximumNumberOfLines = 3
             cell.versionDescriptionTextView.text = latestSupportedVersion.localizedDescription
-                ?? L("Không có mô tả chi tiết cho bản cập nhật này.", "No release notes available for this update.", "此更新暂无详细说明。")
+                ?? self.L("Không có mô tả chi tiết cho bản cập nhật này.", "No release notes available for this update.", "此更新暂无详细说明。")
             
             // Lấy Bundle ID thực tế sau khi ký và đã loại bỏ hậu tố Team ID của Apple
             let signedCleanID = self.cleanSignedBundleID(for: installedApp)
@@ -1597,7 +1621,7 @@ private extension MyAppsViewController
             
             cell.bannerView.button.isIndicatingActivity = false
             cell.bannerView.configure(for: app, action: .update)
-            cell.bannerView.button.setTitle(L("CẬP NHẬT", "UPDATE", "更新"), for: .normal)
+            cell.bannerView.button.setTitle(self.L("CẬP NHẬT", "UPDATE", "更新"), for: .normal)
             
             var versionText = latestSupportedVersion.localizedVersion
 
@@ -1608,14 +1632,14 @@ private extension MyAppsViewController
                 versionText = SemanticVersion(version.major, version.minor, version.patch, version.preRelease).description
             }
             
-            let versionLine = String(format: L("Phiên bản %@", "Version %@", "版本 %@"), versionText)
+            let versionLine = String(format: self.L("Phiên bản %@", "Version %@", "版本 %@"), versionText)
             self.applyAppSubtitleWithBundleID(on: cell.bannerView, bundleID: signedCleanID, primarySubtitle: versionLine)
 
             let appName: String
             
             if ReleaseTrackType.betaTracks.contains(latestSupportedVersion.channel)
             {
-                appName = String(format: L("%@ (Thử nghiệm)", "%@ (Beta)", "%@ (测试版)"), app.name)
+                appName = String(format: self.L("%@ (Thử nghiệm)", "%@ (Beta)", "%@ (测试版)"), app.name)
             }
             else
             {
@@ -1624,14 +1648,14 @@ private extension MyAppsViewController
             
             let versionDate = Date().relativeDateString(since: latestSupportedVersion.date)
             cell.bannerView.accessibilityLabel = String(
-                format: L("Bản cập nhật %@ %@. Phát hành vào %@.", "%@ %@ update. Released %@.", "%@ %@ 更新。发布于 %@。"),
+                format: self.L("Bản cập nhật %@ %@. Phát hành vào %@.", "%@ %@ update. Released %@.", "%@ %@ 更新。发布于 %@。"),
                 appName,
                 latestSupportedVersion.localizedVersion,
                 versionDate
             )
             
             cell.bannerView.button.addTarget(self, action: #selector(MyAppsViewController.updateApp(_:)), for: .primaryActionTriggered)
-            cell.bannerView.button.accessibilityLabel = String(format: L("Cập nhật %@", "Update %@", "更新 %@"), installedApp.name)
+            cell.bannerView.button.accessibilityLabel = String(format: self.L("Cập nhật %@", "Update %@", "更新 %@"), installedApp.name)
             
             if self.expandedAppUpdates.contains(app.bundleIdentifier)
             {
@@ -1727,12 +1751,12 @@ private extension MyAppsViewController
             let currentDate = Date()
             let isExpired = currentDate > installedApp.expirationDate
             cell.bannerView.buttonLabel.isHidden = isExpired || installedApp.certificateStatus == .revoked
-            cell.bannerView.buttonLabel.text = L("Hết hạn sau", "Expires in", "剩余时间")
+            cell.bannerView.buttonLabel.text = self.L("Hết hạn sau", "Expires in", "剩余时间")
             
             cell.bannerView.button.removeTarget(self, action: nil, for: .primaryActionTriggered)
             cell.bannerView.button.addTarget(self, action: #selector(MyAppsViewController.refreshApp(_:)), for: .primaryActionTriggered)
             
-            cell.bannerView.button.accessibilityLabel = String(format: L("Làm mới %@", "Refresh %@", "续期 %@"), installedApp.name)
+            cell.bannerView.button.accessibilityLabel = String(format: self.L("Làm mới %@", "Refresh %@", "续期 %@"), installedApp.name)
             
             if let storeApp = installedApp.storeApp, storeApp.isPledgeRequired, !storeApp.isPledged
             {
@@ -1811,7 +1835,7 @@ private extension MyAppsViewController
             cell.deactivateBadge?.transform = CGAffineTransform.identity.scaledBy(x: 0.5, y: 0.5)
             
             cell.bannerView.button.isIndicatingActivity = false
-            cell.bannerView.configure(for: installedApp, action: .custom(L("KÍCH HOẠT", "ACTIVATE", "激活")))
+            cell.bannerView.configure(for: installedApp, action: .custom(self.L("KÍCH HOẠT", "ACTIVATE", "激活")))
             
             // Gắn Bundle ID thực tế (đã loại bỏ hậu tố Team ID) ngay dưới tên ứng dụng không hoạt động
             let defaultDeveloperSubtitle = cell.bannerView.subtitleLabel.text
@@ -1820,7 +1844,7 @@ private extension MyAppsViewController
             cell.bannerView.button.tintColor = CSSTheme.blue
             cell.bannerView.button.removeTarget(self, action: nil, for: .primaryActionTriggered)
             cell.bannerView.button.addTarget(self, action: #selector(MyAppsViewController.activateApp(_:)), for: .primaryActionTriggered)
-            cell.bannerView.button.accessibilityLabel = String(format: L("Kích hoạt %@", "Activate %@", "激活 %@"), installedApp.name)
+            cell.bannerView.button.accessibilityLabel = String(format: self.L("Kích hoạt %@", "Activate %@", "激活 %@"), installedApp.name)
             
             if let storeApp = installedApp.storeApp, storeApp.isPledgeRequired, !storeApp.isPledged
             {
@@ -1987,12 +2011,12 @@ private extension MyAppsViewController
                     
                     if failures.count == 1
                     {
-                        localizedText = L("Không thể làm mới 1 ứng dụng.", "Failed to refresh 1 app.", "无法续期 1 个应用。")
+                        localizedText = self.L("Không thể làm mới 1 ứng dụng.", "Failed to refresh 1 app.", "无法续期 1 个应用。")
                     }
                     else
                     {
                         localizedText = String(
-                            format: L("Không thể làm mới %@ ứng dụng.", "Failed to refresh %@ apps.", "无法续期 %@ 个应用。"),
+                            format: self.L("Không thể làm mới %@ ứng dụng.", "Failed to refresh %@ apps.", "无法续期 %@ 个应用。"),
                             NSNumber(value: failures.count)
                         )
                     }
@@ -2120,7 +2144,7 @@ private extension MyAppsViewController
             self.isRefreshingAllApps = true
             if let activeAppsHeader = self.collectionView.supplementaryView(forElementKind: UICollectionView.elementKindSectionHeader, at: IndexPath(item: 0, section: Section.activeApps.rawValue)) as? InstalledAppsCollectionHeaderView {
                 activeAppsHeader.button.isIndicatingActivity = true
-                activeAppsHeader.button.accessibilityLabel = L("Đang làm mới", "Refreshing", "正在续期")
+                activeAppsHeader.button.accessibilityLabel = self.L("Đang làm mới", "Refreshing", "正在续期")
             }
             self.reconfigureVisibleCells()
             
@@ -2705,10 +2729,11 @@ private extension MyAppsViewController
         
         let cancelAction = UIAlertAction(title: L("Hủy", "Cancel", "取消"), style: .cancel, handler: nil)
         
-        let actionTitleForState: (Bool) -> String = { isChecked in
-            isChecked
-                ? L("Xóa hoàn toàn", "Delete Completely", "彻底删除")
-                : L("Gỡ khỏi danh sách", "Remove from List", "从列表中移除")
+        let actionTitleForState: (Bool) -> String = { [weak self] isChecked in
+            guard let self else { return "" }
+            return isChecked
+                ? self.L("Xóa hoàn toàn", "Delete Completely", "彻底删除")
+                : self.L("Gỡ khỏi danh sách", "Remove from List", "从列表中移除")
         }
         
         let confirmAction = UIAlertAction(title: actionTitleForState(contentVC.isChecked), style: .destructive) { [weak self] _ in
@@ -2814,17 +2839,17 @@ private extension MyAppsViewController
     {
         debugLog("[UI] User clicked 'Back Up' for app: \(installedApp.bundleIdentifier)")
         Task { @MainActor in
-            let title = L("Bắt đầu sao lưu?", "Start Backup?", "开始备份？")
-            let message = L(
+            let title = self.L("Bắt đầu sao lưu?", "Start Backup?", "开始备份？")
+            let message = self.L(
                 "Thao tác này sẽ ghi đè lên bản sao lưu trước đó. Vui lòng giữ SideStore luôn mở cho đến khi quá trình sao lưu hoàn tất.",
                 "This will overwrite any previous backup. Please keep SideStore open until the backup is complete.",
                 "此操作将覆盖之前的备份。请在备份完成前保持 SideStore 处于打开状态。"
             )
 
             let alertController = UIAlertController(title: title, message: message, preferredStyle: .actionSheet)
-            alertController.addAction(UIAlertAction(title: L("Hủy", "Cancel", "取消"), style: .cancel))
+            alertController.addAction(UIAlertAction(title: self.L("Hủy", "Cancel", "取消"), style: .cancel))
             
-            let actionTitle = String(format: L("Sao lưu %@", "Back Up %@", "备份 %@"), installedApp.name)
+            let actionTitle = String(format: self.L("Sao lưu %@", "Back Up %@", "备份 %@"), installedApp.name)
             alertController.addAction(UIAlertAction(title: actionTitle, style: .default, handler: { (action) in
                 debugLog("[UI] User confirmed backup dialog for app: \(installedApp.bundleIdentifier). Triggering AppManager.shared.backup.")
                 AppManager.shared.backup(installedApp, presentingViewController: self) { (result) in
@@ -2862,7 +2887,8 @@ private extension MyAppsViewController
     }
     
     func importBackup(for installedApp: InstalledApp, isZip: Bool = false){
-        ImportExport.importBackup(presentingViewController: self, for: installedApp, isZip: isZip) { result in
+        ImportExport.importBackup(presentingViewController: self, for: installedApp, isZip: isZip) { [weak self] result in
+            guard let self else { return }
             var toast: ToastView
             switch(result){
             case .failure(let error):
@@ -2870,8 +2896,8 @@ private extension MyAppsViewController
                 break
             case .success:
                 toast = ToastView(
-                    text: String(format: L("Đã nhập bản sao lưu cho %@", "Imported backup for %@", "已导入 %@ 的备份"), installedApp.name),
-                    detailText: L(
+                    text: String(format: self.L("Đã nhập bản sao lưu cho %@", "Imported backup for %@", "已导入 %@ 的备份"), installedApp.name),
+                    detailText: self.L(
                         "Sử dụng tùy chọn 'Khôi phục bản sao lưu' để nạp dữ liệu vừa nhập vào ứng dụng.",
                         "Use the 'Restore Backup' option to load the imported data into the app.",
                         "请使用“恢复备份”选项将导入的数据加载到应用中。"
@@ -2908,7 +2934,7 @@ private extension MyAppsViewController
     {
         Task { @MainActor in
             let message = String(
-                format: L(
+                format: self.L(
                     "Thao tác này sẽ thay thế toàn bộ dữ liệu hiện tại trong ứng dụng %@.",
                     "This will replace all current data in %@ with the backup.",
                     "此操作将使用备份替换 %@ 中的所有当前数据。"
@@ -2916,12 +2942,12 @@ private extension MyAppsViewController
                 installedApp.name
             )
             let alertController = UIAlertController(
-                title: L("Bạn có chắc chắn muốn khôi phục bản sao lưu này không?", "Are you sure you want to restore this backup?", "确定要恢复此备份吗？"),
+                title: self.L("Bạn có chắc chắn muốn khôi phục bản sao lưu này không?", "Are you sure you want to restore this backup?", "确定要恢复此备份吗？"),
                 message: message,
                 preferredStyle: .actionSheet
             )
-            alertController.addAction(UIAlertAction(title: L("Hủy", "Cancel", "取消"), style: .cancel))
-            alertController.addAction(UIAlertAction(title: L("Khôi phục bản sao lưu", "Restore Backup", "恢复备份"), style: .destructive, handler: { (action) in
+            alertController.addAction(UIAlertAction(title: self.L("Hủy", "Cancel", "取消"), style: .cancel))
+            alertController.addAction(UIAlertAction(title: self.L("Khôi phục bản sao lưu", "Restore Backup", "恢复备份"), style: .destructive, handler: { (action) in
                 AppManager.shared.restore(installedApp, presentingViewController: self) { (result) in
                     do
                     {
@@ -3199,7 +3225,7 @@ private extension MyAppsViewController
             {
                 debugLog("\(error)")
                 await MainActor.run {
-                    let toastView = ToastView(error: error.withLocalizedTitle(L("Không thể kiểm tra cập nhật", "Unable to Check for Updates", "无法检查更新")))
+                    let toastView = ToastView(error: error.withLocalizedTitle(Self.L("Không thể kiểm tra cập nhật", "Unable to Check for Updates", "无法检查更新")))
                     toastView.addTarget(nil, action: #selector(TabBarController.presentSources), for: .touchUpInside)
                     toastView.show(in: self)
                 }
@@ -3289,16 +3315,16 @@ extension MyAppsViewController
                 
                 if UserDefaults.standard.activeAppsLimit == nil || UserDefaults.standard.isAppLimitDisabled
                 {
-                    headerView.textLabel.text = L("ĐÃ CÀI ĐẶT", "INSTALLED", "已安装")
+                    headerView.textLabel.text = self.L("ĐÃ CÀI ĐẶT", "INSTALLED", "已安装")
                 }
                 else
                 {
-                    headerView.textLabel.text = L("ĐANG HOẠT ĐỘNG", "ACTIVE", "已激活")
+                    headerView.textLabel.text = self.L("ĐANG HOẠT ĐỘNG", "ACTIVE", "已激活")
                 }
                 
                 headerView.button.isIndicatingActivity = false
                 headerView.button.activityIndicatorView.color = CSSTheme.blue
-                headerView.button.setTitle(L("  Làm mới tất cả  ", "  Refresh All  ", "  全部续期  "), for: .normal)
+                headerView.button.setTitle(self.L("  Làm mới tất cả  ", "  Refresh All  ", "  全部续期  "), for: .normal)
                 headerView.button.setTitleColor(CSSTheme.blue, for: .normal)
                 headerView.button.titleLabel?.font = UIFont.systemFont(ofSize: 12.5, weight: .bold)
                 headerView.button.backgroundColor = CSSTheme.pillBg
@@ -3314,7 +3340,7 @@ extension MyAppsViewController
                 if self.isRefreshingAllApps
                 {
                     headerView.button.isIndicatingActivity = true
-                    headerView.button.accessibilityLabel = L("Đang làm mới", "Refreshing", "正在续期")
+                    headerView.button.accessibilityLabel = self.L("Đang làm mới", "Refreshing", "正在续期")
                     headerView.button.accessibilityTraits.remove(.notEnabled)
                 }
                 else
@@ -3333,7 +3359,7 @@ extension MyAppsViewController
                 headerView.layoutMargins.left = self.view.layoutMargins.left
                 headerView.layoutMargins.right = self.view.layoutMargins.right
                 
-                headerView.textLabel.text = L("KHÔNG HOẠT ĐỘNG", "INACTIVE", "未激活")
+                headerView.textLabel.text = self.L("KHÔNG HOẠT ĐỘNG", "INACTIVE", "未激活")
                 self.styleSectionHeader(headerView, showDoctorShortcut: false)
                 
                 headerView.button.setTitle(nil, for: .normal)
@@ -3370,7 +3396,7 @@ extension MyAppsViewController
                     let remainingAppIDs = max(0, maximumAppIDCount - registeredAppIDs)
                     
                     footerView.textLabel.text = String(
-                        format: L("Còn lại %@ App ID khả dụng", "%@ App IDs Remaining", "剩余 %@ 个可用 App ID"),
+                        format: self.L("Còn lại %@ App ID khả dụng", "%@ App IDs Remaining", "剩余 %@ 个可用 App ID"),
                         NSNumber(value: remainingAppIDs)
                     )
                     footerView.textLabel.isHidden = false

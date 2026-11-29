@@ -21,69 +21,6 @@ import Nuke
 
 private let maximumCollapsedUpdatesCount = 2
 
-// MARK: - 🌍 HỆ THỐNG ĐA NGÔN NGỮ (VI / EN / ZH) ĐỒNG BỘ 2 CHIỀU VỚI TAB CÀI ĐẶT
-private enum MyAppsLang: String, CaseIterable {
-    case vi = "vi"
-    case en = "en"
-    case zh = "zh"
-    
-    static let storageKey = "SideStore.AppLanguage"
-    static let fallbackKeys = ["SideStore.AppLanguage", "AppLanguage", "SelectedLanguage", "SideStore.Language"]
-    static let didChangeNotification = Notification.Name("SideStoreLanguageDidChangeNotification")
-    static let settingsChangedNotification = Notification.Name("AppLanguageDidChangeNotification")
-    
-    static var current: MyAppsLang {
-        get {
-            for key in fallbackKeys {
-                if let saved = UserDefaults.standard.string(forKey: key)?.lowercased() {
-                    if saved.hasPrefix("vi") { return .vi }
-                    if saved.hasPrefix("en") { return .en }
-                    if saved.hasPrefix("zh") { return .zh }
-                }
-            }
-            let preferred = Locale.preferredLanguages.first?.lowercased() ?? "vi"
-            if preferred.hasPrefix("zh") { return .zh }
-            if preferred.hasPrefix("en") { return .en }
-            return .vi
-        }
-        set {
-            let oldLang = current
-            for key in fallbackKeys {
-                UserDefaults.standard.set(newValue.rawValue, forKey: key)
-            }
-            UserDefaults.standard.synchronize()
-            guard oldLang != newValue else { return }
-            NotificationCenter.default.post(name: didChangeNotification, object: newValue.rawValue)
-            NotificationCenter.default.post(name: settingsChangedNotification, object: newValue.rawValue)
-        }
-    }
-    
-    var flagTitle: String {
-        switch self {
-        case .vi: return "🇻🇳 VI"
-        case .en: return "🇺🇸 EN"
-        case .zh: return "🇨🇳 ZH"
-        }
-    }
-    
-    var displayName: String {
-        switch self {
-        case .vi: return "🇻🇳 Tiếng Việt (Vietnamese)"
-        case .en: return "🇺🇸 English (Tiếng Anh)"
-        case .zh: return "🇨🇳 中文简体 (Tiếng Trung)"
-        }
-    }
-    
-    @inline(__always)
-    static func tr(_ vi: String, _ en: String, _ zh: String) -> String {
-        switch current {
-        case .vi: return vi
-        case .en: return en
-        case .zh: return zh
-        }
-    }
-}
-
 // MARK: - 🎨 BỘ GIAO DIỆN CHUẨN CSS THEME (ĐỒNG BỘ VỚI TAB CÀI ĐẶT & CỐ ĐỊNH NỀN SÁNG)
 private struct CSSTheme {
     static let white = UIColor.white
@@ -147,17 +84,6 @@ extension MyAppsViewController
         case activeApps
         case inactiveApps
     }
-    
-    // Đóng gói hàm dịch L bên trong scope của MyAppsViewController để tránh lỗi "invalid redeclaration of 'L'" khi build IPA
-    @inline(__always)
-    fileprivate func L(_ vi: String, _ en: String, _ zh: String) -> String {
-        return MyAppsLang.tr(vi, en, zh)
-    }
-    
-    @inline(__always)
-    fileprivate static func L(_ vi: String, _ en: String, _ zh: String) -> String {
-        return MyAppsLang.tr(vi, en, zh)
-    }
 }
 
 // @livecontainer
@@ -193,18 +119,12 @@ class MyAppsViewController: UICollectionViewController
     private var heroContainerView: UIView?
     private var heroCardView: UIView?
     private var heroGradientLayer: CAGradientLayer?
-    private var heroTitleLabel: UILabel?
-    private var heroSubLabel: UILabel?
     private var heroSideloadButton: UIButton?
     private var heroSideloadSpinner: UIActivityIndicatorView?
-    private var heroLanguageButton: UIButton?
     private var heroLiveContainerButton: UIButton?
     private var heroDoctorButton: UIButton?
     private var floatingBackButton: UIButton?
     private let heroTopSpace: CGFloat = 136.0
-    
-    // Theo dõi ngôn ngữ hiện tại để tự động cập nhật khi đổi từ Tab Cài đặt
-    private var lastAppliedLanguage: MyAppsLang = MyAppsLang.current
     
     private var _imagePickerInstalledApp: InstalledApp?
     private var _viewDidAppear = false
@@ -247,15 +167,11 @@ class MyAppsViewController: UICollectionViewController
         NotificationCenter.default.addObserver(self, selector: #selector(MyAppsViewController.didFetchSource(_:)), name: AppManager.didFetchSourceNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(MyAppsViewController.importApp(_:)), name: AppDelegate.importAppDeepLinkNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(MyAppsViewController.appIDsViewControllerDidDismiss(_:)), name: AppIDsViewController.didDismissNotification, object: nil)
-        NotificationCenter.default.addObserver(self, selector: #selector(MyAppsViewController.handleLanguageChangedNotification(_:)), name: MyAppsLang.didChangeNotification, object: nil)
-        NotificationCenter.default.addObserver(self, selector: #selector(MyAppsViewController.handleLanguageChangedNotification(_:)), name: MyAppsLang.settingsChangedNotification, object: nil)
-        NotificationCenter.default.addObserver(self, selector: #selector(MyAppsViewController.handleUserDefaultsChanged(_:)), name: UserDefaults.didChangeNotification, object: nil)
     }
     
     deinit {
         minimuxerStatusCheckTask?.cancel()
         minimuxerStatusCheckTask = nil
-        NotificationCenter.default.removeObserver(self)
     }
     
     override func viewDidLoad()
@@ -324,7 +240,7 @@ class MyAppsViewController: UICollectionViewController
         self.sideloadingProgressView.progress = 0
         self.sideloadingProgressView.isHidden = true
         
-        // ✨ KÍCH HOẠT GIAO DIỆN WEB CSS & ĐA NGÔN NGỮ (VI / EN / ZH) ✨
+        // ✨ KÍCH HOẠT GIAO DIỆN WEB CSS & VIỆT HÓA ✨
         self.applySmartWebCSSTheme()
         
         #if !os(tvOS)
@@ -349,14 +265,6 @@ class MyAppsViewController: UICollectionViewController
     {
         super.viewWillAppear(animated)
         self.navigationController?.setNavigationBarHidden(true, animated: animated)
-        
-        // Kiểm tra và đồng bộ lại ngôn ngữ ngay lập tức nếu người dùng vừa đổi ở Tab Cài đặt
-        if self.lastAppliedLanguage != MyAppsLang.current {
-            self.refreshLocalizedUI()
-        } else {
-            self.localizeAllTabBarItems()
-            self.updateHeroLocalizedTexts()
-        }
         
         // Chỉ bật luồng lắng nghe chấm trạng thái khi mở tab Ứng dụng
         self.startMinimuxerStatusMonitoring()
@@ -595,7 +503,7 @@ extension MyAppsViewController: UINavigationControllerDelegate, UIGestureRecogni
     }
 }
 
-// MARK: - ✨ HỆ THỐNG RENDER CSS THÔNG MINH & ĐA NGÔN NGỮ TOÀN DIỆN (ĐỒNG BỘ VỚI TAB CÀI ĐẶT)
+// MARK: - ✨ HỆ THỐNG RENDER CSS THÔNG MINH & VIỆT HÓA TOÀN DIỆN (ĐỒNG BỘ VỚI TAB CÀI ĐẶT)
 private extension MyAppsViewController {
     
     func applySmartWebCSSTheme() {
@@ -609,106 +517,17 @@ private extension MyAppsViewController {
         self.collectionView.contentInset.top = self.heroTopSpace
         self.collectionView.contentInset.bottom = 40
         
-        // 3. Khởi tạo khối .hero Banner kèm App Icon, nút "+ IPA", nút Ngôn ngữ, nút LiveContainer & nút Bác Sĩ Hệ Thống
+        // 3. Khởi tạo khối .hero Banner kèm App Icon, nút "+ IPA", nút LiveContainer & nút Bác Sĩ Hệ Thống
         setupCSSHeroBanner()
         
-        // 4. Đồng bộ màu Badge & ngôn ngữ trên toàn bộ TabBar
+        // 4. Đồng bộ màu Badge trên TabBar
         #if !os(tvOS)
         if let tabAppearance = self.tabBarController?.tabBar.standardAppearance {
             tabAppearance.stackedLayoutAppearance.normal.badgeBackgroundColor = CSSTheme.blue
             self.navigationController?.tabBarItem.scrollEdgeAppearance = tabAppearance
         }
         #endif
-        self.localizeAllTabBarItems()
-    }
-    
-    func localizeAllTabBarItems() {
-        self.navigationController?.tabBarItem.title = L("Ứng dụng", "My Apps", "我的应用")
-        guard let items = self.tabBarController?.tabBar.items else { return }
-        let titles: [String] = [
-            L("Bảng tin", "News", "资讯"),
-            L("Nguồn", "Sources", "软件源"),
-            L("Ứng dụng", "My Apps", "我的应用"),
-            L("Tìm kiếm", "Browse", "浏览"),
-            L("Cài đặt", "Settings", "设置")
-        ]
-        for (idx, item) in items.enumerated() where idx < titles.count {
-            item.title = titles[idx]
-        }
-    }
-    
-    func updateHeroLocalizedTexts() {
-        self.heroTitleLabel?.text = L("Ứng dụng của tôi", "My Apps", "我的应用")
-        self.heroSubLabel?.text = L(
-            "Quản lý, cài đặt tệp .ipa & gia hạn ứng dụng dễ dàng",
-            "Manage, sideload .ipa files & refresh apps effortlessly",
-            "轻松管理、安装 .ipa 文件并续期应用"
-        )
-        self.heroDoctorButton?.setTitle(
-            L(
-                "  Bác Sĩ Hệ Thống • Khám lỗi VPN, Pairing & Chứng chỉ  ",
-                "  System Doctor • Check VPN, Pairing & Certificates  ",
-                "  系统医生 • 诊断 VPN、配对文件与证书状态  "
-            ),
-            for: .normal
-        )
-        self.heroLanguageButton?.setTitle(MyAppsLang.current.flagTitle, for: .normal)
-        self.heroLiveContainerButton?.accessibilityLabel = L("Chuyển qua LiveContainer", "Switch to LiveContainer", "切换到 LiveContainer")
-    }
-    
-    func refreshLocalizedUI() {
-        self.lastAppliedLanguage = MyAppsLang.current
-        self.cachedUpdateSizes.removeAll()
-        self.localizeAllTabBarItems()
-        self.updateHeroLocalizedTexts()
-        
-        guard self.isViewLoaded else { return }
-        self.collectionView.collectionViewLayout.invalidateLayout()
-        self.collectionView.reloadData()
-    }
-    
-    @objc func handleLanguageChangedNotification(_ notification: Notification) {
-        DispatchQueue.main.async { [weak self] in
-            self?.refreshLocalizedUI()
-        }
-    }
-    
-    @objc func handleUserDefaultsChanged(_ notification: Notification) {
-        let currentLang = MyAppsLang.current
-        if self.lastAppliedLanguage != currentLang {
-            DispatchQueue.main.async { [weak self] in
-                guard let self = self, self.lastAppliedLanguage != MyAppsLang.current else { return }
-                self.refreshLocalizedUI()
-            }
-        }
-    }
-    
-    @objc func handleLanguageButtonTap(_ sender: UIButton) {
-        animateButtonBounce(sender)
-        let alert = UIAlertController(
-            title: L("🌐 Chọn ngôn ngữ / Language / 语言", "🌐 Select Language / Chọn ngôn ngữ / 语言", "🌐 选择语言 / Select Language / Chọn ngôn ngữ"),
-            message: L("Ngôn ngữ sẽ được áp dụng đồng bộ trên toàn bộ ứng dụng.", "Language will be synchronized across the entire app.", "语言设置将同步应用到整个软件。"),
-            preferredStyle: .actionSheet
-        )
-        
-        for lang in MyAppsLang.allCases {
-            let isCurrent = (lang == MyAppsLang.current)
-            let title = isCurrent ? "✓ \(lang.displayName)" : lang.displayName
-            let action = UIAlertAction(title: title, style: .default) { [weak self] _ in
-                MyAppsLang.current = lang
-                self?.refreshLocalizedUI()
-            }
-            alert.addAction(action)
-        }
-        
-        alert.addAction(UIAlertAction(title: L("Đóng", "Cancel", "取消"), style: .cancel, handler: nil))
-        
-        if let popover = alert.popoverPresentationController {
-            popover.sourceView = sender
-            popover.sourceRect = sender.bounds
-        }
-        
-        self.present(alert, animated: true)
+        self.navigationController?.tabBarItem.title = "Ứng dụng"
     }
     
     func setupCSSHeroBanner() {
@@ -755,15 +574,15 @@ private extension MyAppsViewController {
         appIconView.translatesAutoresizingMaskIntoConstraints = false
         
         let titleLabel = UILabel()
-        titleLabel.font = UIFont.systemFont(ofSize: 18.5, weight: .heavy)
+        titleLabel.text = "Ứng dụng của tôi"
+        titleLabel.font = UIFont.systemFont(ofSize: 19, weight: .heavy)
         titleLabel.textColor = CSSTheme.white
         titleLabel.adjustsFontSizeToFitWidth = true
-        titleLabel.minimumScaleFactor = 0.7
+        titleLabel.minimumScaleFactor = 0.75
         titleLabel.layer.shadowColor = UIColor.black.cgColor
         titleLabel.layer.shadowOffset = CGSize(width: 1, height: 2)
         titleLabel.layer.shadowRadius = 4
         titleLabel.layer.shadowOpacity = 0.35
-        self.heroTitleLabel = titleLabel
         
         let dot = UIView()
         dot.translatesAutoresizingMaskIntoConstraints = false
@@ -776,8 +595,8 @@ private extension MyAppsViewController {
         self.statusDotView = dot
         
         NSLayoutConstraint.activate([
-            appIconView.widthAnchor.constraint(equalToConstant: 23),
-            appIconView.heightAnchor.constraint(equalToConstant: 23),
+            appIconView.widthAnchor.constraint(equalToConstant: 24),
+            appIconView.heightAnchor.constraint(equalToConstant: 24),
             dot.widthAnchor.constraint(equalToConstant: 9),
             dot.heightAnchor.constraint(equalToConstant: 9)
         ])
@@ -789,12 +608,12 @@ private extension MyAppsViewController {
         // Phụ đề hướng dẫn
         let subLabel = UILabel()
         subLabel.translatesAutoresizingMaskIntoConstraints = false
+        subLabel.text = "Quản lý, cài đặt tệp .ipa & gia hạn ứng dụng dễ dàng"
         subLabel.font = UIFont.systemFont(ofSize: 12.2, weight: .medium)
         subLabel.textColor = CSSTheme.white.withAlphaComponent(0.95)
         subLabel.textAlignment = .center
         subLabel.numberOfLines = 1
         subLabel.adjustsFontSizeToFitWidth = true
-        self.heroSubLabel = subLabel
         
         // Nút "+ IPA" bên trái Hero Card
         let addBtn = UIButton(type: .system)
@@ -822,20 +641,6 @@ private extension MyAppsViewController {
         addBtn.addSubview(spinner)
         self.heroSideloadSpinner = spinner
         
-        // Nút chuyển nhanh 3 Ngôn ngữ (VI / EN / ZH) đồng bộ với Tab Cài đặt
-        let langBtn = UIButton(type: .system)
-        langBtn.translatesAutoresizingMaskIntoConstraints = false
-        langBtn.setTitle(MyAppsLang.current.flagTitle, for: .normal)
-        langBtn.setTitleColor(CSSTheme.white, for: .normal)
-        langBtn.titleLabel?.font = UIFont.systemFont(ofSize: 11.0, weight: .bold)
-        langBtn.backgroundColor = UIColor.white.withAlphaComponent(0.22)
-        langBtn.layer.cornerRadius = 14
-        langBtn.layer.borderWidth = 1.0
-        langBtn.layer.borderColor = UIColor.white.withAlphaComponent(0.55).cgColor
-        langBtn.contentEdgeInsets = UIEdgeInsets(top: 4, left: 7, bottom: 4, right: 7)
-        langBtn.addTarget(self, action: #selector(handleLanguageButtonTap(_:)), for: .touchUpInside)
-        self.heroLanguageButton = langBtn
-        
         // Nút Icon LiveContainer nằm gọn ở góc phải Hero Card
         let lcBtn = UIButton(type: .system)
         lcBtn.translatesAutoresizingMaskIntoConstraints = false
@@ -848,11 +653,12 @@ private extension MyAppsViewController {
         lcBtn.backgroundColor = CSSTheme.white.withAlphaComponent(0.24)
         lcBtn.layer.cornerRadius = 14
         lcBtn.layer.borderWidth = 1.0
-        lcBtn.layer.borderColor = UIColor.white.withAlphaComponent(0.55).cgColor
+        lcBtn.layer.borderColor = CSSTheme.white.withAlphaComponent(0.55).cgColor
         lcBtn.layer.shadowColor = UIColor.black.cgColor
         lcBtn.layer.shadowOffset = CGSize(width: 0, height: 2)
         lcBtn.layer.shadowRadius = 4
         lcBtn.layer.shadowOpacity = 0.12
+        lcBtn.accessibilityLabel = "Chuyển qua LiveContainer"
         lcBtn.addTarget(self, action: #selector(handleHeroLiveContainerTap(_:)), for: .touchUpInside)
         self.heroLiveContainerButton = lcBtn
         
@@ -861,6 +667,7 @@ private extension MyAppsViewController {
         doctorBtn.translatesAutoresizingMaskIntoConstraints = false
         let docIconCfg = UIImage.SymbolConfiguration(pointSize: 12, weight: .bold)
         doctorBtn.setImage(UIImage(systemName: "stethoscope", withConfiguration: docIconCfg), for: .normal)
+        doctorBtn.setTitle("  Bác Sĩ Hệ Thống • Khám lỗi VPN, Pairing & Chứng chỉ  ", for: .normal)
         doctorBtn.titleLabel?.font = UIFont.systemFont(ofSize: 11.5, weight: .bold)
         doctorBtn.titleLabel?.adjustsFontSizeToFitWidth = true
         doctorBtn.titleLabel?.minimumScaleFactor = 0.8
@@ -869,7 +676,7 @@ private extension MyAppsViewController {
         doctorBtn.backgroundColor = CSSTheme.white.withAlphaComponent(0.20)
         doctorBtn.layer.cornerRadius = 13.5
         doctorBtn.layer.borderWidth = 1.0
-        doctorBtn.layer.borderColor = UIColor.white.withAlphaComponent(0.48).cgColor
+        doctorBtn.layer.borderColor = CSSTheme.white.withAlphaComponent(0.48).cgColor
         doctorBtn.contentEdgeInsets = UIEdgeInsets(top: 5, left: 10, bottom: 5, right: 10)
         doctorBtn.addTarget(self, action: #selector(openSystemDiagnostic(_:)), for: .touchUpInside)
         self.heroDoctorButton = doctorBtn
@@ -881,15 +688,11 @@ private extension MyAppsViewController {
         heroCard.addSubview(titleStack)
         heroCard.addSubview(subLabel)
         heroCard.addSubview(addBtn)
-        heroCard.addSubview(langBtn)
         heroCard.addSubview(lcBtn)
         heroCard.addSubview(doctorBtn)
         heroCard.addSubview(self.sideloadingProgressView)
         headerContainer.addSubview(heroCard)
         self.collectionView.addSubview(headerContainer)
-        
-        // Cập nhật nội dung ngôn ngữ ban đầu
-        self.updateHeroLocalizedTexts()
         
         NSLayoutConstraint.activate([
             heroCard.leadingAnchor.constraint(equalTo: headerContainer.leadingAnchor, constant: 16),
@@ -909,14 +712,10 @@ private extension MyAppsViewController {
             lcBtn.widthAnchor.constraint(equalToConstant: 30),
             lcBtn.heightAnchor.constraint(equalToConstant: 28),
             
-            langBtn.trailingAnchor.constraint(equalTo: lcBtn.leadingAnchor, constant: -6),
-            langBtn.centerYAnchor.constraint(equalTo: addBtn.centerYAnchor),
-            langBtn.heightAnchor.constraint(equalToConstant: 28),
-            
             titleStack.centerXAnchor.constraint(equalTo: heroCard.centerXAnchor),
             titleStack.centerYAnchor.constraint(equalTo: addBtn.centerYAnchor),
-            titleStack.leadingAnchor.constraint(greaterThanOrEqualTo: addBtn.trailingAnchor, constant: 6),
-            titleStack.trailingAnchor.constraint(lessThanOrEqualTo: langBtn.leadingAnchor, constant: -6),
+            titleStack.leadingAnchor.constraint(greaterThanOrEqualTo: addBtn.trailingAnchor, constant: 8),
+            titleStack.trailingAnchor.constraint(lessThanOrEqualTo: lcBtn.leadingAnchor, constant: -8),
             
             subLabel.topAnchor.constraint(equalTo: addBtn.bottomAnchor, constant: 8),
             subLabel.leadingAnchor.constraint(equalTo: heroCard.leadingAnchor, constant: 12),
@@ -1014,10 +813,7 @@ private extension MyAppsViewController {
         if let lcURL = URL(string: "livecontainer://") {
             UIApplication.shared.open(lcURL, options: [:]) { [weak self] success in
                 if !success, let self = self {
-                    ToastView(
-                        text: self.L("Không tìm thấy LiveContainer", "LiveContainer Not Found", "未找到 LiveContainer"),
-                        detailText: self.L("Bản cài đặt này chưa được gộp hoặc chưa cài đặt LiveContainer.", "This build is not merged with LiveContainer or LiveContainer is not installed.", "当前安装包未集成或未安装 LiveContainer。")
-                    ).show(in: self)
+                    ToastView(text: "Không tìm thấy LiveContainer", detailText: "Bản cài đặt này chưa được gộp hoặc chưa cài đặt LiveContainer.").show(in: self)
                 }
             }
         }
@@ -1033,123 +829,46 @@ private extension MyAppsViewController {
         }
     }
     
-    // Dịch tự động các chuỗi thời gian hết hạn của nút ứng dụng sang 3 ngôn ngữ (VI / EN / ZH)
+    // Dịch tự động các chuỗi thời gian hết hạn của nút ứng dụng sang tiếng Việt
     func translateDynamicAppText(_ text: String) -> String {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.isEmpty { return text }
         
-        let staticMap: [String: (vi: String, en: String, zh: String)] = [
-            "Expires in": ("Hết hạn sau", "Expires in", "剩余时间"),
-            "Hết hạn sau": ("Hết hạn sau", "Expires in", "剩余时间"),
-            "剩余时间": ("Hết hạn sau", "Expires in", "剩余时间"),
-            
-            "Expired": ("Đã hết hạn", "Expired", "已过期"),
-            "Đã hết hạn": ("Đã hết hạn", "Expired", "已过期"),
-            "已过期": ("Đã hết hạn", "Expired", "已过期"),
-            
-            "EXPIRED": ("ĐÃ HẾT HẠN", "EXPIRED", "已过期"),
-            "ĐÃ HẾT HẠN": ("ĐÃ HẾT HẠN", "EXPIRED", "已过期"),
-            
-            "Revoked": ("Đã thu hồi", "Revoked", "已撤销"),
-            "Đã thu hồi": ("Đã thu hồi", "Revoked", "已撤销"),
-            "已撤销": ("Đã thu hồi", "Revoked", "已撤销"),
-            
-            "REVOKED": ("ĐÃ THU HỒI", "REVOKED", "已撤销"),
-            "ĐÃ THU HỒI": ("ĐÃ THU HỒI", "REVOKED", "已撤销"),
-            
-            "ACTIVATE": ("KÍCH HOẠT", "ACTIVATE", "激活"),
-            "KÍCH HOẠT": ("KÍCH HOẠT", "ACTIVATE", "激活"),
-            "激活": ("KÍCH HOẠT", "ACTIVATE", "激活"),
-            
-            "Activate": ("Kích hoạt", "Activate", "激活"),
-            "Kích hoạt": ("Kích hoạt", "Activate", "激活"),
-            
-            "UPDATE": ("CẬP NHẬT", "UPDATE", "更新"),
-            "CẬP NHẬT": ("CẬP NHẬT", "UPDATE", "更新"),
-            "更新": ("CẬP NHẬT", "UPDATE", "更新"),
-            
-            "Update": ("Cập nhật", "Update", "更新"),
-            "Cập nhật": ("Cập nhật", "Update", "更新"),
-            
-            "OPEN": ("MỞ", "OPEN", "打开"),
-            "MỞ": ("MỞ", "OPEN", "打开"),
-            "打开": ("MỞ", "OPEN", "打开"),
-            
-            "Open": ("Mở", "Open", "打开"),
-            "Mở": ("Mở", "Open", "打开"),
-            
-            "MORE": ("THÊM", "MORE", "更多"),
-            "THÊM": ("THÊM", "MORE", "更多"),
-            "更多": ("THÊM", "MORE", "更多"),
-            
-            "More": ("Xem thêm", "More", "展开"),
-            "Xem thêm": ("Xem thêm", "More", "展开"),
-            "展开": ("Xem thêm", "More", "展开"),
-            
-            "LESS": ("THU GỌN", "LESS", "收起"),
-            "THU GỌN": ("THU GỌN", "LESS", "收起"),
-            "收起": ("THU GỌN", "LESS", "收起"),
-            
-            "Less": ("Thu gọn", "Less", "收起"),
-            "Thu gọn": ("Thu gọn", "Less", "收起"),
-            
-            "View App IDs": ("Xem danh sách App ID", "View App IDs", "查看 App ID 列表"),
-            "Xem danh sách App ID": ("Xem danh sách App ID", "View App IDs", "查看 App ID 列表"),
-            "查看 App ID 列表": ("Xem danh sách App ID", "View App IDs", "查看 App ID 列表")
+        let staticMap: [String: String] = [
+            "Expires in": "Hết hạn sau",
+            "Expired": "Đã hết hạn",
+            "EXPIRED": "ĐÃ HẾT HẠN",
+            "Revoked": "Đã thu hồi",
+            "REVOKED": "ĐÃ THU HỒI",
+            "ACTIVATE": "KÍCH HOẠT",
+            "Activate": "Kích hoạt",
+            "UPDATE": "CẬP NHẬT",
+            "Update": "Cập nhật",
+            "OPEN": "MỞ",
+            "Open": "Mở",
+            "MORE": "THÊM",
+            "More": "Xem thêm",
+            "LESS": "THU GỌN",
+            "Less": "Thu gọn",
+            "View App IDs": "Xem danh sách App ID"
         ]
-        
         if let mapped = staticMap[trimmed] {
-            return L(mapped.vi, mapped.en, mapped.zh)
+            return mapped
         }
         
         var result = trimmed
-        switch MyAppsLang.current {
-        case .vi:
-            result = result.replacingOccurrences(of: "DAYS", with: "NGÀY")
-            result = result.replacingOccurrences(of: "DAY", with: "NGÀY")
-            result = result.replacingOccurrences(of: "days", with: "ngày")
-            result = result.replacingOccurrences(of: "day", with: "ngày")
-            result = result.replacingOccurrences(of: "HRS", with: "GIỜ")
-            result = result.replacingOccurrences(of: "HR", with: "GIỜ")
-            result = result.replacingOccurrences(of: "hours", with: "giờ")
-            result = result.replacingOccurrences(of: "hour", with: "giờ")
-            result = result.replacingOccurrences(of: "MINS", with: "PHÚT")
-            result = result.replacingOccurrences(of: "MIN", with: "PHÚT")
-            result = result.replacingOccurrences(of: "minutes", with: "phút")
-            result = result.replacingOccurrences(of: "minute", with: "phút")
-            result = result.replacingOccurrences(of: "天", with: "NGÀY")
-            result = result.replacingOccurrences(of: "小时", with: "GIỜ")
-            result = result.replacingOccurrences(of: "分钟", with: "PHÚT")
-        case .en:
-            result = result.replacingOccurrences(of: "NGÀY", with: "DAYS")
-            result = result.replacingOccurrences(of: "ngày", with: "days")
-            result = result.replacingOccurrences(of: "GIỜ", with: "HRS")
-            result = result.replacingOccurrences(of: "giờ", with: "hours")
-            result = result.replacingOccurrences(of: "PHÚT", with: "MINS")
-            result = result.replacingOccurrences(of: "phút", with: "minutes")
-            result = result.replacingOccurrences(of: "天", with: "DAYS")
-            result = result.replacingOccurrences(of: "小时", with: "HRS")
-            result = result.replacingOccurrences(of: "分钟", with: "MINS")
-        case .zh:
-            result = result.replacingOccurrences(of: "DAYS", with: "天")
-            result = result.replacingOccurrences(of: "DAY", with: "天")
-            result = result.replacingOccurrences(of: "days", with: "天")
-            result = result.replacingOccurrences(of: "day", with: "天")
-            result = result.replacingOccurrences(of: "NGÀY", with: "天")
-            result = result.replacingOccurrences(of: "ngày", with: "天")
-            result = result.replacingOccurrences(of: "HRS", with: "小时")
-            result = result.replacingOccurrences(of: "HR", with: "小时")
-            result = result.replacingOccurrences(of: "hours", with: "小时")
-            result = result.replacingOccurrences(of: "hour", with: "小时")
-            result = result.replacingOccurrences(of: "GIỜ", with: "小时")
-            result = result.replacingOccurrences(of: "giờ", with: "小时")
-            result = result.replacingOccurrences(of: "MINS", with: "分钟")
-            result = result.replacingOccurrences(of: "MIN", with: "分钟")
-            result = result.replacingOccurrences(of: "minutes", with: "分钟")
-            result = result.replacingOccurrences(of: "minute", with: "分钟")
-            result = result.replacingOccurrences(of: "PHÚT", with: "分钟")
-            result = result.replacingOccurrences(of: "phút", with: "分钟")
-        }
+        result = result.replacingOccurrences(of: "DAYS", with: "NGÀY")
+        result = result.replacingOccurrences(of: "DAY", with: "NGÀY")
+        result = result.replacingOccurrences(of: "days", with: "ngày")
+        result = result.replacingOccurrences(of: "day", with: "ngày")
+        result = result.replacingOccurrences(of: "HRS", with: "GIỜ")
+        result = result.replacingOccurrences(of: "HR", with: "GIỜ")
+        result = result.replacingOccurrences(of: "hours", with: "giờ")
+        result = result.replacingOccurrences(of: "hour", with: "giờ")
+        result = result.replacingOccurrences(of: "MINS", with: "PHÚT")
+        result = result.replacingOccurrences(of: "MIN", with: "PHÚT")
+        result = result.replacingOccurrences(of: "minutes", with: "phút")
+        result = result.replacingOccurrences(of: "minute", with: "phút")
         return result
     }
     
@@ -1158,12 +877,7 @@ private extension MyAppsViewController {
         pillButton.overrideUserInterfaceStyle = .light
         
         let titleText = (pillButton.title(for: .normal) ?? "").uppercased()
-        let isWarning = titleText.contains("HẾT HẠN")
-            || titleText.contains("THU HỒI")
-            || titleText.contains("EXPIRED")
-            || titleText.contains("REVOKED")
-            || titleText.contains("过期")
-            || titleText.contains("撤销")
+        let isWarning = titleText.contains("HẾT HẠN") || titleText.contains("THU HỒI") || titleText.contains("EXPIRED") || titleText.contains("REVOKED")
         let bgColor = isWarning ? CSSTheme.red : CSSTheme.blue
         
         pillButton.backgroundColor = bgColor
@@ -1380,7 +1094,6 @@ private extension MyAppsViewController {
             banner.titleLabel.font = UIFont.systemFont(ofSize: 15.5, weight: .bold)
             banner.buttonLabel.textColor = CSSTheme.textSecondary
             banner.buttonLabel.font = UIFont.systemFont(ofSize: 10.5, weight: .semibold)
-            banner.buttonLabel.text = L("Hết hạn sau", "Expires in", "剩余时间")
             
             // Hiển thị Bundle ID thực tế đã ký (đã loại bỏ hậu tố Team ID) ngay dưới tên App đã cài
             if let bundleID = appCell.bundleIdentifier, !bundleID.isEmpty {
@@ -1483,7 +1196,7 @@ private extension MyAppsViewController {
             let docBtn = UIButton(type: .system)
             docBtn.tag = doctorHeaderTag
             docBtn.translatesAutoresizingMaskIntoConstraints = false
-            docBtn.setTitle(L("  🩺 Bác Sĩ  ", "  🩺 Doctor  ", "  🩺 诊断  "), for: .normal)
+            docBtn.setTitle("  🩺 Bác Sĩ  ", for: .normal)
             docBtn.setTitleColor(CSSTheme.purple, for: .normal)
             docBtn.titleLabel?.font = UIFont.systemFont(ofSize: 12.0, weight: .bold)
             docBtn.backgroundColor = CSSTheme.purplePillBg
@@ -1502,7 +1215,7 @@ private extension MyAppsViewController {
         }
     }
     
-    // ✨ ĐA NGÔN NGỮ NÚT "View App IDs" & LÀM KHUNG CHỨA NHỎ GỌN HƠN ✨
+    // ✨ VIỆT HÓA "View App IDs" & LÀM KHUNG CHỨA NHỎ GỌN HƠN ✨
     func styleCompactAppIDsFooter(_ footerView: InstalledAppsCollectionFooterView) {
         footerView.overrideUserInterfaceStyle = .light
         footerView.isHidden = false
@@ -1514,9 +1227,9 @@ private extension MyAppsViewController {
         btn.isHidden = false
         btn.tintColor = CSSTheme.blue
         
-        let localizedTitle = L("Xem danh sách App ID", "View App IDs", "查看 App ID 列表")
+        let vietnameseTitle = "Xem danh sách App ID"
         if #available(iOS 15.0, *), var config = btn.configuration {
-            var attrTitle = AttributedString(localizedTitle)
+            var attrTitle = AttributedString(vietnameseTitle)
             attrTitle.font = UIFont.systemFont(ofSize: 11.5, weight: .bold)
             attrTitle.foregroundColor = CSSTheme.blue
             config.attributedTitle = attrTitle
@@ -1527,7 +1240,7 @@ private extension MyAppsViewController {
             config.background.cornerRadius = 13
             btn.configuration = config
         } else {
-            btn.setTitle(localizedTitle, for: .normal)
+            btn.setTitle(vietnameseTitle, for: .normal)
             btn.setTitleColor(CSSTheme.blue, for: .normal)
             btn.titleLabel?.font = UIFont.systemFont(ofSize: 11.5, weight: .bold)
             btn.contentEdgeInsets = UIEdgeInsets(top: 4, left: 12, bottom: 4, right: 12)
@@ -1607,8 +1320,7 @@ private extension MyAppsViewController
             
             cell.tintColor = CSSTheme.blue
             cell.versionDescriptionTextView.maximumNumberOfLines = 3
-            cell.versionDescriptionTextView.text = latestSupportedVersion.localizedDescription
-                ?? self.L("Không có mô tả chi tiết cho bản cập nhật này.", "No release notes available for this update.", "此更新暂无详细说明。")
+            cell.versionDescriptionTextView.text = latestSupportedVersion.localizedDescription ?? "Không có mô tả chi tiết cho bản cập nhật này."
             
             // Lấy Bundle ID thực tế sau khi ký và đã loại bỏ hậu tố Team ID của Apple
             let signedCleanID = self.cleanSignedBundleID(for: installedApp)
@@ -1621,7 +1333,7 @@ private extension MyAppsViewController
             
             cell.bannerView.button.isIndicatingActivity = false
             cell.bannerView.configure(for: app, action: .update)
-            cell.bannerView.button.setTitle(self.L("CẬP NHẬT", "UPDATE", "更新"), for: .normal)
+            cell.bannerView.button.setTitle("CẬP NHẬT", for: .normal)
             
             var versionText = latestSupportedVersion.localizedVersion
 
@@ -1632,14 +1344,14 @@ private extension MyAppsViewController
                 versionText = SemanticVersion(version.major, version.minor, version.patch, version.preRelease).description
             }
             
-            let versionLine = String(format: self.L("Phiên bản %@", "Version %@", "版本 %@"), versionText)
+            let versionLine = String(format: "Phiên bản %@", versionText)
             self.applyAppSubtitleWithBundleID(on: cell.bannerView, bundleID: signedCleanID, primarySubtitle: versionLine)
 
             let appName: String
             
             if ReleaseTrackType.betaTracks.contains(latestSupportedVersion.channel)
             {
-                appName = String(format: self.L("%@ (Thử nghiệm)", "%@ (Beta)", "%@ (测试版)"), app.name)
+                appName = String(format: "%@ (Thử nghiệm)", app.name)
             }
             else
             {
@@ -1647,15 +1359,10 @@ private extension MyAppsViewController
             }
             
             let versionDate = Date().relativeDateString(since: latestSupportedVersion.date)
-            cell.bannerView.accessibilityLabel = String(
-                format: self.L("Bản cập nhật %@ %@. Phát hành vào %@.", "%@ %@ update. Released %@.", "%@ %@ 更新。发布于 %@。"),
-                appName,
-                latestSupportedVersion.localizedVersion,
-                versionDate
-            )
+            cell.bannerView.accessibilityLabel = String(format: "Bản cập nhật %@ %@. Phát hành vào %@.", appName, latestSupportedVersion.localizedVersion, versionDate)
             
             cell.bannerView.button.addTarget(self, action: #selector(MyAppsViewController.updateApp(_:)), for: .primaryActionTriggered)
-            cell.bannerView.button.accessibilityLabel = String(format: self.L("Cập nhật %@", "Update %@", "更新 %@"), installedApp.name)
+            cell.bannerView.button.accessibilityLabel = String(format: "Cập nhật %@", installedApp.name)
             
             if self.expandedAppUpdates.contains(app.bundleIdentifier)
             {
@@ -1751,12 +1458,12 @@ private extension MyAppsViewController
             let currentDate = Date()
             let isExpired = currentDate > installedApp.expirationDate
             cell.bannerView.buttonLabel.isHidden = isExpired || installedApp.certificateStatus == .revoked
-            cell.bannerView.buttonLabel.text = self.L("Hết hạn sau", "Expires in", "剩余时间")
+            cell.bannerView.buttonLabel.text = "Hết hạn sau"
             
             cell.bannerView.button.removeTarget(self, action: nil, for: .primaryActionTriggered)
             cell.bannerView.button.addTarget(self, action: #selector(MyAppsViewController.refreshApp(_:)), for: .primaryActionTriggered)
             
-            cell.bannerView.button.accessibilityLabel = String(format: self.L("Làm mới %@", "Refresh %@", "续期 %@"), installedApp.name)
+            cell.bannerView.button.accessibilityLabel = String(format: "Làm mới %@", installedApp.name)
             
             if let storeApp = installedApp.storeApp, storeApp.isPledgeRequired, !storeApp.isPledged
             {
@@ -1835,7 +1542,7 @@ private extension MyAppsViewController
             cell.deactivateBadge?.transform = CGAffineTransform.identity.scaledBy(x: 0.5, y: 0.5)
             
             cell.bannerView.button.isIndicatingActivity = false
-            cell.bannerView.configure(for: installedApp, action: .custom(self.L("KÍCH HOẠT", "ACTIVATE", "激活")))
+            cell.bannerView.configure(for: installedApp, action: .custom("KÍCH HOẠT"))
             
             // Gắn Bundle ID thực tế (đã loại bỏ hậu tố Team ID) ngay dưới tên ứng dụng không hoạt động
             let defaultDeveloperSubtitle = cell.bannerView.subtitleLabel.text
@@ -1844,7 +1551,7 @@ private extension MyAppsViewController
             cell.bannerView.button.tintColor = CSSTheme.blue
             cell.bannerView.button.removeTarget(self, action: nil, for: .primaryActionTriggered)
             cell.bannerView.button.addTarget(self, action: #selector(MyAppsViewController.activateApp(_:)), for: .primaryActionTriggered)
-            cell.bannerView.button.accessibilityLabel = String(format: self.L("Kích hoạt %@", "Activate %@", "激活 %@"), installedApp.name)
+            cell.bannerView.button.accessibilityLabel = String(format: "Kích hoạt %@", installedApp.name)
             
             if let storeApp = installedApp.storeApp, storeApp.isPledgeRequired, !storeApp.isPledged
             {
@@ -2011,14 +1718,11 @@ private extension MyAppsViewController
                     
                     if failures.count == 1
                     {
-                        localizedText = self.L("Không thể làm mới 1 ứng dụng.", "Failed to refresh 1 app.", "无法续期 1 个应用。")
+                        localizedText = "Không thể làm mới 1 ứng dụng."
                     }
                     else
                     {
-                        localizedText = String(
-                            format: self.L("Không thể làm mới %@ ứng dụng.", "Failed to refresh %@ apps.", "无法续期 %@ 个应用。"),
-                            NSNumber(value: failures.count)
-                        )
+                        localizedText = String(format: "Không thể làm mới %@ ứng dụng.", NSNumber(value: failures.count))
                     }
                     
                     let error = failures.first?.value as NSError?
@@ -2144,7 +1848,7 @@ private extension MyAppsViewController
             self.isRefreshingAllApps = true
             if let activeAppsHeader = self.collectionView.supplementaryView(forElementKind: UICollectionView.elementKindSectionHeader, at: IndexPath(item: 0, section: Section.activeApps.rawValue)) as? InstalledAppsCollectionHeaderView {
                 activeAppsHeader.button.isIndicatingActivity = true
-                activeAppsHeader.button.accessibilityLabel = self.L("Đang làm mới", "Refreshing", "正在续期")
+                activeAppsHeader.button.accessibilityLabel = "Đang làm mới"
             }
             self.reconfigureVisibleCells()
             
@@ -2242,7 +1946,7 @@ private extension MyAppsViewController
     {
         TVWebFileTransferManager.shared.startImport(
             acceptedExtensions: ["ipa"],
-            title: L("Cài đặt tệp IPA", "Install IPA File", "安装 IPA 文件"),
+            title: "Cài đặt tệp IPA",
             presentingVC: self
         ) { [weak self] fileURL in
             guard let fileURL = fileURL, let self else { return }
@@ -2317,36 +2021,20 @@ private extension MyAppsViewController
         
         if UserDefaults.standard.activeAppLimitIncludesExtensions
         {
-            message = L(
-                "Tài khoản ID Apple miễn phí chỉ được phép kích hoạt tối đa 3 ứng dụng và tiện ích mở rộng (App Extensions) cùng lúc. Các ứng dụng không hoạt động sẽ không tính vào giới hạn này, nhưng bạn cần kích hoạt lại chúng khi muốn mở.",
-                "Free Apple Developer accounts are limited to 3 active apps and app extensions at a time. Inactive apps do not count towards this limit, and can be re-activated at any time.",
-                "免费 Apple ID 账号同时最多只能激活 3 个应用和扩展插件 (App Extensions)。未激活的应用不计入此限制，您可以随时重新激活它们。"
-            )
+            message = "Tài khoản ID Apple miễn phí chỉ được phép kích hoạt tối đa 3 ứng dụng và tiện ích mở rộng (App Extensions) cùng lúc. Các ứng dụng không hoạt động sẽ không tính vào giới hạn này, nhưng bạn cần kích hoạt lại chúng khi muốn mở."
         }
         else
         {
-            message = L(
-                "Tài khoản ID Apple miễn phí chỉ được phép kích hoạt tối đa 3 ứng dụng cùng lúc. Các ứng dụng không hoạt động sẽ được tự động sao lưu dữ liệu và tạm gỡ khỏi màn hình chính để nhường chỗ, và sẽ được cài đặt lại nguyên vẹn dữ liệu khi bạn kích hoạt lại.",
-                "Free Apple Developer accounts are limited to 3 active apps at a time. Deactivating an app backs up its data and removes it from your Home Screen to free up a slot, and you can re-activate it anytime with all data intact.",
-                "免费 Apple ID 账号同时最多只能激活 3 个应用。停用应用会自动备份其数据并从主屏幕移除以腾出名额，重新激活时将完整恢复其数据。"
-            )
+            message = "Tài khoản ID Apple miễn phí chỉ được phép kích hoạt tối đa 3 ứng dụng cùng lúc. Các ứng dụng không hoạt động sẽ được tự động sao lưu dữ liệu và tạm gỡ khỏi màn hình chính để nhường chỗ, và sẽ được cài đặt lại nguyên vẹn dữ liệu khi bạn kích hoạt lại."
             
             if UserDefaults.standard.isAppLimitDisabled
             {
                 message += "\n\n"
-                message += L(
-                    "Nếu bạn đang bật tính năng mở khóa giới hạn 3 ứng dụng (MacDirtyCow / SparseRestore), bạn có thể kích hoạt tối đa lên đến 10 ứng dụng và tiện ích mở rộng.",
-                    "With the 3-App Limit removed (via MacDirtyCow / SparseRestore), you can activate up to 10 apps and app extensions simultaneously.",
-                    "如果您已开启解除 3 个应用限制功能 (MacDirtyCow / SparseRestore)，最多可同时激活 10 个应用及扩展。"
-                )
+                message += "Nếu bạn đang bật tính năng mở khóa giới hạn 3 ứng dụng (MacDirtyCow / SparseRestore), bạn có thể kích hoạt tối đa lên đến 10 ứng dụng và tiện ích mở rộng."
             }
         }
                 
-        let alertController = UIAlertController(
-            title: L("Ứng dụng không hoạt động là gì?", "What Are Inactive Apps?", "什么是未激活应用？"),
-            message: message,
-            preferredStyle: .alert
-        )
+        let alertController = UIAlertController(title: "Ứng dụng không hoạt động là gì?", message: message, preferredStyle: .alert)
         alertController.addAction(.ok)
         self.present(alertController, animated: true, completion: nil)
     }
@@ -2383,17 +2071,8 @@ private extension MyAppsViewController
         
         let sortedHiddenUpdates = self.unsupportedUpdates.sorted(by: { $0.name.localizedStandardCompare($1.name) == .orderedAscending })
         
-        let title = sortedHiddenUpdates.count == 1
-            ? L("Có 1 bản cập nhật không tương thích", "1 Unsupported Update", "有 1 个不兼容的更新")
-            : String(format: L("Có %@ bản cập nhật không tương thích", "%@ Unsupported Updates", "有 %@ 个不兼容的更新"), sortedHiddenUpdates.count as NSNumber)
-        var message = String(
-            format: L(
-                "Các bản cập nhật dưới đây không hỗ trợ phiên bản iOS %@. Vui lòng cập nhật thiết bị lên phiên bản iOS phù hợp để cài đặt chúng.",
-                "The following updates are not compatible with iOS %@. Update your device to a supported iOS version to install them.",
-                "以下更新不支持当前 iOS %@ 版本。请将设备升级到兼容的 iOS 版本后再安装。"
-            ),
-            ProcessInfo.processInfo.operatingSystemVersion.stringValue
-        )
+        let title = sortedHiddenUpdates.count == 1 ? "Có 1 bản cập nhật không tương thích" : String(format: "Có %@ bản cập nhật không tương thích", sortedHiddenUpdates.count as NSNumber)
+        var message = String(format: "Các bản cập nhật dưới đây không hỗ trợ phiên bản iOS %@. Vui lòng cập nhật thiết bị lên phiên bản iOS phù hợp để cài đặt chúng.", ProcessInfo.processInfo.operatingSystemVersion.stringValue)
         message += "\n"
         
         for storeApp in sortedHiddenUpdates
@@ -2406,11 +2085,11 @@ private extension MyAppsViewController
                 var osVersion: String? = nil
                 if let minOSVersion = appVersion.minOSVersion, !ProcessInfo.processInfo.isOperatingSystemAtLeast(minOSVersion)
                 {
-                    osVersion = String(format: L("Yêu cầu iOS %@ trở lên", "Requires iOS %@ or later", "需要 iOS %@ 或更高版本"), minOSVersion.stringValue)
+                    osVersion = String(format: "Yêu cầu iOS %@ trở lên", minOSVersion.stringValue)
                 }
                 else if let maxOSVersion = appVersion.maxOSVersion, ProcessInfo.processInfo.operatingSystemVersion > maxOSVersion
                 {
-                    osVersion = String(format: L("Yêu cầu iOS %@ trở xuống", "Requires iOS %@ or earlier", "需要 iOS %@ 或更早版本"), maxOSVersion.stringValue)
+                    osVersion = String(format: "Yêu cầu iOS %@ trở xuống", maxOSVersion.stringValue)
                 }
                 
                 if let osVersion
@@ -2615,36 +2294,20 @@ private extension MyAppsViewController
 
         if UserDefaults.standard.activeAppLimitIncludesExtensions {
             if installedApp.appExtensions.isEmpty {
-                title = L("Không thể kích hoạt quá 3 ứng dụng", "Cannot Activate More Than 3 Apps", "无法同时激活超过 3 个应用")
-                message = L(
-                    "Tài khoản ID Apple miễn phí bị giới hạn tối đa 3 ứng dụng và tiện ích mở rộng hoạt động cùng lúc. Vui lòng chọn một ứng dụng bên dưới để tạm ngưng kích hoạt.",
-                    "Free Apple Developer accounts are limited to 3 active apps and app extensions. Please choose an app below to deactivate.",
-                    "免费 Apple ID 账号最多同时激活 3 个应用和扩展插件。请在下方选择一个应用以停用。"
-                )
+                title = "Không thể kích hoạt quá 3 ứng dụng"
+                message = "Tài khoản ID Apple miễn phí bị giới hạn tối đa 3 ứng dụng và tiện ích mở rộng hoạt động cùng lúc. Vui lòng chọn một ứng dụng bên dưới để tạm ngưng kích hoạt."
             } else {
-                title = L("Vượt quá giới hạn 3 ứng dụng & tiện ích", "Exceeds 3 Active Apps & Extensions Limit", "超出 3 个应用及扩展限制")
+                title = "Vượt quá giới hạn 3 ứng dụng & tiện ích"
                 let extCount = installedApp.appExtensions.count
-                message = String(
-                    format: L(
-                        "Tài khoản ID Apple miễn phí chỉ cho phép tối đa 3 ứng dụng và tiện ích mở rộng hoạt động, trong khi \"%@\" bao gồm thêm %@ tiện ích mở rộng. Vui lòng chọn ứng dụng để tạm ngưng kích hoạt.",
-                        "Free Apple Developer accounts only allow up to 3 active apps and extensions, and \"%@\" includes %@ app extension(s). Please choose an app to deactivate.",
-                        "免费 Apple ID 账号最多允许同时激活 3 个应用和扩展，而“%@”包含 %@ 个扩展插件。请选择要停用的应用。"
-                    ),
-                    installedApp.name,
-                    NSNumber(value: extCount)
-                )
+                message = String(format: "Tài khoản ID Apple miễn phí chỉ cho phép tối đa 3 ứng dụng và tiện ích mở rộng hoạt động, trong khi \"%@\" bao gồm thêm %@ tiện ích mở rộng. Vui lòng chọn ứng dụng để tạm ngưng kích hoạt.", installedApp.name, NSNumber(value: extCount))
             }
         } else {
-            title = L("Không thể kích hoạt quá 3 ứng dụng", "Cannot Activate More Than 3 Apps", "无法同时激活超过 3 个应用")
-            message = L(
-                "Tài khoản ID Apple miễn phí bị giới hạn tối đa 3 ứng dụng hoạt động cùng lúc. Vui lòng chọn một ứng dụng bên dưới để tạm ngưng kích hoạt.",
-                "Free Apple Developer accounts are limited to 3 active apps at a time. Please choose an app below to deactivate.",
-                "免费 Apple ID 账号最多同时激活 3 个应用。请在下方选择一个应用以停用。"
-            )
+            title = "Không thể kích hoạt quá 3 ứng dụng"
+            message = "Tài khoản ID Apple miễn phí bị giới hạn tối đa 3 ứng dụng hoạt động cùng lúc. Vui lòng chọn một ứng dụng bên dưới để tạm ngưng kích hoạt."
         }
 
         let alertController = UIAlertController(title: title, message: message, preferredStyle: .alert)
-        alertController.addAction(UIAlertAction(title: L("Hủy", "Cancel", "取消"), style: .cancel) { _ in
+        alertController.addAction(UIAlertAction(title: "Hủy", style: .cancel) { _ in
             completion(.failure(OperationError.cancelled))
         })
 
@@ -2706,16 +2369,9 @@ private extension MyAppsViewController
         guard installedApp.isActive else { return }
         
         let appName = installedApp.name
-        let title = String(format: L("Xóa ứng dụng “%@”?", "Delete “%@”?", "删除“%@”？"), appName)
+        let title = String(format: "Xóa ứng dụng “%@”?", appName)
         
-        let message = String(
-            format: L(
-                "Thao tác này sẽ gỡ “%@” khỏi SideStore và xóa toàn bộ dữ liệu sao lưu của ứng dụng này.",
-                "This will remove “%@” from SideStore and delete all of its backed-up data.",
-                "此操作将从 SideStore 中移除“%@”并删除其所有备份数据。"
-            ),
-            appName
-        )
+        let message = String(format: "Thao tác này sẽ gỡ “%@” khỏi SideStore và xóa toàn bộ dữ liệu sao lưu của ứng dụng này.", appName)
         
         let contentVC = DeleteAppAlertViewController()
         
@@ -2727,13 +2383,10 @@ private extension MyAppsViewController
         
         alertController.setValue(contentVC, forKey: "contentViewController")
         
-        let cancelAction = UIAlertAction(title: L("Hủy", "Cancel", "取消"), style: .cancel, handler: nil)
+        let cancelAction = UIAlertAction(title: "Hủy", style: .cancel, handler: nil)
         
-        let actionTitleForState: (Bool) -> String = { [weak self] isChecked in
-            guard let self else { return "" }
-            return isChecked
-                ? self.L("Xóa hoàn toàn", "Delete Completely", "彻底删除")
-                : self.L("Gỡ khỏi danh sách", "Remove from List", "从列表中移除")
+        let actionTitleForState: (Bool) -> String = { isChecked in
+            isChecked ? "Xóa hoàn toàn" : "Gỡ khỏi danh sách"
         }
         
         let confirmAction = UIAlertAction(title: actionTitleForState(contentVC.isChecked), style: .destructive) { [weak self] _ in
@@ -2797,29 +2450,21 @@ private extension MyAppsViewController
     
     func remove(_ installedApp: InstalledApp)
     {
-        let title = String(format: L("Gỡ “%@” khỏi SideStore?", "Remove “%@” from SideStore?", "从 SideStore 移除“%@”？"), installedApp.name)
+        let title = String(format: "Gỡ “%@” khỏi SideStore?", installedApp.name)
         let message: String
         
         if UserDefaults.standard.isLegacyDeactivationSupported
         {
-            message = L(
-                "Bạn cũng cần xóa biểu tượng ứng dụng trên Màn hình chính để gỡ cài đặt hoàn toàn.",
-                "You must also delete the app icon from your Home Screen to completely uninstall it.",
-                "您还需要在主屏幕上删除该应用图标才能彻底卸载。"
-            )
+            message = "Bạn cũng cần xóa biểu tượng ứng dụng trên Màn hình chính để gỡ cài đặt hoàn toàn."
         }
         else
         {
-            message = L(
-                "Thao tác này cũng sẽ xóa toàn bộ dữ liệu sao lưu của ứng dụng này.",
-                "This will also delete all backed-up data for this app.",
-                "此操作还将删除该应用的所有备份数据。"
-            )
+            message = "Thao tác này cũng sẽ xóa toàn bộ dữ liệu sao lưu của ứng dụng này."
         }
 
         let alertController = UIAlertController(title: title, message: message, preferredStyle: .alert)
-        alertController.addAction(UIAlertAction(title: L("Hủy", "Cancel", "取消"), style: .cancel))
-        alertController.addAction(UIAlertAction(title: L("Gỡ bỏ", "Remove", "移除"), style: .destructive, handler: { (action) in
+        alertController.addAction(UIAlertAction(title: "Hủy", style: .cancel))
+        alertController.addAction(UIAlertAction(title: "Gỡ bỏ", style: .destructive, handler: { (action) in
             AppManager.shared.removeDeactivatedApp(installedApp) { (result) in
                 switch result
                 {
@@ -2839,17 +2484,13 @@ private extension MyAppsViewController
     {
         debugLog("[UI] User clicked 'Back Up' for app: \(installedApp.bundleIdentifier)")
         Task { @MainActor in
-            let title = self.L("Bắt đầu sao lưu?", "Start Backup?", "开始备份？")
-            let message = self.L(
-                "Thao tác này sẽ ghi đè lên bản sao lưu trước đó. Vui lòng giữ SideStore luôn mở cho đến khi quá trình sao lưu hoàn tất.",
-                "This will overwrite any previous backup. Please keep SideStore open until the backup is complete.",
-                "此操作将覆盖之前的备份。请在备份完成前保持 SideStore 处于打开状态。"
-            )
+            let title = "Bắt đầu sao lưu?"
+            let message = "Thao tác này sẽ ghi đè lên bản sao lưu trước đó. Vui lòng giữ SideStore luôn mở cho đến khi quá trình sao lưu hoàn tất."
 
             let alertController = UIAlertController(title: title, message: message, preferredStyle: .actionSheet)
-            alertController.addAction(UIAlertAction(title: self.L("Hủy", "Cancel", "取消"), style: .cancel))
+            alertController.addAction(UIAlertAction(title: "Hủy", style: .cancel))
             
-            let actionTitle = String(format: self.L("Sao lưu %@", "Back Up %@", "备份 %@"), installedApp.name)
+            let actionTitle = String(format: "Sao lưu %@", installedApp.name)
             alertController.addAction(UIAlertAction(title: actionTitle, style: .default, handler: { (action) in
                 debugLog("[UI] User confirmed backup dialog for app: \(installedApp.bundleIdentifier). Triggering AppManager.shared.backup.")
                 AppManager.shared.backup(installedApp, presentingViewController: self) { (result) in
@@ -2887,22 +2528,15 @@ private extension MyAppsViewController
     }
     
     func importBackup(for installedApp: InstalledApp, isZip: Bool = false){
-        ImportExport.importBackup(presentingViewController: self, for: installedApp, isZip: isZip) { [weak self] result in
-            guard let self else { return }
+        ImportExport.importBackup(presentingViewController: self, for: installedApp, isZip: isZip) { result in
             var toast: ToastView
             switch(result){
             case .failure(let error):
                 toast = ToastView(error: error, opensLog: false)
                 break
             case .success:
-                toast = ToastView(
-                    text: String(format: self.L("Đã nhập bản sao lưu cho %@", "Imported backup for %@", "已导入 %@ 的备份"), installedApp.name),
-                    detailText: self.L(
-                        "Sử dụng tùy chọn 'Khôi phục bản sao lưu' để nạp dữ liệu vừa nhập vào ứng dụng.",
-                        "Use the 'Restore Backup' option to load the imported data into the app.",
-                        "请使用“恢复备份”选项将导入的数据加载到应用中。"
-                    )
-                )
+                toast = ToastView(text: "Đã nhập bản sao lưu cho \(installedApp.name)",
+                                  detailText: "Sử dụng tùy chọn 'Khôi phục bản sao lưu' để nạp dữ liệu vừa nhập vào ứng dụng.")
             }
             DispatchQueue.main.async {
                 toast.show(in: self)
@@ -2933,21 +2567,10 @@ private extension MyAppsViewController
     func restore(_ installedApp: InstalledApp)
     {
         Task { @MainActor in
-            let message = String(
-                format: self.L(
-                    "Thao tác này sẽ thay thế toàn bộ dữ liệu hiện tại trong ứng dụng %@.",
-                    "This will replace all current data in %@ with the backup.",
-                    "此操作将使用备份替换 %@ 中的所有当前数据。"
-                ),
-                installedApp.name
-            )
-            let alertController = UIAlertController(
-                title: self.L("Bạn có chắc chắn muốn khôi phục bản sao lưu này không?", "Are you sure you want to restore this backup?", "确定要恢复此备份吗？"),
-                message: message,
-                preferredStyle: .actionSheet
-            )
-            alertController.addAction(UIAlertAction(title: self.L("Hủy", "Cancel", "取消"), style: .cancel))
-            alertController.addAction(UIAlertAction(title: self.L("Khôi phục bản sao lưu", "Restore Backup", "恢复备份"), style: .destructive, handler: { (action) in
+            let message = String(format: "Thao tác này sẽ thay thế toàn bộ dữ liệu hiện tại trong ứng dụng %@.", installedApp.name)
+            let alertController = UIAlertController(title: "Bạn có chắc chắn muốn khôi phục bản sao lưu này không?", message: message, preferredStyle: .actionSheet)
+            alertController.addAction(UIAlertAction(title: "Hủy", style: .cancel))
+            alertController.addAction(UIAlertAction(title: "Khôi phục bản sao lưu", style: .destructive, handler: { (action) in
                 AppManager.shared.restore(installedApp, presentingViewController: self) { (result) in
                     do
                     {
@@ -3002,27 +2625,19 @@ private extension MyAppsViewController
         let documentPicker = UIDocumentPickerViewController(forExporting: [exportURL], asCopy: true)
         self.present(documentPicker, animated: true, completion: nil)
         #else
-        TVWebFileTransferManager.shared.startExport(
-            fileURL: backupURL,
-            title: L("Xuất bản sao lưu ứng dụng", "Export App Backup", "导出应用备份"),
-            presentingVC: self
-        )
+        TVWebFileTransferManager.shared.startExport(fileURL: backupURL, title: "Xuất bản sao lưu ứng dụng", presentingVC: self)
         #endif
     }
     
     func deleteBackup(for installedApp: InstalledApp)
     {
         let alertController = UIAlertController(
-            title: String(format: L("Xóa bản sao lưu của “%@”?", "Delete Backup for “%@”?", "删除“%@”的备份？"), installedApp.name),
-            message: L(
-                "Bạn có chắc chắn muốn xóa bản sao lưu của ứng dụng này không? Hành động này không thể hoàn tác.",
-                "Are you sure you want to delete the backup for this app? This action cannot be undone.",
-                "确定要删除该应用的备份吗？此操作无法撤销。"
-            ),
+            title: String(format: "Xóa bản sao lưu của “%@”?", installedApp.name),
+            message: "Bạn có chắc chắn muốn xóa bản sao lưu của ứng dụng này không? Hành động này không thể hoàn tác.",
             preferredStyle: .alert
         )
-        alertController.addAction(UIAlertAction(title: L("Hủy", "Cancel", "取消"), style: .cancel))
-        alertController.addAction(UIAlertAction(title: L("Xóa bản sao lưu", "Delete Backup", "删除备份"), style: .destructive) { [weak self] _ in
+        alertController.addAction(UIAlertAction(title: "Hủy", style: .cancel))
+        alertController.addAction(UIAlertAction(title: "Xóa bản sao lưu", style: .destructive) { [weak self] _ in
             guard let self = self else { return }
             do
             {
@@ -3057,7 +2672,7 @@ private extension MyAppsViewController
         #else
         TVWebFileTransferManager.shared.startImport(
             acceptedExtensions: ["png", "jpg", "jpeg"],
-            title: L("Tải lên biểu tượng ứng dụng tùy chỉnh", "Upload Custom App Icon", "上传自定义应用图标"),
+            title: "Tải lên biểu tượng ứng dụng tùy chỉnh",
             presentingVC: self
         ) { [weak self] fileURL in
             guard let self = self, let fileURL = fileURL else { return }
@@ -3225,7 +2840,7 @@ private extension MyAppsViewController
             {
                 debugLog("\(error)")
                 await MainActor.run {
-                    let toastView = ToastView(error: error.withLocalizedTitle(Self.L("Không thể kiểm tra cập nhật", "Unable to Check for Updates", "无法检查更新")))
+                    let toastView = ToastView(error: error.withLocalizedTitle("Không thể kiểm tra cập nhật"))
                     toastView.addTarget(nil, action: #selector(TabBarController.presentSources), for: .touchUpInside)
                     toastView.show(in: self)
                 }
@@ -3315,16 +2930,16 @@ extension MyAppsViewController
                 
                 if UserDefaults.standard.activeAppsLimit == nil || UserDefaults.standard.isAppLimitDisabled
                 {
-                    headerView.textLabel.text = self.L("ĐÃ CÀI ĐẶT", "INSTALLED", "已安装")
+                    headerView.textLabel.text = "ĐÃ CÀI ĐẶT"
                 }
                 else
                 {
-                    headerView.textLabel.text = self.L("ĐANG HOẠT ĐỘNG", "ACTIVE", "已激活")
+                    headerView.textLabel.text = "ĐANG HOẠT ĐỘNG"
                 }
                 
                 headerView.button.isIndicatingActivity = false
                 headerView.button.activityIndicatorView.color = CSSTheme.blue
-                headerView.button.setTitle(self.L("  Làm mới tất cả  ", "  Refresh All  ", "  全部续期  "), for: .normal)
+                headerView.button.setTitle("  Làm mới tất cả  ", for: .normal)
                 headerView.button.setTitleColor(CSSTheme.blue, for: .normal)
                 headerView.button.titleLabel?.font = UIFont.systemFont(ofSize: 12.5, weight: .bold)
                 headerView.button.backgroundColor = CSSTheme.pillBg
@@ -3340,7 +2955,7 @@ extension MyAppsViewController
                 if self.isRefreshingAllApps
                 {
                     headerView.button.isIndicatingActivity = true
-                    headerView.button.accessibilityLabel = self.L("Đang làm mới", "Refreshing", "正在续期")
+                    headerView.button.accessibilityLabel = "Đang làm mới"
                     headerView.button.accessibilityTraits.remove(.notEnabled)
                 }
                 else
@@ -3359,7 +2974,7 @@ extension MyAppsViewController
                 headerView.layoutMargins.left = self.view.layoutMargins.left
                 headerView.layoutMargins.right = self.view.layoutMargins.right
                 
-                headerView.textLabel.text = self.L("KHÔNG HOẠT ĐỘNG", "INACTIVE", "未激活")
+                headerView.textLabel.text = "KHÔNG HOẠT ĐỘNG"
                 self.styleSectionHeader(headerView, showDoctorShortcut: false)
                 
                 headerView.button.setTitle(nil, for: .normal)
@@ -3377,7 +2992,7 @@ extension MyAppsViewController
         case .activeApps, .inactiveApps:
             let footerView = collectionView.dequeueReusableSupplementaryView(ofKind: UICollectionView.elementKindSectionFooter, withReuseIdentifier: "InstalledAppsFooter", for: indexPath) as! InstalledAppsCollectionFooterView
             
-            // Dịch "View App IDs" sang 3 ngôn ngữ và thu gọn khung chứa nút bấm
+            // Dịch "View App IDs" sang tiếng Việt và thu gọn khung chứa nút bấm
             self.styleCompactAppIDsFooter(footerView)
             
             let managedTeam = self.resolveCurrentManagedTeam()
@@ -3395,10 +3010,7 @@ extension MyAppsViewController
                     let maximumAppIDCount = 10
                     let remainingAppIDs = max(0, maximumAppIDCount - registeredAppIDs)
                     
-                    footerView.textLabel.text = String(
-                        format: self.L("Còn lại %@ App ID khả dụng", "%@ App IDs Remaining", "剩余 %@ 个可用 App ID"),
-                        NSNumber(value: remainingAppIDs)
-                    )
+                    footerView.textLabel.text = String(format: "Còn lại %@ App ID khả dụng", NSNumber(value: remainingAppIDs))
                     footerView.textLabel.isHidden = false
                 }
                 else
@@ -3446,99 +3058,99 @@ extension MyAppsViewController
     {
         var actions = [UIMenuElement]()
         
-        let openAction = UIAction(title: L("Mở ứng dụng", "Open App", "打开应用"), image: UIImage(systemName: "arrow.up.forward.app")) { (action) in
+        let openAction = UIAction(title: "Mở ứng dụng", image: UIImage(systemName: "arrow.up.forward.app")) { (action) in
             self.open(installedApp)
         }
         
         let openMenu = UIMenu(title: "", options: .displayInline, children: [openAction])
         
-        let refreshAction = UIAction(title: L("Làm mới (Gia hạn)", "Refresh App", "续期应用"), image: UIImage(systemName: "arrow.clockwise")) { (action) in
+        let refreshAction = UIAction(title: "Làm mới (Gia hạn)", image: UIImage(systemName: "arrow.clockwise")) { (action) in
             self.refresh(installedApp)
         }
         
-        let resignAction = UIAction(title: L("Ký lại chứng chỉ", "Re-sign App", "重新签名"), image: UIImage(systemName: "signature")) { (action) in
+        let resignAction = UIAction(title: "Ký lại chứng chỉ", image: UIImage(systemName: "signature")) { (action) in
             self.resign(installedApp)
         }
         
-        let reinstallFromCacheAction = UIAction(title: L("Từ bộ nhớ đệm (Cache)", "From Cache", "从缓存重装"), image: UIImage(systemName: "signature")) { (action) in
+        let reinstallFromCacheAction = UIAction(title: "Từ bộ nhớ đệm (Cache)", image: UIImage(systemName: "signature")) { (action) in
             self.reinstallFromCache(installedApp)
         }
         
         var reinstallSubmenuActions: [UIMenuElement] = [reinstallFromCacheAction]
         if let storeApp = installedApp.storeApp
         {
-            let reinstallFromSourceAction = UIAction(title: L("Tải lại từ Nguồn", "Download from Source", "从软件源重新下载"), image: UIImage(systemName: "icloud.and.arrow.down")) { [weak self] (action) in
+            let reinstallFromSourceAction = UIAction(title: "Tải lại từ Nguồn", image: UIImage(systemName: "icloud.and.arrow.down")) { [weak self] (action) in
                 self?.reinstallFromSource(storeApp)
             }
             reinstallSubmenuActions.append(reinstallFromSourceAction)
         }
-        let reinstallMenu = UIMenu(title: L("Cài đặt lại", "Reinstall", "重新安装"), image: UIImage(systemName: "arrow.triangle.2.circlepath"), children: reinstallSubmenuActions)
+        let reinstallMenu = UIMenu(title: "Cài đặt lại", image: UIImage(systemName: "arrow.triangle.2.circlepath"), children: reinstallSubmenuActions)
         
-        let activateAction = UIAction(title: L("Kích hoạt", "Activate", "激活"), image: UIImage(systemName: "checkmark.circle")) { (action) in
+        let activateAction = UIAction(title: "Kích hoạt", image: UIImage(systemName: "checkmark.circle")) { (action) in
             self.activate(installedApp)
         }
         
-        let deactivateAction = UIAction(title: L("Hủy kích hoạt", "Deactivate", "停用"), image: UIImage(systemName: "xmark.circle"), attributes: .destructive) { (action) in
+        let deactivateAction = UIAction(title: "Hủy kích hoạt", image: UIImage(systemName: "xmark.circle"), attributes: .destructive) { (action) in
             self.deactivate(installedApp)
         }
         
-        let deleteAppAction = UIAction(title: L("Xóa ứng dụng", "Delete App", "删除应用"), image: UIImage(systemName: "trash"), attributes: .destructive) { (action) in
+        let deleteAppAction = UIAction(title: "Xóa ứng dụng", image: UIImage(systemName: "trash"), attributes: .destructive) { (action) in
             self.deleteApp(installedApp)
         }
         
-        let removeAction = UIAction(title: L("Gỡ khỏi danh sách", "Remove from List", "从列表中移除"), image: UIImage(systemName: "trash"), attributes: .destructive) { (action) in
+        let removeAction = UIAction(title: "Gỡ khỏi danh sách", image: UIImage(systemName: "trash"), attributes: .destructive) { (action) in
             self.remove(installedApp)
         }
         
-        let jitAction = UIAction(title: L("Bật tăng tốc JIT", "Enable JIT", "启用 JIT 加速"), image: UIImage(systemName: "bolt")) { (action) in
+        let jitAction = UIAction(title: "Bật tăng tốc JIT", image: UIImage(systemName: "bolt")) { (action) in
             self.enableJIT(for: installedApp)
         }
         
-        let backupAction = UIAction(title: L("Tạo bản sao lưu", "Create Backup", "创建备份"), image: UIImage(systemName: "doc.on.doc")) { (action) in
+        let backupAction = UIAction(title: "Tạo bản sao lưu", image: UIImage(systemName: "doc.on.doc")) { (action) in
             self.backup(installedApp)
         }
         
-        let exportRawBackupAction = UIAction(title: L("Xuất thư mục gốc (Raw)", "Export Raw Folder", "导出原始文件夹 (Raw)"), image: UIImage(systemName: "folder")) { (action) in
+        let exportRawBackupAction = UIAction(title: "Xuất thư mục gốc (Raw)", image: UIImage(systemName: "folder")) { (action) in
             self.exportBackup(for: installedApp, asZip: false)
         }
         
-        let exportZipBackupAction = UIAction(title: L("Xuất tệp nén (ZIP)", "Export ZIP Archive", "导出压缩包 (ZIP)"), image: UIImage(systemName: "doc.zipper") ?? UIImage(systemName: "archivebox")) { (action) in
+        let exportZipBackupAction = UIAction(title: "Xuất tệp nén (ZIP)", image: UIImage(systemName: "doc.zipper") ?? UIImage(systemName: "archivebox")) { (action) in
             self.exportBackup(for: installedApp, asZip: true)
         }
         
-        let exportBackupMenu = UIMenu(title: L("Xuất bản sao lưu", "Export Backup", "导出备份"), image: UIImage(systemName: "arrow.up.doc"), children: [exportRawBackupAction, exportZipBackupAction])
+        let exportBackupMenu = UIMenu(title: "Xuất bản sao lưu", image: UIImage(systemName: "arrow.up.doc"), children: [exportRawBackupAction, exportZipBackupAction])
         
-        let importRawBackupAction = UIAction(title: L("Nhập thư mục gốc (Raw)", "Import Raw Folder", "导入原始文件夹 (Raw)"), image: UIImage(systemName: "folder")) { (action) in
+        let importRawBackupAction = UIAction(title: "Nhập thư mục gốc (Raw)", image: UIImage(systemName: "folder")) { (action) in
             self.importBackup(for: installedApp, isZip: false)
         }
         
-        let importZipBackupAction = UIAction(title: L("Nhập tệp nén (ZIP)", "Import ZIP Archive", "导入压缩包 (ZIP)"), image: UIImage(systemName: "doc.zipper") ?? UIImage(systemName: "archivebox")) { (action) in
+        let importZipBackupAction = UIAction(title: "Nhập tệp nén (ZIP)", image: UIImage(systemName: "doc.zipper") ?? UIImage(systemName: "archivebox")) { (action) in
             self.importBackup(for: installedApp, isZip: true)
         }
         
-        let importBackupMenu = UIMenu(title: L("Nhập bản sao lưu", "Import Backup", "导入备份"), image: UIImage(systemName: "arrow.down.doc"), children: [importRawBackupAction, importZipBackupAction])
+        let importBackupMenu = UIMenu(title: "Nhập bản sao lưu", image: UIImage(systemName: "arrow.down.doc"), children: [importRawBackupAction, importZipBackupAction])
         
-        let restoreBackupAction = UIAction(title: L("Khôi phục bản sao lưu", "Restore Backup", "恢复备份"), image: UIImage(systemName: "arrow.down.doc")) { (action) in
+        let restoreBackupAction = UIAction(title: "Khôi phục bản sao lưu", image: UIImage(systemName: "arrow.down.doc")) { (action) in
             self.restore(installedApp)
         }
 
-        let restorePreviousBackupAction = UIAction(title: L("Khôi phục bản sao lưu liền trước", "Restore Previous Backup", "恢复上一次备份"), image: UIImage(systemName: "arrow.down.doc")) { (action) in
+        let restorePreviousBackupAction = UIAction(title: "Khôi phục bản sao lưu liền trước", image: UIImage(systemName: "arrow.down.doc")) { (action) in
             self.restorePreviousBackup(for: installedApp)
         }
         
-        let deleteBackupAction = UIAction(title: L("Xóa bản sao lưu", "Delete Backup", "删除备份"), image: UIImage(systemName: "trash"), attributes: .destructive) { (action) in
+        let deleteBackupAction = UIAction(title: "Xóa bản sao lưu", image: UIImage(systemName: "trash"), attributes: .destructive) { (action) in
             self.deleteBackup(for: installedApp)
         }
         
-        let chooseIconAction = UIAction(title: L("Chọn từ Thư viện ảnh", "Choose from Photos", "从相册选择"), image: UIImage(systemName: "photo")) { (action) in
+        let chooseIconAction = UIAction(title: "Chọn từ Thư viện ảnh", image: UIImage(systemName: "photo")) { (action) in
             self.chooseIcon(for: installedApp)
         }
         
-        let removeIconAction = UIAction(title: L("Khôi phục biểu tượng gốc", "Restore Default Icon", "恢复默认图标"), image: UIImage(systemName: "trash"), attributes: [.destructive]) { (action) in
+        let removeIconAction = UIAction(title: "Khôi phục biểu tượng gốc", image: UIImage(systemName: "trash"), attributes: [.destructive]) { (action) in
             self.changeIcon(for: installedApp, to: nil)
         }
         
-        let infoAction = UIAction(title: L("Thông tin chi tiết", "App Info", "应用详情"), image: UIImage(systemName: "info.circle")) { [weak self] (action) in
+        let infoAction = UIAction(title: "Thông tin chi tiết", image: UIImage(systemName: "info.circle")) { [weak self] (action) in
             self?.showAppInfo(installedApp)
         }
         
@@ -3548,7 +3160,7 @@ extension MyAppsViewController
             changeIconActions.append(removeIconAction)
         }
         
-        let changeIconMenu = UIMenu(title: L("Đổi biểu tượng (Icon)", "Change App Icon", "更换应用图标"), image: UIImage(systemName: "photo"), children: changeIconActions)
+        let changeIconMenu = UIMenu(title: "Đổi biểu tượng (Icon)", image: UIImage(systemName: "photo"), children: changeIconActions)
         
         var backupSubmenuActions = [UIMenuElement]()
         
@@ -3601,13 +3213,13 @@ extension MyAppsViewController
             backupSubmenuActions.append(restorePreviousBackupAction)
         }
         
-        let backupMenu = UIMenu(title: L("Sao lưu & Khôi phục", "Backup & Restore", "备份与恢复"), image: UIImage(systemName: "archivebox"), children: backupSubmenuActions)
+        let backupMenu = UIMenu(title: "Sao lưu & Khôi phục", image: UIImage(systemName: "archivebox"), children: backupSubmenuActions)
         
-        let setProfileAction = UIAction(title: L("Đổi hồ sơ cấu hình (Profile)", "Change Provisioning Profile", "更换描述文件 (Profile)"), image: UIImage(systemName: "doc.badge.gearshape")) { [weak self] _ in
+        let setProfileAction = UIAction(title: "Đổi hồ sơ cấu hình (Profile)", image: UIImage(systemName: "doc.badge.gearshape")) { [weak self] _ in
             self?.presentSetProfileAlert(for: installedApp)
         }
         
-        let resetProfileAction = UIAction(title: L("Đặt lại hồ sơ mặc định", "Reset to Default Profile", "重置为默认描述文件"), image: UIImage(systemName: "arrow.counterclockwise")) { [weak self] _ in
+        let resetProfileAction = UIAction(title: "Đặt lại hồ sơ mặc định", image: UIImage(systemName: "arrow.counterclockwise")) { [weak self] _ in
             self?.resetProfile(for: installedApp)
         }
         
@@ -3615,7 +3227,7 @@ extension MyAppsViewController
         if ProfileManager.shared.getAssignedProfile(for: installedApp.bundleIdentifier) != nil || installedApp.certificateSerialNumber != nil {
             profileSubmenuActions.append(resetProfileAction)
         }
-        let profileMenu = UIMenu(title: L("Hồ sơ cấu hình (Profile)", "Provisioning Profile", "描述文件 (Profile)"), image: UIImage(systemName: "doc.plaintext"), children: profileSubmenuActions)
+        let profileMenu = UIMenu(title: "Hồ sơ cấu hình (Profile)", image: UIImage(systemName: "doc.plaintext"), children: profileSubmenuActions)
         
         if installedApp.resignedBundleIdentifier.isAltStoreAppID
         {

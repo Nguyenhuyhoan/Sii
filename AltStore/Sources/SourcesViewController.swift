@@ -11,6 +11,7 @@
 import SwiftUI
 @preconcurrency import WebKit
 import CoreData
+import ImageIO
 import Nuke
 
 // MARK: - 🎨 BỘ GIAO DIỆN CHUẨN CSS THEME (BẢN CŨ XANH - TÍM + ICON HERO BANNER BẢN MỚI)
@@ -58,13 +59,24 @@ private struct SourcesCSSTheme {
     }
 }
 
-// MARK: - 🎬 CÁC THÀNH PHẦN VIDEO LẤY NGUYÊN BẢN TỪ TAB TỔNG QUAN (NEWSVIEWCONTROLLER)
+// MARK: - 🎬 CÁC THÀNH PHẦN VIDEO ĐỒNG BỘ 100% VỚI TAB TỔNG QUAN (NEWSVIEWCONTROLLER)
 private enum OverviewVideoCSSTheme {
     static let primary = SwiftUI.Color(red: 0/255, green: 123/255, blue: 255/255)      // #007bff (--primary-blue)
     static let secondary = SwiftUI.Color(red: 111/255, green: 66/255, blue: 193/255)   // #6f42c1 (--primary-purple)
     static let green = SwiftUI.Color(red: 40/255, green: 167/255, blue: 69/255)        // #28a745 (--primary-green)
     static let red = SwiftUI.Color(red: 220/255, green: 53/255, blue: 69/255)          // #dc3545 (--primary-red)
     static let pureBlack = SwiftUI.Color(red: 0/255, green: 0/255, blue: 0/255)        // #000000
+
+    static let heroStart = SwiftUI.Color(red: 0/255, green: 123/255, blue: 255/255).opacity(0.95)
+    static let heroEnd = SwiftUI.Color(red: 111/255, green: 66/255, blue: 193/255).opacity(0.92)
+
+    static var heroGradient: LinearGradient {
+        LinearGradient(
+            colors: [heroStart, heroEnd],
+            startPoint: .topLeading,
+            endPoint: .bottomTrailing
+        )
+    }
 
     static var accentBarGradient: LinearGradient {
         LinearGradient(
@@ -94,6 +106,120 @@ private enum OverviewVideoCSSTheme {
     static let innerRowBackground = SwiftUI.Color(red: 245/255, green: 248/255, blue: 255/255)
     static let border = SwiftUI.Color(red: 220/255, green: 226/255, blue: 236/255)
     static let innerBorder = SwiftUI.Color(red: 222/255, green: 229/255, blue: 240/255)
+}
+
+private struct OverviewBounceButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some SwiftUI.View {
+        configuration.label
+            .scaleEffect(configuration.isPressed ? 0.97 : 1.0)
+            .opacity(configuration.isPressed ? 0.92 : 1.0)
+            .animation(.spring(response: 0.26, dampingFraction: 0.68), value: configuration.isPressed)
+    }
+}
+
+/// Bộ tải và giải mã Thumbnail Video YouTube trên Background Thread + Cache RAM + Chống tải trùng lặp (Giống hệt NewsViewController)
+private final class OverviewVideoPosterCacheManager: @unchecked Sendable {
+    static let shared = OverviewVideoPosterCacheManager()
+    private let cache = NSCache<NSString, UIImage>()
+    private let session: URLSession
+    private let lock = NSLock()
+    private var inFlightTasks: [String: Task<UIImage?, Never>] = [:]
+
+    private init() {
+        cache.countLimit = 30
+        cache.totalCostLimit = 50 * 1024 * 1024
+        let config = URLSessionConfiguration.default
+        config.requestCachePolicy = .returnCacheDataElseLoad
+        config.urlCache = URLCache(memoryCapacity: 25 * 1024 * 1024, diskCapacity: 100 * 1024 * 1024)
+        session = URLSession(configuration: config)
+    }
+
+    func cachedImage(for urlString: String) -> UIImage? {
+        cache.object(forKey: urlString as NSString)
+    }
+
+    func prefetchThumbnails(for videoIDs: [String]) {
+        for videoID in videoIDs {
+            let urls = [
+                "https://i.ytimg.com/vi/\(videoID)/maxresdefault.jpg",
+                "https://i.ytimg.com/vi/\(videoID)/hqdefault.jpg"
+            ]
+            for urlString in urls where cachedImage(for: urlString) == nil {
+                Task.detached(priority: .utility) {
+                    _ = await Self.shared.loadAndDecodeImage(urlString: urlString)
+                }
+            }
+        }
+    }
+
+    func loadAndDecodeImage(urlString: String, maxDimension: CGFloat = 1080) async -> UIImage? {
+        if let existing = cachedImage(for: urlString) {
+            return existing
+        }
+
+        let task: Task<UIImage?, Never> = lock.withLock {
+            if let existingTask = inFlightTasks[urlString] {
+                return existingTask
+            }
+            let newTask = Task.detached(priority: .utility) { [weak self] () -> UIImage? in
+                guard let self = self, let url = URL(string: urlString) else { return nil }
+                defer {
+                    self.lock.withLock {
+                        _ = self.inFlightTasks.removeValue(forKey: urlString)
+                    }
+                }
+                if let cached = self.cachedImage(for: urlString) {
+                    return cached
+                }
+                do {
+                    let (data, response) = try await self.session.data(from: url)
+                    if let httpResponse = response as? HTTPURLResponse, httpResponse.statusCode >= 400 {
+                        return nil
+                    }
+                    let options: [CFString: Any] = [
+                        kCGImageSourceShouldCache: false
+                    ]
+                    guard let source = CGImageSourceCreateWithData(data as CFData, options as CFDictionary) else {
+                        if let rawImage = UIImage(data: data) {
+                            self.cache.setObject(rawImage, forKey: urlString as NSString)
+                            return rawImage
+                        }
+                        return nil
+                    }
+                    let downsampleOptions: [CFString: Any] = [
+                        kCGImageSourceCreateThumbnailFromImageAlways: true,
+                        kCGImageSourceShouldCacheImmediately: true,
+                        kCGImageSourceCreateThumbnailWithTransform: true,
+                        kCGImageSourceThumbnailMaxPixelSize: maxDimension
+                    ]
+                    if let cgImage = CGImageSourceCreateThumbnailAtIndex(source, 0, downsampleOptions as CFDictionary) {
+                        let decoded = UIImage(cgImage: cgImage)
+                        self.cache.setObject(decoded, forKey: urlString as NSString)
+                        return decoded
+                    }
+                    if let fallback = UIImage(data: data)?.preparingForDisplay() {
+                        self.cache.setObject(fallback, forKey: urlString as NSString)
+                        return fallback
+                    }
+                    return nil
+                } catch {
+                    return nil
+                }
+            }
+            inFlightTasks[urlString] = newTask
+            return newTask
+        }
+
+        return await task.value
+    }
+}
+
+/// Bộ quản lý dùng chung WKProcessPool giúp khi người dùng nhấn Play thì WebView mở tức thì mà không làm giật lúc cuộn
+@MainActor
+private final class OverviewWebKitWarmupPool {
+    static let shared = OverviewWebKitWarmupPool()
+    let processPool = WKProcessPool()
+    private init() {}
 }
 
 private struct OverviewSectionHeaderView: SwiftUI.View {
@@ -188,27 +314,39 @@ private struct OverviewSkySectionCard<Content: SwiftUI.View>: SwiftUI.View {
     }
 }
 
-/// Khung phát video dọc tỉ lệ 9:19.5 lấy nguyên bản từ tab Tổng quan (NewsViewController)
+// MARK: - 🎬 KHUNG VIDEO DỌC 9:19.5 SIÊU MƯỢT (CHỐNG ĐƠ/GIẬT 100% KHI LƯỚT CUỘN - GIỐNG HỆT NEWSVIEWCONTROLLER)
+/// Khi người dùng lướt cuộn: Hiển thị ảnh Poster tĩnh đã giải mã sẵn trên RAM (nhẹ như 1 bức ảnh thường, không khởi tạo WKWebView lúc đang cuộn).
+/// Khi người dùng chạm vào xem: Lập tức bung trình phát YouTube.
 private struct OverviewIPhone14VerticalVideoFrameView: SwiftUI.View {
     let videoID: String
+    @State private var isPlayerActive: Bool = false
     @State private var isVisibleOnScreen: Bool = false
-    @State private var shouldMountWebView: Bool = false
-    @State private var mountTask: Task<Void, Never>? = nil
+    @State private var posterImage: UIImage? = nil
 
     private let iPhone14CornerRadius: CGFloat = OverviewVideoCSSTheme.mediaFrameCornerRadius
+
+    private var maxResThumbnailURL: String {
+        "https://i.ytimg.com/vi/\(videoID)/maxresdefault.jpg"
+    }
+
+    private var hqThumbnailURL: String {
+        "https://i.ytimg.com/vi/\(videoID)/hqdefault.jpg"
+    }
 
     var body: some SwiftUI.View {
         ZStack {
             SwiftUI.Color.black
-            if shouldMountWebView {
+
+            if isPlayerActive {
                 OverviewYouTubeVerticalPlayerWebView(
                     videoID: videoID,
-                    isVisibleOnScreen: isVisibleOnScreen
+                    isVisibleOnScreen: isVisibleOnScreen,
+                    autoplay: true
                 )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .transition(.opacity)
             } else {
-                ProgressView()
-                    .tint(OverviewVideoCSSTheme.primary)
+                posterPreviewLayer
             }
         }
         .aspectRatio(9.0 / 19.5, contentMode: .fit)
@@ -223,29 +361,114 @@ private struct OverviewIPhone14VerticalVideoFrameView: SwiftUI.View {
         )
         .shadow(color: OverviewVideoCSSTheme.secondary.opacity(0.24), radius: 14, x: 0, y: 7)
         .padding(.horizontal, 4)
+        .task(id: videoID) {
+            if let cached = OverviewVideoPosterCacheManager.shared.cachedImage(for: maxResThumbnailURL)
+                ?? OverviewVideoPosterCacheManager.shared.cachedImage(for: hqThumbnailURL) {
+                self.posterImage = cached
+                return
+            }
+            if let loadedMax = await OverviewVideoPosterCacheManager.shared.loadAndDecodeImage(urlString: maxResThumbnailURL) {
+                self.posterImage = loadedMax
+            } else if let loadedHQ = await OverviewVideoPosterCacheManager.shared.loadAndDecodeImage(urlString: hqThumbnailURL) {
+                self.posterImage = loadedHQ
+            }
+        }
         .onAppear {
             isVisibleOnScreen = true
-            if !shouldMountWebView {
-                mountTask?.cancel()
-                mountTask = Task { @MainActor in
-                    try? await Task.sleep(nanoseconds: 180_000_000)
-                    guard !Task.isCancelled, isVisibleOnScreen else { return }
-                    shouldMountWebView = true
-                }
-            }
         }
         .onDisappear {
             isVisibleOnScreen = false
-            mountTask?.cancel()
-            mountTask = nil
         }
+    }
+
+    private var posterPreviewLayer: some SwiftUI.View {
+        SwiftUI.Button {
+            withAnimation(.easeInOut(duration: 0.2)) {
+                isPlayerActive = true
+            }
+        } label: {
+            ZStack {
+                // Lớp nền Poster Video đã giải mã sẵn
+                GeometryReader { geo in
+                    if let poster = posterImage {
+                        SwiftUI.Image(uiImage: poster)
+                            .resizable()
+                            .scaledToFill()
+                            .frame(width: geo.size.width, height: geo.size.height)
+                            .clipped()
+                    } else {
+                        LinearGradient(
+                            colors: [
+                                SwiftUI.Color(red: 18/255, green: 24/255, blue: 42/255),
+                                SwiftUI.Color(red: 36/255, green: 22/255, blue: 68/255)
+                            ],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        )
+                    }
+                }
+
+                // Lớp phủ tối nhẹ làm nổi bật nút Play
+                LinearGradient(
+                    colors: [
+                        SwiftUI.Color.black.opacity(0.25),
+                        SwiftUI.Color.black.opacity(0.10),
+                        SwiftUI.Color.black.opacity(0.45)
+                    ],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+
+                // Nút Play trung tâm + Nhãn hướng dẫn
+                VStack(spacing: 14) {
+                    ZStack {
+                        Circle()
+                            .fill(SwiftUI.Color.white.opacity(0.22))
+                            .frame(width: 86, height: 86)
+
+                        Circle()
+                            .fill(OverviewVideoCSSTheme.heroGradient)
+                            .frame(width: 70, height: 70)
+                            .overlay(
+                                Circle()
+                                    .stroke(SwiftUI.Color.white.opacity(0.85), lineWidth: 2)
+                            )
+                            .shadow(color: OverviewVideoCSSTheme.primary.opacity(0.45), radius: 12, x: 0, y: 6)
+
+                        SwiftUI.Image(systemName: "play.fill")
+                            .font(.system(size: 28, weight: .black))
+                            .foregroundColor(.white)
+                            .offset(x: 2)
+                    }
+
+                    HStack(spacing: 6) {
+                        SwiftUI.Image(systemName: "hand.tap.fill")
+                            .font(.system(size: 13, weight: .bold))
+                        SwiftUI.Text("Chạm để phát video hướng dẫn")
+                            .font(.system(size: 13.5, weight: .bold))
+                    }
+                    .foregroundColor(.white)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 8)
+                    .background(SwiftUI.Color.black.opacity(0.62))
+                    .clipShape(Capsule())
+                    .overlay(
+                        Capsule()
+                            .stroke(SwiftUI.Color.white.opacity(0.28), lineWidth: 1)
+                    )
+                }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(OverviewBounceButtonStyle())
     }
 }
 
-/// WebView nhúng trình phát YouTube tối ưu cho khung dọc 9:19.5 lấy nguyên bản từ tab Tổng quan (NewsViewController)
+/// WebView nhúng trình phát YouTube tối ưu cho khung dọc 9:19.5 (Chỉ nạp khi người dùng bấm Play - Giống hệt NewsViewController)
 private struct OverviewYouTubeVerticalPlayerWebView: UIViewRepresentable {
     let videoID: String
     let isVisibleOnScreen: Bool
+    var autoplay: Bool = true
 
     func makeCoordinator() -> Coordinator {
         Coordinator()
@@ -253,8 +476,9 @@ private struct OverviewYouTubeVerticalPlayerWebView: UIViewRepresentable {
 
     func makeUIView(context: Context) -> WKWebView {
         let config = WKWebViewConfiguration()
+        config.processPool = OverviewWebKitWarmupPool.shared.processPool
         config.allowsInlineMediaPlayback = true
-        config.mediaTypesRequiringUserActionForPlayback = [.all]
+        config.mediaTypesRequiringUserActionForPlayback = []
         config.suppressesIncrementalRendering = false
 
         let webView = WKWebView(frame: .zero, configuration: config)
@@ -280,7 +504,8 @@ private struct OverviewYouTubeVerticalPlayerWebView: UIViewRepresentable {
         context.coordinator.loadedVideoID = videoID
 
         let originDomain = "https://sidestore.io"
-        let embedURL = "https://www.youtube-nocookie.com/embed/\(videoID)?playsinline=1&rel=0&modestbranding=1&fs=1&enablejsapi=1&origin=\(originDomain)"
+        let autoParam = autoplay ? "1" : "0"
+        let embedURL = "https://www.youtube-nocookie.com/embed/\(videoID)?playsinline=1&autoplay=\(autoParam)&rel=0&modestbranding=1&fs=1&enablejsapi=1&origin=\(originDomain)"
 
         let embedHTML = """
         <!DOCTYPE html>
@@ -2058,6 +2283,15 @@ private final class GuideArticleDetailViewController: UIViewController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
+        _ = OverviewWebKitWarmupPool.shared
+        let videoIDs = article.blocks.compactMap { block -> String? in
+            if case .youtube(let id) = block.type { return id }
+            return nil
+        }
+        if !videoIDs.isEmpty {
+            OverviewVideoPosterCacheManager.shared.prefetchThumbnails(for: videoIDs)
+        }
+
         overrideUserInterfaceStyle = .light
         title = nil
         navigationItem.title = nil
@@ -2512,6 +2746,7 @@ final class SourcesViewController: UICollectionViewController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
+        _ = OverviewWebKitWarmupPool.shared
 
         // Khoá giao diện Sáng (Light Mode) để chữ đen tuyền luôn hiển thị rõ nét nhất trên nền thẻ trắng
         overrideUserInterfaceStyle = .light
@@ -2567,6 +2802,18 @@ final class SourcesViewController: UICollectionViewController {
 
 // MARK: - 🎨 THIẾT LẬP GIAO DIỆN BẢN CŨ & TẢI DỮ LIỆU GITHUB
 private extension SourcesViewController {
+    func prefetchAllArticleVideoThumbnails(_ articlesList: [GuideArticle]) {
+        let allVideoIDs = articlesList.flatMap { article in
+            article.blocks.compactMap { block -> String? in
+                if case .youtube(let id) = block.type { return id }
+                return nil
+            }
+        }
+        if !allVideoIDs.isEmpty {
+            OverviewVideoPosterCacheManager.shared.prefetchThumbnails(for: allVideoIDs)
+        }
+    }
+
     func setupGuidesTableViewInterface() {
         collectionView.dataSource = nil
         collectionView.prefetchDataSource = nil
@@ -2712,6 +2959,7 @@ private extension SourcesViewController {
                 self.heroHeaderView.updateCount(cachedArticles.count)
                 self.guidesTableView.reloadData()
                 self.stateCardView.isHidden = true
+                self.prefetchAllArticleVideoThumbnails(cachedArticles)
             }
         }
 
@@ -2767,6 +3015,7 @@ private extension SourcesViewController {
                     self.guidesTableView.reloadData()
                     self.stateCardView.isHidden = true
                     self.stateActivityIndicator.stopAnimating()
+                    self.prefetchAllArticleVideoThumbnails(parsedArticles)
                 } else if self.articles.isEmpty {
                     self.showErrorState(message: "Hiện chưa có bài viết hướng dẫn nào trong tệp cấu hình.")
                 }

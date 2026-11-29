@@ -1288,6 +1288,7 @@ extension SettingsViewController
         
         static var allCases: [AdvancedSettingsRow] {
             return [
+                .sendFeedback,
                 .anisetteServers,
                 .pairingFileManagement,
                 .refreshAttempts,
@@ -1317,18 +1318,18 @@ extension SettingsViewController
         }
     }
 
-    // MARK: - 📦 GỘP TẤT CẢ CÁC MỤC CÀI ĐẶT THÀNH 1 MỤC DUY NHẤT CHUẨN GỐC (CÓ MỤC NGÔN NGỮ)
-    fileprivate enum UnifiedSettingsItem: CaseIterable
+    // MARK: - 📦 GỘP TẤT CẢ CÁC MỤC CÀI ĐẶT THÀNH 1 MỤC DUY NHẤT CHUẨN GỐC (MỖI MỤC 1 CELL RIÊNG BIỆT)
+    fileprivate enum UnifiedSettingsItem: Int, CaseIterable
     {
-        case language
-        case anisetteServers
-        case pairingAndDevices
-        case refreshAttempts
-        case refreshSideJITServer
-        case certificateManagement
-        case userCustomizations
-        case errorLog
-        case clearCache
+        case language = 0
+        case anisetteServers = 1
+        case pairingAndDevices = 2
+        case refreshAttempts = 3
+        case refreshSideJITServer = 4
+        case certificateManagement = 5
+        case userCustomizations = 6
+        case errorLog = 7
+        case clearCache = 8
 
         static var activeItems: [UnifiedSettingsItem] {
             return [
@@ -1342,6 +1343,11 @@ extension SettingsViewController
                 .errorLog,
                 .clearCache
             ]
+        }
+
+        // Tag định danh riêng trên UITableViewCell để tránh tuyệt đối nhầm lẫn giữa các dòng Static Cell
+        var cellIdentifierTag: Int {
+            return 9500 + self.rawValue
         }
 
         // Cấu hình Icon SF Symbols & Màu sắc riêng biệt cho từng mục
@@ -1368,11 +1374,12 @@ extension SettingsViewController
             }
         }
 
-        // Ánh xạ chính xác về IndexPath gốc trên Storyboard để giữ nguyên UI và Segue
+        // Ánh xạ 1-1: Mỗi mục trỏ tới 1 dòng Storyboard hoàn toàn khác nhau để KHÔNG BAO GIỜ dùng chung UITableViewCell!
+        // Đặc biệt: .language dùng dòng .sendFeedback (không có Segue trong Storyboard và không đụng tới .userCustomizations)
         var originalIndexPath: IndexPath {
             switch self {
             case .language:
-                return IndexPath(row: AdvancedSettingsRow.userCustomizations.rawValue, section: Section.advancedSettings.rawValue)
+                return IndexPath(row: AdvancedSettingsRow.sendFeedback.rawValue, section: Section.advancedSettings.rawValue)
             case .anisetteServers:
                 return IndexPath(row: AdvancedSettingsRow.anisetteServers.rawValue, section: Section.advancedSettings.rawValue)
             case .pairingAndDevices:
@@ -1553,15 +1560,22 @@ final class SettingsViewController: UITableViewController
     }
 
     override func shouldPerformSegue(withIdentifier identifier: String, sender: Any?) -> Bool {
+        // Chặn tuyệt đối các Segue tự động từ Storyboard cho Anisette, Pairing và Ngôn ngữ hiển thị
         if identifier == "anisetteServers" || identifier == "pairingFileManagement" {
             return false
         }
-        if let cell = sender as? UITableViewCell,
-           let indexPath = self.tableView.indexPath(for: cell),
-           Section.allCases[indexPath.section] == .advancedSettings {
-            let items = UnifiedSettingsItem.activeItems
-            if items.indices.contains(indexPath.row), items[indexPath.row] == .language {
+        if let cell = sender as? UITableViewCell {
+            if cell.tag == UnifiedSettingsItem.language.cellIdentifierTag ||
+               cell.tag == UnifiedSettingsItem.anisetteServers.cellIdentifierTag ||
+               cell.tag == UnifiedSettingsItem.pairingAndDevices.cellIdentifierTag {
                 return false
+            }
+            if let indexPath = self.tableView.indexPath(for: cell),
+               Section.allCases[indexPath.section] == .advancedSettings {
+                let items = UnifiedSettingsItem.activeItems
+                if items.indices.contains(indexPath.row), items[indexPath.row] == .language {
+                    return false
+                }
             }
         }
         return super.shouldPerformSegue(withIdentifier: identifier, sender: sender)
@@ -2275,6 +2289,7 @@ private extension SettingsViewController {
             "Clear Cache": "Xóa bộ nhớ đệm (Cache)",
             
             // Cài đặt nâng cao, Ngôn ngữ, Máy chủ Anisette & Pairing
+            "Send Feedback": "Ngôn ngữ hiển thị",
             "Language": "Ngôn ngữ hiển thị",
             "Display Language": "Ngôn ngữ hiển thị",
             "Ngôn ngữ": "Ngôn ngữ hiển thị",
@@ -2300,9 +2315,11 @@ private extension SettingsViewController {
 
     private func translateAndStyleLabelsInside(view: UIView, section: Section, row: Int) {
         let activeItems = UnifiedSettingsItem.activeItems
-        let isLanguageRow = (section == .advancedSettings && activeItems.indices.contains(row) && activeItems[row] == .language)
-        let isClearCacheRow = (section == .advancedSettings && activeItems.indices.contains(row) && activeItems[row] == .clearCache)
-        let isPairingRow = (section == .advancedSettings && activeItems.indices.contains(row) && activeItems[row] == .pairingAndDevices)
+        let currentItem: UnifiedSettingsItem? = (section == .advancedSettings && activeItems.indices.contains(row)) ? activeItems[row] : nil
+        let isLanguageRow = (currentItem == .language)
+        let isClearCacheRow = (currentItem == .clearCache)
+        let isPairingRow = (currentItem == .pairingAndDevices)
+        let isUserCustomizationsRow = (currentItem == .userCustomizations)
         let rowIconSpec = iconSpecForRow(section: section, row: row)
 
         for subview in view.subviews {
@@ -2327,9 +2344,14 @@ private extension SettingsViewController {
                     let rawText = label.polyglotOriginalText ?? label.attributedText?.string ?? label.text ?? ""
                     let cleanText: String
                     if isLanguageRow {
+                        label.polyglotOriginalText = "Ngôn ngữ hiển thị"
                         cleanText = Polyglot.shared.t("Ngôn ngữ hiển thị")
                     } else if isPairingRow {
+                        label.polyglotOriginalText = "Pairing & Thiết bị ghép nối"
                         cleanText = Polyglot.shared.t("Pairing & Thiết bị ghép nối")
+                    } else if isUserCustomizationsRow {
+                        label.polyglotOriginalText = "Tùy chỉnh giao diện & người dùng"
+                        cleanText = Polyglot.shared.t("Tùy chỉnh giao diện & người dùng")
                     } else {
                         cleanText = translateStaticText(rawText)
                     }
@@ -3122,9 +3144,12 @@ extension SettingsViewController
         }
         
         let effectiveIndexPath: IndexPath
+        var currentUnifiedItem: UnifiedSettingsItem? = nil
         if section == .advancedSettings {
             let activeItems = UnifiedSettingsItem.activeItems
-            effectiveIndexPath = activeItems[indexPath.row].originalIndexPath
+            let item = activeItems[indexPath.row]
+            currentUnifiedItem = item
+            effectiveIndexPath = item.originalIndexPath
         } else {
             effectiveIndexPath = indexPath
         }
@@ -3132,6 +3157,11 @@ extension SettingsViewController
         let cell = super.tableView(tableView, cellForRowAt: effectiveIndexPath)
         cell.overrideUserInterfaceStyle = .light
         cell.selectionStyle = .none
+        if let item = currentUnifiedItem {
+            cell.tag = item.cellIdentifierTag
+        } else {
+            cell.tag = 0
+        }
         
         if section == .account, let insetCell = cell as? InsetGroupTableViewCell {
             if indexPath.row == 0 {

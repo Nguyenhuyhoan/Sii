@@ -24,130 +24,10 @@ import UniformTypeIdentifiers
 import MinimuxerCommon
 import Combine
 
-// MARK: - 🌍 BỘ QUẢN LÝ ĐA NGÔN NGỮ TOÀN CỤC (VIỆT - ANH - TRUNG | GLOBAL CHO TOÀN APP)
-enum AppLang: String, CaseIterable, Identifiable {
-    case vi = "vi"
-    case en = "en"
-    case zh = "zh"
-
-    var id: String { rawValue }
-
-    private static let storageKey = "com.sidestore.app.selectedLanguageOverride"
-    static let didChangeNotification = Notification.Name("com.sidestore.app.languageDidChange")
-
-    /// Kiểm tra người dùng đang để chế độ Tự động theo iOS hay chọn thủ công
-    static var isFollowingSystem: Bool {
-        let saved = UserDefaults.standard.string(forKey: storageKey) ?? ""
-        return saved.isEmpty || saved == "system"
-    }
-
-    /// Tự động dò ngôn ngữ hệ thống iOS: Trùng Việt -> .vi, Trùng Trung -> .zh, Không trùng -> lấy Tiếng Anh (.en) làm gốc
-    static var systemDetected: AppLang {
-        let preferred = (Locale.preferredLanguages.first ?? "en").lowercased()
-        if preferred.hasPrefix("vi") {
-            return .vi
-        } else if preferred.hasPrefix("zh") {
-            return .zh
-        } else {
-            return .en
-        }
-    }
-
-    /// Ngôn ngữ áp dụng hiện tại cho toàn bộ ứng dụng
-    static var current: AppLang {
-        if let saved = UserDefaults.standard.string(forKey: storageKey),
-           let lang = AppLang(rawValue: saved) {
-            return lang
-        }
-        return systemDetected
-    }
-
-    /// Thiết lập ngôn ngữ (truyền `nil` để đặt về Tự động theo hệ thống iOS)
-    static func setLanguage(_ lang: AppLang?) {
-        if let lang = lang {
-            UserDefaults.standard.set(lang.rawValue, forKey: storageKey)
-        } else {
-            UserDefaults.standard.removeObject(forKey: storageKey)
-        }
-        UserDefaults.standard.synchronize()
-        NotificationCenter.default.post(name: didChangeNotification, object: nil)
-    }
-
-    var flagEmoji: String {
-        switch self {
-        case .vi: return "🇻🇳"
-        case .en: return "🇬🇧"
-        case .zh: return "🇨🇳"
-        }
-    }
-
-    var nativeTitle: String {
-        switch self {
-        case .vi: return "Tiếng Việt"
-        case .en: return "English"
-        case .zh: return "中文 (简体)"
-        }
-    }
-
-    var subtitleDescription: String {
-        switch self {
-        case .vi: return L("Ngôn ngữ Tiếng Việt", "Vietnamese", "越南语")
-        case .en: return L("Ngôn ngữ Tiếng Anh (Mặc định)", "English (Default)", "英语 (默认)")
-        case .zh: return L("Ngôn ngữ Tiếng Trung Giản Thể", "Simplified Chinese", "简体中文")
-        }
-    }
-
-    static var currentStatusBadgeText: String {
-        let active = current
-        if isFollowingSystem {
-            return L(
-                "Tự động (\(active.flagEmoji) \(active.nativeTitle))",
-                "Auto (\(active.flagEmoji) \(active.nativeTitle))",
-                "自动 (\(active.flagEmoji) \(active.nativeTitle))"
-            )
-        }
-        return "\(active.flagEmoji) \(active.nativeTitle)"
-    }
-}
-
-/// Hàm dịch nhanh Toàn Cục (Global) dùng được ở mọi file .swift trong toàn bộ App
-@inline(__always)
-func L(_ vi: String, _ en: String, _ zh: String) -> String {
-    switch AppLang.current {
-    case .vi: return vi
-    case .en: return en
-    case .zh: return zh
-    }
-}
-
-/// Class lắng nghe thay đổi ngôn ngữ cho các màn hình SwiftUI
-@MainActor
-final class AppLanguageObserver: ObservableObject {
-    static let shared = AppLanguageObserver()
-    @Published var activeLang: AppLang = AppLang.current
-    @Published var isSystemMode: Bool = AppLang.isFollowingSystem
-    private var cancellable: AnyCancellable?
-
-    private init() {
-        cancellable = NotificationCenter.default.publisher(for: AppLang.didChangeNotification)
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] _ in
-                self?.activeLang = AppLang.current
-                self?.isSystemMode = AppLang.isFollowingSystem
-            }
-    }
-
-    func select(_ lang: AppLang?) {
-        AppLang.setLanguage(lang)
-        activeLang = AppLang.current
-        isSystemMode = AppLang.isFollowingSystem
-    }
-}
-
 // MARK: - 🎨 BỘ GIAO DIỆN CHUẨN CSS THEME (ĐỒNG BỘ 100% TOÀN HỆ THỐNG & CHỮ ĐEN TUYỀN)
 private struct CSSTheme {
     static let white = UIColor.white
-    static let pureBlack = UIColor.black                                                 // #000000
+    static let pureBlack = UIColor.black                                                 // #000000 (Chữ đen tuyền độ tương phản tuyệt đối)
     static let light = UIColor(red: 245/255, green: 248/255, blue: 255/255, alpha: 1.0)   // #f5f8ff
     static let border = UIColor(red: 220/255, green: 226/255, blue: 236/255, alpha: 1.0)  // #dce2ec
     static let blue = UIColor(red: 0/255, green: 123/255, blue: 255/255, alpha: 1.0)      // #007bff
@@ -171,7 +51,7 @@ private struct CSSTheme {
     static let cornerRadius: CGFloat = 18.0
     static let innerCornerRadius: CGFloat = 14.0
 
-    // SwiftUI Colors (Phục vụ bảng Ngôn ngữ, Máy chủ Anisette & Pairing)
+    // SwiftUI Colors (Phục vụ bảng Máy chủ Anisette & Pairing)
     static let suiPrimary = SwiftUI.Color(red: 0/255, green: 123/255, blue: 255/255)
     static let suiSecondary = SwiftUI.Color(red: 111/255, green: 66/255, blue: 193/255)
     static let suiGreen = SwiftUI.Color(red: 40/255, green: 167/255, blue: 69/255)
@@ -217,7 +97,7 @@ private final class CSSGradientBackgroundView: UIView {
     }
 }
 
-// MARK: - 🌐 BỘ QUẢN LÝ & GIAO DIỆN CHỌN NGÔN NGỮ + MÁY CHỦ ANISETTE
+// MARK: - 🌐 BỘ QUẢN LÝ & GIAO DIỆN MÁY CHỦ ANISETTE
 private enum SettingsAnisetteDefaultsHelper {
     static var currentServerURL: String {
         let menuURL = UserDefaults.standard.menuAnisetteURL.trimmingCharacters(in: CharacterSet.whitespacesAndNewlines)
@@ -340,212 +220,6 @@ private struct SettingsSkySectionCard<Content: SwiftUI.View>: SwiftUI.View {
     }
 }
 
-// MARK: - 🗣️ GIAO DIỆN BẢNG CHỌN NGÔN NGỮ ỨNG DỤNG (VIỆT / ANH / TRUNG / HỆ THỐNG)
-private struct SettingsLanguageSheetView: SwiftUI.View {
-    @ObservedObject private var langObserver = AppLanguageObserver.shared
-    @Environment(\.dismiss) private var dismiss
-    var onDismiss: (() -> Void)? = nil
-
-    var body: some SwiftUI.View {
-        NavigationView {
-            ScrollView(showsIndicators: false) {
-                VStack(alignment: .leading, spacing: 18) {
-                    // Khối trạng thái ngôn ngữ hiện hành
-                    HStack(spacing: 12) {
-                        ZStack {
-                            Circle()
-                                .fill(CSSTheme.suiPrimary.opacity(0.14))
-                                .frame(width: 48, height: 48)
-                            SwiftUI.Text(langObserver.activeLang.flagEmoji)
-                                .font(.system(size: 24))
-                        }
-                        VStack(alignment: .leading, spacing: 4) {
-                            SwiftUI.Text(
-                                L(
-                                    "Ngôn ngữ đang dùng: \(langObserver.activeLang.nativeTitle)",
-                                    "Current Language: \(langObserver.activeLang.nativeTitle)",
-                                    "当前语言：\(langObserver.activeLang.nativeTitle)"
-                                )
-                            )
-                            .font(.system(size: 16, weight: .bold))
-                            .foregroundColor(CSSTheme.suiPureBlack)
-
-                            SwiftUI.Text(
-                                langObserver.isSystemMode
-                                ? L(
-                                    "Đang tự động đồng bộ theo ngôn ngữ hệ thống iOS",
-                                    "Automatically synced with iOS system language",
-                                    "正自动同步 iOS 系统语言"
-                                )
-                                : L(
-                                    "Đã ghim cố định ngôn ngữ cho toàn bộ ứng dụng",
-                                    "Manually pinned for the entire application",
-                                    "已为整个应用固定此语言"
-                                )
-                            )
-                            .font(.system(size: 13, weight: .medium))
-                            .foregroundColor(CSSTheme.suiSecondary)
-                        }
-                        Spacer()
-                    }
-                    .padding(14)
-                    .background(CSSTheme.suiCardBackground)
-                    .clipShape(RoundedRectangle(cornerRadius: CSSTheme.cornerRadius, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: CSSTheme.cornerRadius, style: .continuous)
-                            .stroke(CSSTheme.suiBorder, lineWidth: 1.1)
-                    )
-                    .shadow(color: CSSTheme.suiPrimary.opacity(0.08), radius: 10, x: 0, y: 5)
-
-                    // Chế độ tự động dò hệ thống iOS
-                    SettingsSkySectionCard(
-                        title: L("TỰ ĐỘNG THEO HỆ THỐNG IOS", "AUTOMATIC BY IOS SYSTEM", "跟随 iOS 系统自动切换"),
-                        icon: "iphone.smartbatterycase.gen2",
-                        color: CSSTheme.suiPrimary,
-                        footerText: L(
-                            "Khi bật chế độ Tự động, ứng dụng sẽ tự nhận diện Tiếng Việt, Tiếng Anh hoặc Tiếng Trung theo cài đặt iPhone của bạn. Nếu máy dùng ngôn ngữ khác, Tiếng Anh sẽ được dùng làm mặc định.",
-                            "When Automatic is selected, the app detects Vietnamese, English, or Chinese from your iPhone settings. For other system languages, English is used by default.",
-                            "开启自动模式后，应用会根据您的 iPhone 设置自动匹配越南语、英语或中文。若系统为其他语言，则默认使用英语。"
-                        )
-                    ) {
-                        let systemDetected = AppLang.systemDetected
-                        SwiftUI.Button {
-                            langObserver.select(nil)
-                        } label: {
-                            HStack(spacing: 12) {
-                                SwiftUI.Image(systemName: langObserver.isSystemMode ? "checkmark.circle.fill" : "sparkles")
-                                    .font(.system(size: 21, weight: .bold))
-                                    .foregroundColor(langObserver.isSystemMode ? CSSTheme.suiPrimary : CSSTheme.suiSecondary)
-
-                                VStack(alignment: .leading, spacing: 3) {
-                                    SwiftUI.Text(
-                                        L(
-                                            "Tự động theo hệ thống iOS",
-                                            "Follow iOS System Language",
-                                            "跟随 iOS 系统语言"
-                                        )
-                                    )
-                                    .font(.system(size: 15.5, weight: .bold))
-                                    .foregroundColor(CSSTheme.suiPureBlack)
-
-                                    SwiftUI.Text(
-                                        L(
-                                            "Phát hiện trên máy: \(systemDetected.flagEmoji) \(systemDetected.nativeTitle)",
-                                            "Detected on device: \(systemDetected.flagEmoji) \(systemDetected.nativeTitle)",
-                                            "系统检测到：\(systemDetected.flagEmoji) \(systemDetected.nativeTitle)"
-                                        )
-                                    )
-                                    .font(.system(size: 12.5, weight: .semibold))
-                                    .foregroundColor(CSSTheme.suiGreen)
-                                }
-                                Spacer()
-                                if langObserver.isSystemMode {
-                                    SwiftUI.Text(L("Đang bật", "Active", "已启用"))
-                                        .font(.system(size: 11.5, weight: .bold))
-                                        .padding(.horizontal, 9)
-                                        .padding(.vertical, 4)
-                                        .background(CSSTheme.suiPrimary.opacity(0.15))
-                                        .foregroundColor(CSSTheme.suiPrimary)
-                                        .clipShape(Capsule())
-                                }
-                            }
-                            .padding(12)
-                            .background(CSSTheme.suiInnerRowBackground)
-                            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                    .stroke(
-                                        langObserver.isSystemMode ? CSSTheme.suiPrimary.opacity(0.65) : CSSTheme.suiInnerBorder,
-                                        lineWidth: langObserver.isSystemMode ? 1.5 : 1.0
-                                    )
-                            )
-                        }
-                        .buttonStyle(SettingsBounceButtonStyle())
-                    }
-
-                    // Danh sách 3 ngôn ngữ thủ công
-                    SettingsSkySectionCard(
-                        title: L("CHỌN NGÔN NGỮ THỦ CÔNG", "SELECT LANGUAGE MANUALLY", "手动选择语言"),
-                        icon: "globe",
-                        color: CSSTheme.suiSecondary
-                    ) {
-                        VStack(spacing: 9) {
-                            ForEach(AppLang.allCases) { item in
-                                let isSelected = (!langObserver.isSystemMode && langObserver.activeLang == item)
-
-                                SwiftUI.Button {
-                                    langObserver.select(item)
-                                } label: {
-                                    HStack(spacing: 12) {
-                                        SwiftUI.Text(item.flagEmoji)
-                                            .font(.system(size: 24))
-                                            .frame(width: 32)
-
-                                        VStack(alignment: .leading, spacing: 3) {
-                                            SwiftUI.Text(item.nativeTitle)
-                                                .font(.system(size: 15.5, weight: .bold))
-                                                .foregroundColor(CSSTheme.suiPureBlack)
-                                            SwiftUI.Text(item.subtitleDescription)
-                                                .font(.system(size: 12.5, weight: .medium))
-                                                .foregroundColor(CSSTheme.suiPureBlack.opacity(0.75))
-                                        }
-                                        Spacer()
-                                        if isSelected {
-                                            SwiftUI.Image(systemName: "checkmark.circle.fill")
-                                                .font(.system(size: 20, weight: .bold))
-                                                .foregroundColor(CSSTheme.suiPrimary)
-                                        }
-                                    }
-                                    .padding(12)
-                                    .background(CSSTheme.suiInnerRowBackground)
-                                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                                    .overlay(
-                                        RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                            .stroke(
-                                                isSelected ? CSSTheme.suiPrimary.opacity(0.65) : CSSTheme.suiInnerBorder,
-                                                lineWidth: isSelected ? 1.5 : 1.0
-                                            )
-                                    )
-                                }
-                                .buttonStyle(SettingsBounceButtonStyle())
-                            }
-                        }
-                    }
-                }
-                .padding(16)
-            }
-            .background(CSSTheme.suiPageGradient.ignoresSafeArea())
-            .navigationTitle(L("Ngôn Ngữ Ứng Dụng", "App Language", "应用语言"))
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .principal) {
-                    HStack(spacing: 6) {
-                        SwiftUI.Image(systemName: "globe")
-                            .font(.system(size: 15, weight: .bold))
-                            .foregroundColor(CSSTheme.suiPrimary)
-                        SwiftUI.Text(L("Ngôn Ngữ Ứng Dụng", "App Language", "应用语言"))
-                            .font(.system(size: 17, weight: .bold))
-                            .foregroundColor(CSSTheme.suiPrimary)
-                    }
-                }
-                ToolbarItem(placement: .navigationBarTrailing) {
-                    SwiftUI.Button(L("Xong", "Done", "完成")) {
-                        onDismiss?()
-                        dismiss()
-                    }
-                    .font(.headline)
-                    .foregroundColor(CSSTheme.suiPrimary)
-                }
-            }
-        }
-        .preferredColorScheme(.light)
-        .environment(\.colorScheme, .light)
-        .onDisappear {
-            onDismiss?()
-        }
-    }
-}
-
 @MainActor
 private final class SettingsAnisetteViewModel: ObservableObject {
     @Published var isAnisetteOK: Bool = !UserDefaults.standard.useOnDeviceAnisette
@@ -570,16 +244,8 @@ private final class SettingsAnisetteViewModel: ObservableObject {
         selectedAnisetteServerURL = selectedURL
         let serverHost = URL(string: selectedURL)?.host ?? selectedURL
         anisetteDetail = onDevice
-            ? L(
-                "Không ổn định • Hãy tắt Use On-Device Anisette",
-                "Unstable • Please turn off Use On-Device Anisette",
-                "不稳定 • 请关闭 Use On-Device Anisette"
-            )
-            : L(
-                "Ổn định • Máy chủ: \(serverHost)",
-                "Stable • Server: \(serverHost)",
-                "稳定 • 服务器：\(serverHost)"
-            )
+            ? "Không ổn định • Hãy tắt Use On-Device Anisette"
+            : "Ổn định • Máy chủ: \(serverHost)"
     }
 
     func setUseOnDeviceAnisette(_ enabled: Bool) {
@@ -654,14 +320,11 @@ private final class SettingsAnisetteViewModel: ObservableObject {
 
 private struct SettingsAnisetteSheetView: SwiftUI.View {
     @StateObject private var vm = SettingsAnisetteViewModel()
-    @ObservedObject private var langObserver = AppLanguageObserver.shared
     @State private var customServerInput: String = ""
     @Environment(\.dismiss) private var dismiss
     var onDismiss: (() -> Void)? = nil
 
-    private var customServerPrefix: String {
-        L("Máy chủ tùy chỉnh", "Custom Server", "自定义服务器")
-    }
+    private let customServerPrefix = "Máy chủ tùy chỉnh"
 
     private func isRecommendedSideStoreNew(_ server: AnisetteServerItem) -> Bool {
         let lowerName = server.name.lowercased()
@@ -684,8 +347,8 @@ private struct SettingsAnisetteSheetView: SwiftUI.View {
                         }
                         VStack(alignment: .leading, spacing: 4) {
                             SwiftUI.Text(vm.isAnisetteOK
-                                         ? L("Máy Chủ Anisette Ổn Định", "Stable Anisette Server", "Anisette 服务器运行稳定")
-                                         : L("Đang Bật On-Device Anisette", "On-Device Anisette Enabled", "已启用本机 Anisette"))
+                                         ? "Máy Chủ Anisette Ổn Định"
+                                         : "Đang Bật On-Device Anisette")
                                 .font(.system(size: 16.5, weight: .bold))
                                 .foregroundColor(CSSTheme.suiPureBlack)
                             SwiftUI.Text(vm.anisetteDetail)
@@ -704,7 +367,7 @@ private struct SettingsAnisetteSheetView: SwiftUI.View {
                     .shadow(color: CSSTheme.suiPrimary.opacity(0.08), radius: 10, x: 0, y: 5)
 
                     SettingsSkySectionCard(
-                        title: L("CHẾ ĐỘ XÁC THỰC ANISETTE", "ANISETTE AUTHENTICATION MODE", "ANISETTE 验证模式"),
+                        title: "CHẾ ĐỘ XÁC THỰC ANISETTE",
                         icon: "slider.horizontal.3",
                         color: CSSTheme.suiPrimary
                     ) {
@@ -722,8 +385,8 @@ private struct SettingsAnisetteSheetView: SwiftUI.View {
                                         .font(.system(size: 15, weight: .bold))
                                         .foregroundColor(CSSTheme.suiPureBlack)
                                     SwiftUI.Text(vm.useOnDeviceAnisette
-                                                 ? L("Đang BẬT (Khuyên tắt để ổn định hơn)", "ENABLED (Turn off for better stability)", "已开启（建议关闭以提高稳定性）")
-                                                 : L("(Nên Tắt Để Dễ Đăng Nhập)", "(Recommended OFF for easier sign-in)", "（建议关闭以便顺利登录）"))
+                                                 ? "Đang BẬT (Khuyên tắt để ổn định hơn)"
+                                                 : "(Nên Tắt Để Dễ Đăng Nhập)")
                                         .font(.system(size: 13, weight: .semibold))
                                         .foregroundColor(vm.useOnDeviceAnisette ? CSSTheme.suiRed : CSSTheme.suiGreen)
                                 }
@@ -752,8 +415,8 @@ private struct SettingsAnisetteSheetView: SwiftUI.View {
                                         .font(.system(size: 15, weight: .bold))
                                         .foregroundColor(CSSTheme.suiPureBlack)
                                     SwiftUI.Text(vm.isAnisetteAutoRotationEnabled
-                                                 ? L("(Tự Động Đổi Máy Chủ Khi Lỗi)", "(Auto-switch server on error)", "（出错时自动切换服务器）")
-                                                 : L("Đang Tắt “Nên chọn SideStore (New)”", "Disabled • Recommended: SideStore (New)", "已关闭 • 建议选择 SideStore (New)"))
+                                                 ? "(Tự Động Đổi Máy Chủ Khi Lỗi)"
+                                                 : "Đang Tắt “Nên chọn SideStore (New)”")
                                         .font(.system(size: 13, weight: .semibold))
                                         .foregroundColor(vm.isAnisetteAutoRotationEnabled ? CSSTheme.suiGreen : CSSTheme.suiRed)
                                 }
@@ -774,7 +437,7 @@ private struct SettingsAnisetteSheetView: SwiftUI.View {
                             } label: {
                                 HStack(spacing: 8) {
                                     SwiftUI.Image(systemName: "checkmark.shield.fill")
-                                    SwiftUI.Text(L("Tắt ngay Use On-Device Anisette", "Turn off Use On-Device Anisette now", "立即关闭 Use On-Device Anisette"))
+                                    SwiftUI.Text("Tắt ngay Use On-Device Anisette")
                                         .font(.system(size: 15, weight: .bold))
                                 }
                                 .foregroundColor(.white)
@@ -789,7 +452,7 @@ private struct SettingsAnisetteSheetView: SwiftUI.View {
                     }
 
                     SettingsSkySectionCard(
-                        title: L("CHỌN MÁY CHỦ ANISETTE", "SELECT ANISETTE SERVER", "选择 ANISETTE 服务器"),
+                        title: "CHỌN MÁY CHỦ ANISETTE",
                         icon: "server.rack",
                         color: CSSTheme.suiSecondary,
                         trailingView: vm.isLoading ? AnyView(ProgressView().tint(CSSTheme.suiPrimary)) : nil
@@ -815,7 +478,7 @@ private struct SettingsAnisetteSheetView: SwiftUI.View {
                                                     .foregroundColor(CSSTheme.suiPureBlack)
 
                                                 if isRecommended {
-                                                    SwiftUI.Text(L("★ Khuyên dùng", "★ Recommended", "★ 推荐"))
+                                                    SwiftUI.Text("★ Khuyên dùng")
                                                         .font(.system(size: 10.5, weight: .heavy))
                                                         .padding(.horizontal, 7)
                                                         .padding(.vertical, 2.5)
@@ -831,7 +494,7 @@ private struct SettingsAnisetteSheetView: SwiftUI.View {
                                         }
                                         Spacer()
                                         if isSelected {
-                                            SwiftUI.Text(L("Đang dùng", "In Use", "使用中"))
+                                            SwiftUI.Text("Đang dùng")
                                                 .font(.system(size: 11.5, weight: .bold))
                                                 .padding(.horizontal, 8)
                                                 .padding(.vertical, 4)
@@ -864,7 +527,7 @@ private struct SettingsAnisetteSheetView: SwiftUI.View {
                                 SwiftUI.Image(systemName: "link.badge.plus")
                                     .font(.system(size: 14, weight: .bold))
                                     .foregroundColor(CSSTheme.suiPrimary)
-                                SwiftUI.Text(L("Hoặc nhập URL máy chủ tùy chỉnh:", "Or enter a custom server URL:", "或输入自定义服务器 URL："))
+                                SwiftUI.Text("Hoặc nhập URL máy chủ tùy chỉnh:")
                                     .font(.system(size: 13.5, weight: .bold))
                                     .foregroundColor(CSSTheme.suiPureBlack)
                             }
@@ -894,7 +557,7 @@ private struct SettingsAnisetteSheetView: SwiftUI.View {
                                     HStack(spacing: 4) {
                                         SwiftUI.Image(systemName: "checkmark.circle.fill")
                                             .font(.system(size: 13.5, weight: .bold))
-                                        SwiftUI.Text(L("Lưu", "Save", "保存"))
+                                        SwiftUI.Text("Lưu")
                                             .font(.system(size: 14.5, weight: .bold))
                                     }
                                     .foregroundColor(.white)
@@ -912,7 +575,7 @@ private struct SettingsAnisetteSheetView: SwiftUI.View {
                 .padding(16)
             }
             .background(CSSTheme.suiPageGradient.ignoresSafeArea())
-            .navigationTitle(L("Máy Chủ Anisette", "Anisette Server", "Anisette 服务器"))
+            .navigationTitle("Máy Chủ Anisette")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .principal) {
@@ -920,13 +583,13 @@ private struct SettingsAnisetteSheetView: SwiftUI.View {
                         SwiftUI.Image(systemName: "server.rack")
                             .font(.system(size: 15, weight: .bold))
                             .foregroundColor(CSSTheme.suiPrimary)
-                        SwiftUI.Text(L("Máy Chủ Anisette", "Anisette Server", "Anisette 服务器"))
+                        SwiftUI.Text("Máy Chủ Anisette")
                             .font(.system(size: 17, weight: .bold))
                             .foregroundColor(CSSTheme.suiPrimary)
                     }
                 }
                 ToolbarItem(placement: .navigationBarTrailing) {
-                    SwiftUI.Button(L("Xong", "Done", "完成")) {
+                    SwiftUI.Button("Xong") {
                         onDismiss?()
                         dismiss()
                     }
@@ -948,6 +611,7 @@ private struct SettingsAnisetteSheetView: SwiftUI.View {
 }
 
 // MARK: - 🔗 BỘ QUẢN LÝ & GIAO DIỆN PAIRING & THIẾT BỊ GHÉP NỐI
+/// Quản lý giữ tiến trình chạy nền khi người dùng chuyển sang app Cài đặt để nhập mã PIN Pairing 6 chữ số
 @MainActor
 private final class SettingsPairingKeepAliveManager {
     static let shared = SettingsPairingKeepAliveManager()
@@ -1053,7 +717,6 @@ private struct SettingsGuideStepRow: SwiftUI.View {
 private struct SettingsPairingSheetView: SwiftUI.View {
     @StateObject private var wirelessVM = WirelessPairViewModel()
     @StateObject private var pairingMgmtVM = PairingFileManagementViewModel()
-    @ObservedObject private var langObserver = AppLanguageObserver.shared
 
     @State private var statusBannerMessage: String? = nil
     @State private var isStatusBannerSuccess: Bool = false
@@ -1100,7 +763,7 @@ private struct SettingsPairingSheetView: SwiftUI.View {
                 .padding(16)
             }
             .background(CSSTheme.suiPageGradient.ignoresSafeArea())
-            .navigationTitle(L("Pairing & Thiết Bị Ghép Nối", "Pairing & Paired Devices", "配对文件与设备管理"))
+            .navigationTitle("Pairing & Thiết Bị Ghép Nối")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .principal) {
@@ -1108,14 +771,14 @@ private struct SettingsPairingSheetView: SwiftUI.View {
                         SwiftUI.Image(systemName: "iphone.radiowaves.left.and.right")
                             .font(.system(size: 15, weight: .bold))
                             .foregroundColor(CSSTheme.suiPrimary)
-                        SwiftUI.Text(L("Pairing & Thiết Bị Ghép Nối", "Pairing & Paired Devices", "配对文件与设备管理"))
+                        SwiftUI.Text("Pairing & Thiết Bị Ghép Nối")
                             .font(.system(size: 16.5, weight: .bold))
                             .foregroundColor(CSSTheme.suiPrimary)
                             .lineLimit(1)
                     }
                 }
                 ToolbarItem(placement: .navigationBarTrailing) {
-                    SwiftUI.Button(L("Xong", "Done", "完成")) {
+                    SwiftUI.Button("Xong") {
                         if wirelessVM.isAdvertising {
                             wirelessVM.togglePairing()
                         }
@@ -1134,25 +797,15 @@ private struct SettingsPairingSheetView: SwiftUI.View {
                 SettingsPairingKeepAliveManager.shared.setKeepAlive(false)
                 onDismiss?()
             }
-            .alert(L("Xoá tệp Pairing?", "Delete Pairing File?", "删除配对文件？"), isPresented: $showDeleteConfirmAlert) {
-                SwiftUI.Button(L("Xoá", "Delete", "删除"), role: .destructive) {
+            .alert("Xoá tệp Pairing?", isPresented: $showDeleteConfirmAlert) {
+                SwiftUI.Button("Xoá", role: .destructive) {
                     PairingFileManager.shared.resetAllPairingFiles()
                     isStatusBannerSuccess = false
-                    statusBannerMessage = L(
-                        "Đã xoá toàn bộ tệp Pairing khỏi ứng dụng.",
-                        "All pairing files have been removed from the app.",
-                        "已从应用中删除所有配对文件。"
-                    )
+                    statusBannerMessage = "Đã xoá toàn bộ tệp Pairing khỏi ứng dụng."
                 }
-                SwiftUI.Button(L("Huỷ", "Cancel", "取消"), role: .cancel) {}
+                SwiftUI.Button("Huỷ", role: .cancel) {}
             } message: {
-                SwiftUI.Text(
-                    L(
-                        "Tệp Pairing hiện tại sẽ bị xoá hoàn toàn khỏi ứng dụng. Bạn sẽ cần ghép nối lại hoặc nhập tệp mới để cài đặt và gia hạn ứng dụng.",
-                        "The current pairing file will be completely removed. You will need to re-pair or import a new file to install and refresh apps.",
-                        "当前配对文件将被彻底删除。您需要重新配对或导入新的配对文件才能安装和刷新应用。"
-                    )
-                )
+                SwiftUI.Text("Tệp Pairing hiện tại sẽ bị xoá hoàn toàn khỏi ứng dụng. Bạn sẽ cần ghép nối lại hoặc nhập tệp mới để cài đặt và gia hạn ứng dụng.")
             }
             #if !os(tvOS)
             .fileImporter(
@@ -1167,11 +820,7 @@ private struct SettingsPairingSheetView: SwiftUI.View {
                     try? await minimuxerSwitchPairingProtocol(to: proto)
                     if case .success = result {
                         isStatusBannerSuccess = true
-                        statusBannerMessage = L(
-                            "Đã nạp và kích hoạt tệp Pairing thành công!",
-                            "Pairing file imported and activated successfully!",
-                            "配对文件已成功导入并激活！"
-                        )
+                        statusBannerMessage = "Đã nạp và kích hoạt tệp Pairing thành công!"
                     }
                 }
             }
@@ -1209,11 +858,7 @@ private struct SettingsPairingSheetView: SwiftUI.View {
                     Task { @MainActor in
                         try? await minimuxerSwitchPairingProtocol(to: .rppairing)
                         isStatusBannerSuccess = true
-                        statusBannerMessage = L(
-                            "Đã ghép nối và kích hoạt tệp Pairing thành công!",
-                            "Wireless pairing completed and activated successfully!",
-                            "无线配对已完成并成功激活配对文件！"
-                        )
+                        statusBannerMessage = "Đã ghép nối và kích hoạt tệp Pairing thành công!"
                     }
                 }
             }
@@ -1224,71 +869,37 @@ private struct SettingsPairingSheetView: SwiftUI.View {
 
     private var ios27DirectPairingCard: some SwiftUI.View {
         SettingsSkySectionCard(
-            title: L(
-                "PHẦN 1: GHÉP NỐI TRỰC TIẾP TRÊN IOS 27",
-                "PART 1: DIRECT WIRELESS PAIRING ON IOS 27",
-                "第一部分：iOS 27 本机直接无线配对"
-            ),
+            title: "PHẦN 1: GHÉP NỐI TRỰC TIẾP TRÊN IOS 27",
             icon: "iphone.radiowaves.left.and.right",
             color: CSSTheme.suiPrimary
         ) {
-            SwiftUI.Text(
-                L(
-                    "Tự tạo & kích hoạt Pairing trực tiếp không cần máy tính",
-                    "Generate & activate Pairing directly without a computer",
-                    "无需电脑，直接在手机上生成并激活配对文件"
-                )
-            )
-            .font(.system(size: 15.5, weight: .bold))
-            .foregroundColor(CSSTheme.suiSecondary)
+            SwiftUI.Text("Tự tạo & kích hoạt Pairing trực tiếp không cần máy tính")
+                .font(.system(size: 15.5, weight: .bold))
+                .foregroundColor(CSSTheme.suiSecondary)
 
             VStack(alignment: .leading, spacing: 10) {
                 SettingsGuideStepRow(
                     num: "1",
-                    title: L("Bắt đầu phát tín hiệu ghép nối", "Start Pairing Broadcast", "开始广播配对信号"),
-                    text: LocalizedStringKey(
-                        L(
-                            "Nhấn vào nút **\"Bắt đầu ghép nối trên iPhone\"** ở bên dưới để ứng dụng phát tín hiệu.",
-                            "Tap the **\"Start Pairing on iPhone\"** button below so the app starts broadcasting.",
-                            "点击下方的 **“在 iPhone 上开始配对”** 按钮以广播配对信号。"
-                        )
-                    )
+                    title: "Bắt đầu phát tín hiệu ghép nối",
+                    text: LocalizedStringKey("Nhấn vào nút **\"Bắt đầu ghép nối trên iPhone\"** ở bên dưới để ứng dụng phát tín hiệu.")
                 )
 
                 SettingsGuideStepRow(
                     num: "2",
-                    title: L("Mở Chế độ nhà phát triển trong Cài đặt", "Open Developer Mode in Settings", "在系统设置中打开开发者模式"),
-                    text: LocalizedStringKey(
-                        L(
-                            "Thoát ra màn hình chính (không vuốt tắt ứng dụng), mở **Cài đặt (Settings)** ➔ **Quyền riêng tư & Bảo mật** ➔ kéo xuống cuối chọn **Chế độ nhà phát triển (Developer Mode)**.",
-                            "Return to the Home Screen (do not force-close the app), open **Settings** ➔ **Privacy & Security** ➔ scroll down to **Developer Mode**.",
-                            "返回主屏幕（请勿划掉应用后台），打开 **设置 (Settings)** ➔ **隐私与安全性** ➔ 滑到底部选择 **开发者模式 (Developer Mode)**。"
-                        )
-                    )
+                    title: "Mở Chế độ nhà phát triển trong Cài đặt",
+                    text: LocalizedStringKey("Thoát ra màn hình chính (không vuốt tắt ứng dụng), mở **Cài đặt (Settings)** ➔ **Quyền riêng tư & Bảo mật** ➔ kéo xuống cuối chọn **Chế độ nhà phát triển (Developer Mode)**.")
                 )
 
                 SettingsGuideStepRow(
                     num: "3",
-                    title: L("Nhập mã PIN 6 chữ số (Tự động nạp & kích hoạt)", "Enter 6-Digit PIN (Auto-import & Activate)", "输入 6 位 PIN 码（自动导入并激活）"),
-                    text: LocalizedStringKey(
-                        L(
-                            "Trong Chế độ nhà phát triển, xoá thiết bị ghép đôi cũ (nếu có), sau đó chạm vào **Pair with SideStore** và nhập mật khẩu màn hình. Xem **mã 6 chữ số** hiện từ ứng dụng này, nhập vào Cài đặt và nhấn **Ghép đôi**. Ứng dụng sẽ **tự động nạp và kích hoạt Pairing ngay lập tức**!",
-                            "In Developer Mode, remove old paired devices (if any), tap **Pair with SideStore** and enter your passcode. Check the **6-digit PIN** shown by this app, enter it in Settings and tap **Pair**. The app will **automatically import and activate Pairing immediately**!",
-                            "在开发者模式中删除旧的配对设备（如有），点击 **Pair with SideStore** 并输入锁屏密码。查看本应用弹出的 **6 位数字码**，在系统设置中输入并点击 **配对**。应用将 **立即自动导入并激活配对文件**！"
-                        )
-                    )
+                    title: "Nhập mã PIN 6 chữ số (Tự động nạp & kích hoạt)",
+                    text: LocalizedStringKey("Trong Chế độ nhà phát triển, xoá thiết bị ghép đôi cũ (nếu có), sau đó chạm vào **Pair with SideStore** và nhập mật khẩu màn hình. Xem **mã 6 chữ số** hiện từ ứng dụng này, nhập vào Cài đặt và nhấn **Ghép đôi**. Ứng dụng sẽ **tự động nạp và kích hoạt Pairing ngay lập tức**!")
                 )
 
                 SettingsGuideStepRow(
                     num: "4",
-                    title: L("Xuất tệp Pairing lưu dự phòng (Khuyên dùng)", "Export Pairing File for Backup (Recommended)", "导出配对文件备份（推荐）"),
-                    text: LocalizedStringKey(
-                        L(
-                            "Sau khi ghép nối xong, hãy nhấn nút **“Xuất tệp Pairing (Lưu dự phòng)”** (màu xanh lá) ➔ chọn **Lưu vào Tệp (Save to Files)** để cất giữ dự phòng khi cài lại ứng dụng.",
-                            "Once paired, tap the green **\"Export Pairing File (Backup)\"** button ➔ choose **Save to Files** to keep a backup copy for future reinstalls.",
-                            "配对完成后，请点击绿色的 **“导出配对文件（备份）”** 按钮 ➔ 选择 **存储到“文件” (Save to Files)** 以备重装应用时使用。"
-                        )
-                    )
+                    title: "Xuất tệp Pairing lưu dự phòng (Khuyên dùng)",
+                    text: LocalizedStringKey("Sau khi ghép nối xong, hãy nhấn nút **“Xuất tệp Pairing (Lưu dự phòng)”** (màu xanh lá) ➔ chọn **Lưu vào Tệp (Save to Files)** để cất giữ dự phòng khi cài lại ứng dụng.")
                 )
             }
 
@@ -1297,7 +908,7 @@ private struct SettingsPairingSheetView: SwiftUI.View {
             VStack(spacing: 10) {
                 if let pin = wirelessVM.pinCode {
                     VStack(spacing: 6) {
-                        SwiftUI.Text(L("MÃ PIN GHÉP NỐI 6 CHỮ SỐ", "6-DIGIT PAIRING PIN CODE", "6 位数字配对 PIN 码"))
+                        SwiftUI.Text("MÃ PIN GHÉP NỐI 6 CHỮ SỐ")
                             .font(.system(size: 12, weight: .bold))
                             .foregroundColor(CSSTheme.suiPrimary)
                         SwiftUI.Text(pin)
@@ -1328,8 +939,8 @@ private struct SettingsPairingSheetView: SwiftUI.View {
                         SwiftUI.Image(systemName: wirelessVM.isAdvertising ? "stop.circle.fill" : "antenna.radiowaves.left.and.right")
                             .font(.system(size: 17, weight: .bold))
                         SwiftUI.Text(wirelessVM.isAdvertising
-                                     ? L("Dừng ghép nối", "Stop Pairing", "停止配对")
-                                     : L("Bắt đầu ghép nối trên iPhone", "Start Pairing on iPhone", "在 iPhone 上开始配对"))
+                                     ? "Dừng ghép nối"
+                                     : "Bắt đầu ghép nối trên iPhone")
                             .font(.system(size: 15.5, weight: .bold))
                     }
                     .foregroundColor(.white)
@@ -1351,17 +962,13 @@ private struct SettingsPairingSheetView: SwiftUI.View {
                             }
                         } else {
                             isStatusBannerSuccess = false
-                            statusBannerMessage = L(
-                                "Vui lòng hoàn tất Bước 2 & Bước 3 (nhập mã 6 chữ số trong Cài đặt ➔ Chế độ nhà phát triển) trước khi xuất tệp dự phòng.",
-                                "Please complete Step 2 & Step 3 (enter the 6-digit PIN in Settings ➔ Developer Mode) before exporting the backup file.",
-                                "请先完成第 2 步和第 3 步（在“设置 ➔ 开发者模式”中输入 6 位配对码），然后再导出备份文件。"
-                            )
+                            statusBannerMessage = "Vui lòng hoàn tất Bước 2 & Bước 3 (nhập mã 6 chữ số trong Cài đặt ➔ Chế độ nhà phát triển) trước khi xuất tệp dự phòng."
                         }
                     } label: {
                         HStack(spacing: 8) {
                             SwiftUI.Image(systemName: "square.and.arrow.up.fill")
                                 .font(.system(size: 17, weight: .bold))
-                            SwiftUI.Text(L("Xuất tệp Pairing (Lưu dự phòng)", "Export Pairing File (Backup)", "导出配对文件（保存备份）"))
+                            SwiftUI.Text("Xuất tệp Pairing (Lưu dự phòng)")
                                 .font(.system(size: 15.5, weight: .bold))
                         }
                         .foregroundColor(.white)
@@ -1381,7 +988,7 @@ private struct SettingsPairingSheetView: SwiftUI.View {
                     HStack(spacing: 8) {
                         SwiftUI.Image(systemName: "square.and.arrow.down.fill")
                             .font(.system(size: 17, weight: .bold))
-                        SwiftUI.Text(L("Nhập tệp Pairing có sẵn (Từ Tệp)", "Import Existing Pairing File (From Files)", "导入已有配对文件（从“文件”）"))
+                        SwiftUI.Text("Nhập tệp Pairing có sẵn (Từ Tệp)")
                             .font(.system(size: 15.5, weight: .bold))
                     }
                     .foregroundColor(.white)
@@ -1399,7 +1006,7 @@ private struct SettingsPairingSheetView: SwiftUI.View {
                     HStack(spacing: 8) {
                         SwiftUI.Image(systemName: "trash.fill")
                             .font(.system(size: 17, weight: .bold))
-                        SwiftUI.Text(L("Xoá tệp Pairing hiện tại", "Delete Current Pairing File", "删除当前配对文件"))
+                        SwiftUI.Text("Xoá tệp Pairing hiện tại")
                             .font(.system(size: 15.5, weight: .bold))
                     }
                     .foregroundColor(.white)
@@ -1423,41 +1030,23 @@ private struct SettingsPairingSheetView: SwiftUI.View {
 
     private var pcPairingGuideCard: some SwiftUI.View {
         SettingsSkySectionCard(
-            title: L(
-                "PHẦN 2: GHÉP NỐI QUA MÁY TÍNH DƯỚI IOS 27",
-                "PART 2: COMPUTER PAIRING (BELOW IOS 27)",
-                "第二部分：通过电脑配对（iOS 27 以下系统）"
-            ),
+            title: "PHẦN 2: GHÉP NỐI QUA MÁY TÍNH DƯỚI IOS 27",
             icon: "laptopcomputer.and.iphone",
             color: CSSTheme.suiSecondary
         ) {
-            SwiftUI.Text(
-                L(
-                    "Tạo hoặc nạp tệp Pairing chuẩn từ Windows / macOS / Linux",
-                    "Generate or install a pairing file using Windows / macOS / Linux",
-                    "通过 Windows / macOS / Linux 电脑生成或安装配对文件"
-                )
-            )
-            .font(.system(size: 15.5, weight: .bold))
-            .foregroundColor(CSSTheme.suiSecondary)
+            SwiftUI.Text("Tạo hoặc nạp tệp Pairing chuẩn từ Windows / macOS / Linux")
+                .font(.system(size: 15.5, weight: .bold))
+                .foregroundColor(CSSTheme.suiSecondary)
 
             HStack(alignment: .top, spacing: 8) {
                 SwiftUI.Image(systemName: "info.circle.fill")
                     .foregroundColor(CSSTheme.suiPrimary)
                     .font(.system(size: 16, weight: .bold))
                     .padding(.top, 1)
-                SwiftUI.Text(
-                    LocalizedStringKey(
-                        L(
-                            "**Chuẩn bị bắt buộc:**\n• **Trên Windows:** Cài đặt **iTunes** & **iCloud** bản tải trực tiếp từ trang chủ Apple (**không** dùng bản Microsoft Store).\n• **Kết nối cáp:** Cắm cáp iPhone vào máy tính, **luôn mở khóa màn hình iPhone**, nhấn **Tin cậy (Trust)** và nhập mật khẩu màn hình khi được hỏi.\n• **Lưu ý quan trọng:** Mỗi khi đổi mật khẩu màn hình hoặc đặt lại cài đặt, tệp Pairing cũ sẽ hết hạn và cần tạo lại.",
-                            "**Required Preparation:**\n• **On Windows:** Install **iTunes** & **iCloud** directly from Apple's website (**do not** use the Microsoft Store versions).\n• **USB Connection:** Connect your iPhone to the computer via USB, **keep the iPhone screen unlocked**, tap **Trust** and enter your passcode when prompted.\n• **Important Note:** Changing your device passcode or resetting settings invalidates old pairing files.",
-                            "**必备准备：**\n• **Windows 用户：** 请安装从 Apple 官网直接下载的 **iTunes** 与 **iCloud**（**切勿**使用 Microsoft Store 版本）。\n• **数据线连接：** 将 iPhone 连接至电脑，**保持手机屏幕解锁**，在弹窗中点击 **信任 (Trust)** 并输入锁屏密码。\n• **重要提示：** 每次更改锁屏密码或还原设置后，旧配对文件将失效，需重新生成。"
-                        )
-                    )
-                )
-                .font(.system(size: 13.5, weight: .regular))
-                .foregroundColor(CSSTheme.suiPureBlack)
-                .lineSpacing(2)
+                SwiftUI.Text(LocalizedStringKey("**Chuẩn bị bắt buộc:**\n• **Trên Windows:** Cài đặt **iTunes** & **iCloud** bản tải trực tiếp từ trang chủ Apple (**không** dùng bản Microsoft Store).\n• **Kết nối cáp:** Cắm cáp iPhone vào máy tính, **luôn mở khóa màn hình iPhone**, nhấn **Tin cậy (Trust)** và nhập mật khẩu màn hình khi được hỏi.\n• **Lưu ý quan trọng:** Mỗi khi đổi mật khẩu màn hình hoặc đặt lại cài đặt, tệp Pairing cũ sẽ hết hạn và cần tạo lại."))
+                    .font(.system(size: 13.5, weight: .regular))
+                    .foregroundColor(CSSTheme.suiPureBlack)
+                    .lineSpacing(2)
             }
             .padding(12)
             .background(CSSTheme.suiPrimary.opacity(0.10))
@@ -1470,50 +1059,20 @@ private struct SettingsPairingSheetView: SwiftUI.View {
             VStack(alignment: .leading, spacing: 10) {
                 SettingsGuideStepRow(
                     num: "1",
-                    title: L(
-                        "Cách 1: Dùng idevice_pair (Khuyên dùng chính thức)",
-                        "Method 1: Using idevice_pair (Official Recommended)",
-                        "方法 1：使用 idevice_pair（官方推荐）"
-                    ),
-                    text: LocalizedStringKey(
-                        L(
-                            "• Tải và mở ứng dụng **idevice_pair** (Windows / macOS / Linux), chọn iPhone của bạn ở menu trên cùng.\n• Giữ màn hình iPhone mở khóa ở Màn hình chính ➔ nhấn nút **Generate** để tạo tệp.\n• **Nạp tự động:** Ở mục **App Management** bên dưới, nhấn nút **Install** cạnh **SideStore** (hoặc **LiveContainer**) để chép thẳng tệp Pairing vào ứng dụng.\n• **Lưu tệp dự phòng:** Nhấn **Export** để lưu tệp `.mobiledevicepairing` ra máy tính, gửi sang iPhone (qua AirDrop / Zalo / iCloud Drive) ➔ **Lưu vào Tệp** ➔ nhấn nút **“Nhập tệp Pairing”** bên dưới.",
-                            "• Download and open **idevice_pair** (Windows / macOS / Linux), then select your iPhone from the top menu.\n• Keep your iPhone unlocked on the Home Screen ➔ click **Generate**.\n• **Auto-Install:** Under **App Management**, click **Install** next to **SideStore** (or **LiveContainer**) to inject the pairing file directly.\n• **Backup File:** Click **Export** to save the `.mobiledevicepairing` file, transfer it to your iPhone ➔ **Save to Files** ➔ tap **\"Import Pairing File\"** below.",
-                            "• 下载并打开 **idevice_pair**（支持 Windows / macOS / Linux），在顶部菜单选择您的 iPhone。\n• 保持 iPhone 解锁并停留在主屏幕 ➔ 点击 **Generate** 生成文件。\n• **自动导入：** 在下方 **App Management** 中点击 **SideStore**（或 **LiveContainer**）旁的 **Install** 直接写入配对文件。\n• **保存备份：** 点击 **Export** 导出 `.mobiledevicepairing` 文件并发送到 iPhone ➔ **存储到“文件”** ➔ 点击下方 **“导入配对文件”**。"
-                        )
-                    )
+                    title: "Cách 1: Dùng idevice_pair (Khuyên dùng chính thức)",
+                    text: LocalizedStringKey("• Tải và mở ứng dụng **idevice_pair** (Windows / macOS / Linux), chọn iPhone của bạn ở menu trên cùng.\n• Giữ màn hình iPhone mở khóa ở Màn hình chính ➔ nhấn nút **Generate** để tạo tệp.\n• **Nạp tự động:** Ở mục **App Management** bên dưới, nhấn nút **Install** cạnh **SideStore** (hoặc **LiveContainer**) để chép thẳng tệp Pairing vào ứng dụng.\n• **Lưu tệp dự phòng:** Nhấn **Export** để lưu tệp `.mobiledevicepairing` ra máy tính, gửi sang iPhone (qua AirDrop / Zalo / iCloud Drive) ➔ **Lưu vào Tệp** ➔ nhấn nút **“Nhập tệp Pairing”** bên dưới.")
                 )
 
                 SettingsGuideStepRow(
                     num: "2",
-                    title: L(
-                        "Cách 2: Dùng iloader (Tự động cài đặt & nạp Pairing)",
-                        "Method 2: Using iloader (Auto-install & Inject Pairing)",
-                        "方法 2：使用 iloader（自动安装与注入配对文件）"
-                    ),
-                    text: LocalizedStringKey(
-                        L(
-                            "• Tải và mở công cụ **iloader** trên máy tính, kết nối cáp với iPhone đã nhấn **Tin cậy (Trust)**.\n• Chọn mục **Manage / Install Pairing File** trong giao diện **iloader**, công cụ sẽ tự động tạo và chép thẳng tệp Pairing vào thư mục của **SideStore / LiveContainer** mà không cần thao tác thủ công.",
-                            "• Download and open **iloader** on your computer and connect your trusted iPhone via USB.\n• Select **Manage / Install Pairing File** in **iloader**; it will automatically generate and copy the pairing file directly into **SideStore / LiveContainer**.",
-                            "• 在电脑上下载并打开 **iloader** 工具，通过数据线连接已点击 **信任 (Trust)** 的 iPhone。\n• 在 **iloader** 界面中选择 **Manage / Install Pairing File**，工具将自动生成配对文件并直接写入 **SideStore / LiveContainer** 目录。"
-                        )
-                    )
+                    title: "Cách 2: Dùng iloader (Tự động cài đặt & nạp Pairing)",
+                    text: LocalizedStringKey("• Tải và mở công cụ **iloader** trên máy tính, kết nối cáp với iPhone đã nhấn **Tin cậy (Trust)**.\n• Chọn mục **Manage / Install Pairing File** trong giao diện **iloader**, công cụ sẽ tự động tạo và chép thẳng tệp Pairing vào thư mục của **SideStore / LiveContainer** mà không cần thao tác thủ công.")
                 )
 
                 SettingsGuideStepRow(
                     num: "3",
-                    title: L(
-                        "Cách 3: Dùng jitterbugpair (Công cụ dòng lệnh CLI)",
-                        "Method 3: Using jitterbugpair (CLI Tool)",
-                        "方法 3：使用 jitterbugpair（命令行工具）"
-                    ),
-                    text: LocalizedStringKey(
-                        L(
-                            "• Tải và giải nén **jitterbugpair** (Windows / macOS / Linux).\n• Mở khóa màn hình iPhone ➔ chạy **`jitterbugpair.exe`** (Windows) hoặc mở Terminal chạy **`./jitterbugpair`** (macOS/Linux).\n• Công cụ sẽ xuất ra tệp **`<UDID>.mobiledevicepairing`** nằm cùng thư mục. Hãy gửi tệp đó sang iPhone ➔ chọn **Lưu vào Tệp (Save to Files)** ➔ nhấn nút **“Nhập tệp Pairing”** bên dưới.",
-                            "• Download and extract **jitterbugpair** (Windows / macOS / Linux).\n• Unlock your iPhone ➔ run **`jitterbugpair.exe`** (Windows) or **`./jitterbugpair`** in Terminal (macOS/Linux).\n• It will output **`<UDID>.mobiledevicepairing`** in the same folder. Send that file to your iPhone ➔ **Save to Files** ➔ tap **\"Import Pairing File\"** below.",
-                            "• 下载并解压 **jitterbugpair**（Windows / macOS / Linux）。\n• 解锁 iPhone 屏幕 ➔ 运行 **`jitterbugpair.exe`**（Windows）或在终端运行 **`./jitterbugpair`**（macOS/Linux）。\n• 工具会在同目录下生成 **`<UDID>.mobiledevicepairing`** 文件。将其发送到 iPhone ➔ **存储到“文件”** ➔ 点击下方 **“导入配对文件”**。"
-                        )
-                    )
+                    title: "Cách 3: Dùng jitterbugpair (Công cụ dòng lệnh CLI)",
+                    text: LocalizedStringKey("• Tải và giải nén **jitterbugpair** (Windows / macOS / Linux).\n• Mở khóa màn hình iPhone ➔ chạy **`jitterbugpair.exe`** (Windows) hoặc mở Terminal chạy **`./jitterbugpair`** (macOS/Linux).\n• Công cụ sẽ xuất ra tệp **`<UDID>.mobiledevicepairing`** nằm cùng thư mục. Hãy gửi tệp đó sang iPhone ➔ chọn **Lưu vào Tệp (Save to Files)** ➔ nhấn nút **“Nhập tệp Pairing”** bên dưới.")
                 )
             }
 
@@ -1524,7 +1083,7 @@ private struct SettingsPairingSheetView: SwiftUI.View {
                     HStack(spacing: 8) {
                         SwiftUI.Image(systemName: "folder.fill.badge.plus")
                             .font(.system(size: 17, weight: .bold))
-                        SwiftUI.Text(L("Nhập tệp Pairing (Từ ứng dụng Tệp)", "Import Pairing File (From Files App)", "导入配对文件（从“文件”应用）"))
+                        SwiftUI.Text("Nhập tệp Pairing (Từ ứng dụng Tệp)")
                             .font(.system(size: 15, weight: .bold))
                     }
                     .foregroundColor(.white)
@@ -1542,7 +1101,7 @@ private struct SettingsPairingSheetView: SwiftUI.View {
                     HStack(spacing: 8) {
                         SwiftUI.Image(systemName: "trash.fill")
                             .font(.system(size: 17, weight: .bold))
-                        SwiftUI.Text(L("Xoá tệp Pairing hiện tại", "Delete Current Pairing File", "删除当前配对文件"))
+                        SwiftUI.Text("Xoá tệp Pairing hiện tại")
                             .font(.system(size: 15, weight: .bold))
                     }
                     .foregroundColor(.white)
@@ -1654,7 +1213,7 @@ extension SettingsViewController
         }
     }
 
-    // MARK: - 📦 GỘP TẤT CẢ CÁC MỤC CÀI ĐẶT THÀNH 1 MỤC DUY NHẤT (NGÔN NGỮ NẰM DƯỚI NHẬT KÝ LỖI HỆ THỐNG)
+    // MARK: - 📦 GỘP TẤT CẢ CÁC MỤC CÀI ĐẶT THÀNH 1 MỤC DUY NHẤT CHUẨN GỐC
     fileprivate enum UnifiedSettingsItem: CaseIterable
     {
         case anisetteServers
@@ -1664,7 +1223,6 @@ extension SettingsViewController
         case certificateManagement
         case userCustomizations
         case errorLog
-        case appLanguage
         case clearCache
 
         static var activeItems: [UnifiedSettingsItem] {
@@ -1676,7 +1234,6 @@ extension SettingsViewController
                 .certificateManagement,
                 .userCustomizations,
                 .errorLog,
-                .appLanguage,   // Nằm ngay dưới mục Nhật ký lỗi hệ thống
                 .clearCache
             ]
         }
@@ -1698,14 +1255,12 @@ extension SettingsViewController
                 return ("paintbrush.pointed.fill", CSSTheme.indigo, true)
             case .errorLog:
                 return ("doc.text.magnifyingglass", CSSTheme.teal, true)
-            case .appLanguage:
-                return ("globe", CSSTheme.blue, true)
             case .clearCache:
                 return ("trash.fill", CSSTheme.magenta, false)
             }
         }
 
-        // Mỗi mục có 1 IndexPath gốc RIÊNG BIỆT (1-1) trên Storyboard để UITableView KHÔNG BAO GIỜ dùng chung 1 instance UITableViewCell
+        // Ánh xạ chính xác về IndexPath gốc trên Storyboard để giữ nguyên UI và Segue
         var originalIndexPath: IndexPath {
             switch self {
             case .anisetteServers:
@@ -1722,9 +1277,6 @@ extension SettingsViewController
                 return IndexPath(row: AdvancedSettingsRow.userCustomizations.rawValue, section: Section.advancedSettings.rawValue)
             case .errorLog:
                 return IndexPath(row: TechyThingsRow.errorLog.rawValue, section: Section.techyThings.rawValue)
-            case .appLanguage:
-                // Dùng riêng cell tĩnh connectionConfig (hoàn toàn chưa được mục nào khác sử dụng) để có 1 instance InsetGroupTableViewCell độc lập 100%
-                return IndexPath(row: AdvancedSettingsRow.connectionConfig.rawValue, section: Section.advancedSettings.rawValue)
             case .clearCache:
                 return IndexPath(row: TechyThingsRow.clearCache.rawValue, section: Section.techyThings.rawValue)
             }
@@ -1743,10 +1295,6 @@ final class SettingsViewController: UITableViewController
 
     private var prototypeHeaderFooterView: SettingsHeaderFooterView!
     private var heroGradientLayer: CAGradientLayer?
-    private weak var heroTitleLabel: UILabel?
-    private weak var heroSubLabel: UILabel?
-    private weak var footerThanksTitleLabel: UILabel?
-    private weak var footerThanksBodyLabel: UILabel?
 
     // Nút quay lại nhỏ cố định ở góc trên bên trái khi vào mục con
     private var floatingBackButton: UIButton?
@@ -1796,75 +1344,11 @@ final class SettingsViewController: UITableViewController
         super.init(coder: aDecoder)
         NotificationCenter.default.addObserver(self, selector: #selector(SettingsViewController.openPatreonSettings(_:)), name: AppDelegate.openPatreonSettingsDeepLinkNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(SettingsViewController.openErrorLog(_:)), name: ToastView.openErrorLogNotification, object: nil)
-        NotificationCenter.default.addObserver(self, selector: #selector(SettingsViewController.handleAppLanguageDidChange(_:)), name: AppLang.didChangeNotification, object: nil)
     }
 
     deinit
     {
         NotificationCenter.default.removeObserver(self)
-    }
-
-    @objc private func handleAppLanguageDidChange(_ notification: Notification) {
-        guard self.isViewLoaded else { return }
-        self.refreshLocalizedStaticViews()
-        self.tableView.reloadData()
-        self.restoreVisibleCellsWhiteBackground()
-    }
-
-    private func refreshLocalizedStaticViews() {
-        self.heroTitleLabel?.text = L("Cài đặt", "Settings", "设置")
-        self.heroSubLabel?.text = L(
-            "✨ Tùy chỉnh & quản lý trải nghiệm cài đặt ứng dụng của bạn",
-            "✨ Customize & manage your app installation experience",
-            "✨ 自定义并管理您的应用安装体验"
-        )
-        self.footerThanksTitleLabel?.text = L(
-            "❤️ LỜI CẢM ƠN & TRI ÂN",
-            "❤️ CREDITS & SPECIAL THANKS",
-            "❤️ 致谢与感恩"
-        )
-        if let bodyLabel = self.footerThanksBodyLabel {
-            let paragraph = NSMutableParagraphStyle()
-            paragraph.alignment = .center
-            paragraph.lineSpacing = 3.5
-            let bodyText = L(
-                """
-                Tri ân đội ngũ phát triển & cộng đồng mã nguồn mở:
-                SideStore Team (@sidestoreio) • Giao diện: @lit_ritt
-                Nền tảng AltStore: Riley Testut & Cộng đồng
-                """,
-                """
-                Special thanks to the developers & open-source community:
-                SideStore Team (@sidestoreio) • UI Design: @lit_ritt
-                AltStore Foundation: Riley Testut & Community
-                """,
-                """
-                衷心感谢开发团队与开源社区：
-                SideStore 团队 (@sidestoreio) • 界面设计：@lit_ritt
-                AltStore 基础架构：Riley Testut 与社区贡献者
-                """
-            )
-            bodyLabel.attributedText = NSAttributedString(
-                string: bodyText,
-                attributes: [
-                    .font: UIFont.systemFont(ofSize: 11.5, weight: .semibold),
-                    .foregroundColor: CSSTheme.pureBlack,
-                    .paragraphStyle: paragraph
-                ]
-            )
-        }
-        let normalAttr = self.getVersionAttributedString()
-        self.versionLabel?.attributedText = normalAttr
-        if let footerLabel = self.tableView.tableFooterView?.viewWithTag(7771) as? UILabel {
-            footerLabel.attributedText = normalAttr
-        }
-        self.updateTabBarItemTitleIfPossible()
-    }
-
-    private func updateTabBarItemTitleIfPossible() {
-        let localizedTabTitle = L("Cài đặt", "Settings", "设置")
-        self.navigationController?.tabBarItem.title = localizedTabTitle
-        self.tabBarItem.title = localizedTabTitle
     }
 
     // Tắt cứng toàn bộ tính năng Làm mới ứng dụng, Beta Updates và Developer Mode
@@ -1918,9 +1402,8 @@ final class SettingsViewController: UITableViewController
             self.tableView.sectionHeaderTopPadding = 0
         }
         
-        // ✨ KÍCH HOẠT GIAO DIỆN WEB CSS, ICON & ĐA NGÔN NGỮ ✨
+        // ✨ KÍCH HOẠT GIAO DIỆN WEB CSS, ICON & VIỆT HÓA ✨
         self.applySmartWebCSSTheme()
-        self.refreshLocalizedStaticViews()
         
         self.update()
     }
@@ -1940,7 +1423,6 @@ final class SettingsViewController: UITableViewController
         super.viewWillAppear(animated)
         self.navigationController?.setNavigationBarHidden(true, animated: animated)
         self.forceDisableRemovedSettings()
-        self.refreshLocalizedStaticViews()
         self.update()
         self.restoreVisibleCellsWhiteBackground()
     }
@@ -1957,7 +1439,7 @@ final class SettingsViewController: UITableViewController
     }
 
     override func shouldPerformSegue(withIdentifier identifier: String, sender: Any?) -> Bool {
-        if identifier == "anisetteServers" || identifier == "pairingFileManagement" || identifier == "connectionConfig" {
+        if identifier == "anisetteServers" || identifier == "pairingFileManagement" {
             return false
         }
         return super.shouldPerformSegue(withIdentifier: identifier, sender: sender)
@@ -2042,7 +1524,7 @@ extension SettingsViewController: UINavigationControllerDelegate {
     }
 }
 
-// MARK: - ✨ HỆ THỐNG RENDER CSS, ICON INLINE & ĐA NGÔN NGỮ TOÀN DIỆN
+// MARK: - ✨ HỆ THỐNG RENDER CSS, ICON INLINE & VIỆT HÓA TOÀN DIỆN
 private extension SettingsViewController {
 
     private func applySmartWebCSSTheme() {
@@ -2147,14 +1629,13 @@ private extension SettingsViewController {
         
         let titleLabel = UILabel()
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
-        titleLabel.text = L("Cài đặt", "Settings", "设置")
+        titleLabel.text = "Cài đặt"
         titleLabel.font = UIFont.systemFont(ofSize: 25, weight: .heavy)
         titleLabel.textColor = CSSTheme.white
         titleLabel.layer.shadowColor = UIColor.black.cgColor
         titleLabel.layer.shadowOffset = CGSize(width: 0, height: 2)
         titleLabel.layer.shadowRadius = 4
         titleLabel.layer.shadowOpacity = 0.28
-        self.heroTitleLabel = titleLabel
 
         let verifiedIcon = UIImageView()
         verifiedIcon.translatesAutoresizingMaskIntoConstraints = false
@@ -2170,16 +1651,11 @@ private extension SettingsViewController {
         
         let subLabel = UILabel()
         subLabel.translatesAutoresizingMaskIntoConstraints = false
-        subLabel.text = L(
-            "✨ Tùy chỉnh & quản lý trải nghiệm cài đặt ứng dụng của bạn",
-            "✨ Customize & manage your app installation experience",
-            "✨ 自定义并管理您的应用安装体验"
-        )
+        subLabel.text = "✨ Tùy chỉnh & quản lý trải nghiệm cài đặt ứng dụng của bạn"
         subLabel.font = UIFont.systemFont(ofSize: 13, weight: .semibold)
         subLabel.textColor = CSSTheme.white.withAlphaComponent(0.96)
         subLabel.textAlignment = .center
         subLabel.numberOfLines = 2
-        self.heroSubLabel = subLabel
         
         heroCard.addSubview(titleStack)
         heroCard.addSubview(subLabel)
@@ -2257,39 +1733,25 @@ private extension SettingsViewController {
 
         let titleLabel = UILabel()
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
-        titleLabel.text = L("❤️ LỜI CẢM ƠN & TRI ÂN", "❤️ CREDITS & SPECIAL THANKS", "❤️ 致谢与感恩")
+        titleLabel.text = "❤️ LỜI CẢM ƠN & TRI ÂN"
         titleLabel.font = UIFont.systemFont(ofSize: 12.5, weight: .heavy)
         titleLabel.textColor = CSSTheme.blue
         titleLabel.textAlignment = .center
-        self.footerThanksTitleLabel = titleLabel
 
         let bodyLabel = UILabel()
         bodyLabel.translatesAutoresizingMaskIntoConstraints = false
         bodyLabel.numberOfLines = 0
         bodyLabel.textAlignment = .center
-        self.footerThanksBodyLabel = bodyLabel
 
         let paragraph = NSMutableParagraphStyle()
         paragraph.alignment = .center
         paragraph.lineSpacing = 3.5
 
-        let bodyText = L(
-            """
-            Tri ân đội ngũ phát triển & cộng đồng mã nguồn mở:
-            SideStore Team (@sidestoreio) • Giao diện: @lit_ritt
-            Nền tảng AltStore: Riley Testut & Cộng đồng
-            """,
-            """
-            Special thanks to the developers & open-source community:
-            SideStore Team (@sidestoreio) • UI Design: @lit_ritt
-            AltStore Foundation: Riley Testut & Community
-            """,
-            """
-            衷心感谢开发团队与开源社区：
-            SideStore 团队 (@sidestoreio) • 界面设计：@lit_ritt
-            AltStore 基础架构：Riley Testut 与社区贡献者
-            """
-        )
+        let bodyText = """
+        Tri ân đội ngũ phát triển & cộng đồng mã nguồn mở:
+        SideStore Team (@sidestoreio) • Giao diện: @lit_ritt
+        Nền tảng AltStore: Riley Testut & Cộng đồng
+        """
         bodyLabel.attributedText = NSAttributedString(
             string: bodyText,
             attributes: [
@@ -2380,7 +1842,7 @@ private extension SettingsViewController {
         }
     }
 
-    // Vẽ biểu tượng ô vuông bo góc (28x28) sắc nét để nhúng trực tiếp vào Label
+    // Vẽ biểu tượng ô vuông bo góc (28x28) sắc nét để nhúng trực tiếp vào Label (không bao giờ đè lên chữ hoặc viền)
     private func renderInlineBadgeImage(symbol: String, color: UIColor) -> UIImage {
         let key = "\(symbol)_\(color.description)"
         if let cached = Self.inlineBadgeImageCache[key] {
@@ -2412,16 +1874,13 @@ private extension SettingsViewController {
         return image
     }
 
-    // Gắn mũi tên điều hướng > (và huy hiệu Ngôn ngữ hiện tại nếu ở dòng Ngôn ngữ)
+    // Gắn mũi tên điều hướng > cách lề phải của khung trắng (targetCardView) 18pt thoáng đẹp
     private func attachChevronInsideCard(cell: UITableViewCell, targetCardView: UIView, section: Section, row: Int) {
         let badgeTag = 8889
         let chevronTag = 8890
-        let langValueTag = 8891
         cell.contentView.viewWithTag(badgeTag)?.removeFromSuperview()
         cell.contentView.viewWithTag(chevronTag)?.removeFromSuperview()
-        cell.contentView.viewWithTag(langValueTag)?.removeFromSuperview()
         targetCardView.viewWithTag(chevronTag)?.removeFromSuperview()
-        targetCardView.viewWithTag(langValueTag)?.removeFromSuperview()
 
         cell.accessoryType = .none
         cell.accessoryView = nil
@@ -2440,30 +1899,9 @@ private extension SettingsViewController {
             chevronView.trailingAnchor.constraint(equalTo: targetCardView.trailingAnchor, constant: -18),
             chevronView.centerYAnchor.constraint(equalTo: cell.contentView.centerYAnchor)
         ])
-
-        // Nếu là dòng Ngôn ngữ -> Hiển thị thêm Badge ngôn ngữ đang dùng ở bên trái mũi tên >
-        let activeItems = UnifiedSettingsItem.activeItems
-        if section == .advancedSettings, activeItems.indices.contains(row), activeItems[row] == .appLanguage {
-            let valueLabel = UILabel()
-            valueLabel.tag = langValueTag
-            valueLabel.translatesAutoresizingMaskIntoConstraints = false
-            valueLabel.text = "  \(AppLang.currentStatusBadgeText)  "
-            valueLabel.font = UIFont.systemFont(ofSize: 12, weight: .bold)
-            valueLabel.textColor = CSSTheme.blue
-            valueLabel.backgroundColor = CSSTheme.blue.withAlphaComponent(0.10)
-            valueLabel.layer.cornerRadius = 10
-            valueLabel.layer.masksToBounds = true
-            cell.contentView.addSubview(valueLabel)
-
-            NSLayoutConstraint.activate([
-                valueLabel.trailingAnchor.constraint(equalTo: chevronView.leadingAnchor, constant: -8),
-                valueLabel.centerYAnchor.constraint(equalTo: cell.contentView.centerYAnchor),
-                valueLabel.heightAnchor.constraint(equalToConstant: 24)
-            ])
-        }
     }
 
-    // Tìm chính xác khung Card bên trong InsetGroupTableViewCell
+    // Tìm chính xác khung Card bên trong InsetGroupTableViewCell mà không phụ thuộc vào frame.width hay private property
     private func resolveTargetCardView(for cell: UITableViewCell) -> UIView {
         if let cardView = cell.subviews.first(where: {
             $0 !== cell.contentView &&
@@ -2476,9 +1914,10 @@ private extension SettingsViewController {
         return cell.contentView
     }
 
+    // Xóa sạch mọi màu nền xám/khác màu của các view trung gian trong Storyboard (đặc biệt ở dòng Loại tài khoản - Row 2)
     private func clearIntermediateBackgrounds(in view: UIView, keeping targetCardView: UIView) {
         for sub in view.subviews {
-            if sub === targetCardView || sub is UIButton || sub is UISwitch || sub.tag == 8888 || sub.tag == 8889 || sub.tag == 8890 || sub.tag == 8891 {
+            if sub === targetCardView || sub is UIButton || sub is UISwitch || sub.tag == 8888 || sub.tag == 8889 || sub.tag == 8890 {
                 continue
             }
             sub.backgroundColor = .clear
@@ -2486,6 +1925,7 @@ private extension SettingsViewController {
         }
     }
 
+    // Ép đồng bộ nền trắng tinh #FFFFFF tuyệt đối cho cả 3 dòng Họ tên (0), Email (1), Loại tài khoản (2)
     private func enforceUniformWhiteBackgroundOnAccountRows() {
         guard self.isViewLoaded else { return }
         for row in 0..<3 {
@@ -2508,6 +1948,7 @@ private extension SettingsViewController {
         }
     }
 
+    // Bóc tách lớp nền của InsetGroupTableViewCell để ép nhận diện 1 khung Card duy nhất + Icon
     private func styleInnerCardOfCell(_ cell: UITableViewCell, at indexPath: IndexPath, totalRows: Int) {
         cell.overrideUserInterfaceStyle = .light
         cell.selectionStyle = .none
@@ -2528,9 +1969,12 @@ private extension SettingsViewController {
         targetCardView.backgroundColor = CSSTheme.white
         targetCardView.layer.backgroundColor = CSSTheme.white.cgColor
         
+        // Xóa bỏ toàn bộ màu nền phụ từ Storyboard bên trong contentView để dòng Loại tài khoản giống hệt Họ tên & Email
         clearIntermediateBackgrounds(in: cell.contentView, keeping: targetCardView)
         
         let section = Section.allCases[indexPath.section]
+
+        // Trong mục Tài khoản: Chỉ 1 khung Card duy nhất chứa Họ tên (0), Email (1) và Loại tài khoản (2)
         let effectiveTotalRows = (section == .account) ? 3 : totalRows
 
         var corners: CACornerMask = []
@@ -2546,6 +1990,7 @@ private extension SettingsViewController {
         targetCardView.layer.maskedCorners = corners
         targetCardView.layer.masksToBounds = true
         
+        // Tắt đổ bóng trực tiếp trên từng cell riêng lẻ khi gộp nhiều dòng để dòng cuối (Loại tài khoản) không bị bóng xanh ám tối nền
         cell.layer.masksToBounds = (section == .account && indexPath.row < 3)
         if effectiveTotalRows > 1 {
             cell.layer.shadowOpacity = 0.0
@@ -2556,8 +2001,10 @@ private extension SettingsViewController {
             cell.layer.shadowOpacity = 0.07
         }
         
+        // Gắn nút > nằm gọn bên trong khung trắng (cách viền phải khung 18pt)
         self.attachChevronInsideCard(cell: cell, targetCardView: targetCardView, section: section, row: indexPath.row)
         
+        // Đường kẻ phân cách nằm gọn bên trong khung trắng (từ sau Icon đến cách viền phải khung 16pt)
         let sepTag = 8888
         cell.contentView.viewWithTag(sepTag)?.removeFromSuperview()
         if indexPath.row < effectiveTotalRows - 1 {
@@ -2574,15 +2021,14 @@ private extension SettingsViewController {
             ])
         }
         
+        // Việt hóa và nhúng Icon trực tiếp vào Label bên trong Cell
         translateAndStyleLabelsInside(view: cell.contentView, section: section, row: indexPath.row)
     }
 
-    // Duyệt theo indexPathsForVisibleRows để luôn khớp chính xác 100% với vị trí hàng đang hiển thị
+    // Khôi phục ngay lập tức nền trắng #FFFFFF cho tất cả các Cell đang hiển thị
     private func restoreVisibleCellsWhiteBackground() {
-        guard self.isViewLoaded else { return }
-        let visibleIndexPaths = self.tableView.indexPathsForVisibleRows ?? []
-        for indexPath in visibleIndexPaths {
-            guard let cell = self.tableView.cellForRow(at: indexPath) else { continue }
+        for cell in self.tableView.visibleCells {
+            guard let indexPath = self.tableView.indexPath(for: cell) else { continue }
             let section = Section.allCases[indexPath.section]
             if section == .account && indexPath.row == 3 { continue }
             let totalRows = self.tableView(self.tableView, numberOfRowsInSection: indexPath.section)
@@ -2593,86 +2039,65 @@ private extension SettingsViewController {
         self.enforceUniformWhiteBackgroundOnAccountRows()
     }
 
-    // Bộ từ điển dịch tự động 100% các chuỗi tĩnh sang 3 ngôn ngữ (Việt / Anh / Trung)
+    // Bộ từ điển dịch tự động 100% các chuỗi tĩnh từ Storyboard & Hệ thống sang Tiếng Việt
     private func translateStaticText(_ text: String) -> String {
         let cleaned = text
             .replacingOccurrences(of: "\u{FFFC}", with: "")
             .trimmingCharacters(in: .whitespacesAndNewlines)
 
-        let dictionary: [String: (vi: String, en: String, zh: String)] = [
+        let dictionary: [String: String] = [
             // Tài khoản & Đăng nhập
-            "Sign in with Apple ID": ("Đăng nhập bằng ID Apple", "Sign in with Apple ID", "使用 Apple ID 登录"),
-            "Sign In with Apple ID": ("Đăng nhập bằng ID Apple", "Sign in with Apple ID", "使用 Apple ID 登录"),
-            "Đăng nhập bằng ID Apple": ("Đăng nhập bằng ID Apple", "Sign in with Apple ID", "使用 Apple ID 登录"),
-            "使用 Apple ID 登录": ("Đăng nhập bằng ID Apple", "Sign in with Apple ID", "使用 Apple ID 登录"),
-            "Sign In": ("Đăng nhập", "Sign In", "登录"),
-            "Name": ("Họ tên", "Name", "姓名"),
-            "Họ tên": ("Họ tên", "Name", "姓名"),
-            "姓名": ("Họ tên", "Name", "姓名"),
-            "Email": ("Email", "Email", "邮箱"),
-            "邮箱": ("Email", "Email", "邮箱"),
-            "Type": ("Loại tài khoản", "Account Type", "账户类型"),
-            "Account Type": ("Loại tài khoản", "Account Type", "账户类型"),
-            "Loại tài khoản": ("Loại tài khoản", "Account Type", "账户类型"),
-            "账户类型": ("Loại tài khoản", "Account Type", "账户类型"),
-            "Free Developer Account": ("Nhà phát triển Miễn phí", "Free Developer Account", "免费开发者账户"),
-            "Tài khoản Nhà phát triển Miễn phí": ("Nhà phát triển Miễn phí", "Free Developer Account", "免费开发者账户"),
-            "Nhà phát triển Miễn phí": ("Nhà phát triển Miễn phí", "Free Developer Account", "免费开发者账户"),
-            "免费开发者账户": ("Nhà phát triển Miễn phí", "Free Developer Account", "免费开发者账户"),
-            "Regular Account": ("Tài khoản Miễn phí", "Regular Account", "普通免费账户"),
-            "Tài khoản Miễn phí": ("Tài khoản Miễn phí", "Regular Account", "普通免费账户"),
-            "Developer Account": ("Nhà phát triển", "Developer Account", "开发者账户"),
-            "Nhà phát triển": ("Nhà phát triển", "Developer Account", "开发者账户"),
-            "Paid Developer Account": ("Nhà phát triển Trả phí", "Paid Developer Account", "付费开发者账户"),
-            "Tài khoản Nhà phát triển Trả phí": ("Nhà phát triển Trả phí", "Paid Developer Account", "付费开发者账户"),
-            "Nhà phát triển Trả phí": ("Nhà phát triển Trả phí", "Paid Developer Account", "付费开发者账户"),
-            "Individual": ("Cá nhân", "Individual", "个人"),
-            "Cá nhân": ("Cá nhân", "Individual", "个人"),
-            "Organization": ("Tổ chức", "Organization", "组织/企业"),
-            "Tổ chức": ("Tổ chức", "Organization", "组织/企业"),
-            "Unknown": ("Không xác định", "Unknown", "未知"),
-            "Không xác định": ("Không xác định", "Unknown", "未知")
+            "Sign in with Apple ID": "Đăng nhập bằng ID Apple",
+            "Sign In with Apple ID": "Đăng nhập bằng ID Apple",
+            "Sign In": "Đăng nhập",
+            "Name": "Họ tên",
+            "Email": "Email",
+            "Type": "Loại tài khoản",
+            "Account Type": "Loại tài khoản",
+            "Free Developer Account": "Nhà phát triển Miễn phí",
+            "Tài khoản Nhà phát triển Miễn phí": "Nhà phát triển Miễn phí",
+            "Regular Account": "Tài khoản Miễn phí",
+            "Developer Account": "Nhà phát triển",
+            "Paid Developer Account": "Nhà phát triển Trả phí",
+            "Tài khoản Nhà phát triển Trả phí": "Nhà phát triển Trả phí",
+            "Individual": "Cá nhân",
+            "Organization": "Tổ chức",
+            "Unknown": "Không xác định",
+            
+            // Công cụ kỹ thuật
+            "Error Log": "Nhật ký lỗi hệ thống",
+            "View Error Log": "Xem nhật ký lỗi hệ thống",
+            "Clear Cache": "Xóa bộ nhớ đệm (Cache)",
+            
+            // Cài đặt nâng cao, Máy chủ Anisette & Pairing
+            "Anisette Servers": "Máy chủ Anisette",
+            "Anisette Server": "Máy chủ Anisette",
+            "Pairing File Management": "Pairing & Thiết bị ghép nối",
+            "Manage Pairing File": "Pairing & Thiết bị ghép nối",
+            "Reset Pairing File": "Pairing & Thiết bị ghép nối",
+            "Pairing File": "Pairing & Thiết bị ghép nối",
+            "Pairing & Thiết bị ghép nối": "Pairing & Thiết bị ghép nối",
+            "View Refresh Attempts": "Lịch sử làm mới ứng dụng",
+            "Refresh Attempts": "Lịch sử làm mới ứng dụng",
+            "Refresh SideJITServer": "Cấu hình máy chủ SideJITServer",
+            "SideJITServer": "Cấu hình máy chủ SideJITServer",
+            "Certificate Management": "Quản lý chứng chỉ (Certificate)",
+            "Certificates Management": "Quản lý chứng chỉ (Certificate)",
+            "User Customizations": "Tùy chỉnh giao diện & người dùng"
         ]
-
-        if let entry = dictionary[cleaned] {
-            return L(entry.vi, entry.en, entry.zh)
-        }
-        return cleaned
-    }
-
-    // Lấy tên chuẩn theo ngôn ngữ cho từng mục trong UnifiedSettingsItem
-    private func localizedTitle(for item: UnifiedSettingsItem) -> String {
-        switch item {
-        case .anisetteServers:
-            return L("Máy chủ Anisette", "Anisette Servers", "Anisette 服务器")
-        case .pairingAndDevices:
-            return L("Pairing & Thiết bị ghép nối", "Pairing & Paired Devices", "配对文件与设备管理")
-        case .refreshAttempts:
-            return L("Lịch sử làm mới ứng dụng", "Refresh Attempts History", "应用刷新历史记录")
-        case .refreshSideJITServer:
-            return L("Cấu hình máy chủ SideJITServer", "SideJITServer Configuration", "SideJITServer 服务器配置")
-        case .certificateManagement:
-            return L("Quản lý chứng chỉ (Certificate)", "Certificate Management", "证书管理 (Certificate)")
-        case .userCustomizations:
-            return L("Tùy chỉnh giao diện & người dùng", "User & UI Customizations", "界面与用户自定义")
-        case .errorLog:
-            return L("Nhật ký lỗi hệ thống", "System Error Log", "系统错误日志")
-        case .appLanguage:
-            return L("Ngôn ngữ", "Language", "语言")
-        case .clearCache:
-            return L("Xóa bộ nhớ đệm (Cache)", "Clear App Cache", "清除应用缓存 (Cache)")
-        }
+        
+        return dictionary[cleaned] ?? cleaned
     }
 
     private func translateAndStyleLabelsInside(view: UIView, section: Section, row: Int) {
         let activeItems = UnifiedSettingsItem.activeItems
-        let activeItem: UnifiedSettingsItem? = (section == .advancedSettings && activeItems.indices.contains(row)) ? activeItems[row] : nil
-        let isClearCacheRow = (activeItem == .clearCache)
+        let isClearCacheRow = (section == .advancedSettings && activeItems.indices.contains(row) && activeItems[row] == .clearCache)
+        let isPairingRow = (section == .advancedSettings && activeItems.indices.contains(row) && activeItems[row] == .pairingAndDevices)
         let rowIconSpec = iconSpecForRow(section: section, row: row)
 
         for subview in view.subviews {
             if let label = subview as? UILabel {
-                if subview.superview is UIButton || label.tag == 8891 {
+                if subview.superview is UIButton {
                     continue
                 }
                 label.backgroundColor = .clear
@@ -2688,25 +2113,9 @@ private extension SettingsViewController {
                     label.adjustsFontSizeToFitWidth = true
                     label.minimumScaleFactor = 0.8
                 } else {
-                    // 2. Nhóm Label tiêu đề bên trái
-                    let cleanText: String
-                    if let item = activeItem {
-                        cleanText = localizedTitle(for: item)
-                    } else if section == .account {
-                        switch row {
-                        case 0: cleanText = L("Họ tên", "Name", "姓名")
-                        case 1: cleanText = L("Email", "Email", "邮箱")
-                        case 2: cleanText = L("Loại tài khoản", "Account Type", "账户类型")
-                        default:
-                            let rawText = label.attributedText?.string ?? label.text ?? ""
-                            cleanText = translateStaticText(rawText)
-                        }
-                    } else if section == .signIn {
-                        cleanText = L("Đăng nhập bằng ID Apple", "Sign in with Apple ID", "使用 Apple ID 登录")
-                    } else {
-                        let rawText = label.attributedText?.string ?? label.text ?? ""
-                        cleanText = translateStaticText(rawText)
-                    }
+                    // 2. Nhóm Label tiêu đề bên trái (Họ tên, Email, Loại tài khoản & các mục Cài đặt)
+                    let rawText = label.attributedText?.string ?? label.text ?? ""
+                    let cleanText = isPairingRow ? "Pairing & Thiết bị ghép nối" : translateStaticText(rawText)
                     guard !cleanText.isEmpty else { continue }
 
                     let font: UIFont
@@ -2718,6 +2127,9 @@ private extension SettingsViewController {
                     } else if isClearCacheRow {
                         textColor = CSSTheme.magenta
                         font = UIFont.systemFont(ofSize: 15.5, weight: .bold)
+                    } else if label.textColor == .systemRed && !isPairingRow {
+                        textColor = CSSTheme.magenta
+                        font = UIFont.systemFont(ofSize: 15.5, weight: .semibold)
                     } else {
                         textColor = CSSTheme.pureBlack
                         font = UIFont.systemFont(ofSize: 15.5, weight: .bold)
@@ -2725,6 +2137,7 @@ private extension SettingsViewController {
 
                     label.textAlignment = .left
 
+                    // Gắn Icon 28x28 trực tiếp vào đầu Label bằng NSTextAttachment để nằm gọn trong khung và tự đẩy chữ sang phải
                     if let spec = rowIconSpec {
                         let badgeImg = renderInlineBadgeImage(symbol: spec.symbol, color: spec.color)
                         let attachment = NSTextAttachment()
@@ -2752,6 +2165,7 @@ private extension SettingsViewController {
         }
     }
 
+    // Xử lý bấm nút "Tài Khoản" để ẩn/hiện khung thông tin tài khoản
     @objc private func toggleAccountDetailsVisibility(_ sender: UIButton) {
         self.isAccountDetailsExpanded.toggle()
         
@@ -2782,8 +2196,8 @@ private extension SettingsViewController
 {
     private func getVersionAttributedString() -> NSAttributedString {
         var appVersion = Bundle.Info.activeBundleVersion
-        appVersion = appVersion.replacingOccurrences(of: "Version ", with: L("Phiên bản ", "Version ", "版本 "))
-        let iosVersion = "iOS \(UIDevice.current.systemVersion) (\(L("Bản dựng", "Build", "构建版本")) \(ProcessInfo.processInfo.operatingSystemBuild))"
+        appVersion = appVersion.replacingOccurrences(of: "Version ", with: "Phiên bản ")
+        let iosVersion = "iOS \(UIDevice.current.systemVersion) (Bản dựng \(ProcessInfo.processInfo.operatingSystemBuild))"
 
         let paragraphStyle = NSMutableParagraphStyle()
         paragraphStyle.alignment = .center
@@ -2825,7 +2239,7 @@ private extension SettingsViewController
         let paragraphStyle = NSMutableParagraphStyle()
         paragraphStyle.alignment = .center
         let attributed = NSMutableAttributedString(
-            string: L("Đã sao chép phiên bản! ", "Version copied! ", "已复制版本信息！"),
+            string: "Đã sao chép phiên bản! ",
             attributes: [
                 .font: UIFont.systemFont(ofSize: 14, weight: .bold),
                 .foregroundColor: CSSTheme.blue,
@@ -2927,6 +2341,7 @@ private extension SettingsViewController
                 } else if row == 1 {
                     cell.style = .middle
                 } else if row == 2 {
+                    // Luôn bo góc dưới cho dòng Loại tài khoản để 3 dòng nằm chung 1 khung trắng đồng nhất
                     cell.style = .bottom
                 }
                 self.styleInnerCardOfCell(cell, at: indexPath, totalRows: 3)
@@ -2945,6 +2360,7 @@ private extension SettingsViewController
         }
     }
 
+    // Tạo tiêu đề Section có gắn SF Symbol phía trước đẹp mắt
     private func setSectionHeaderTitle(_ label: UILabel, iconName: String, title: String) {
         let attachment = NSTextAttachment()
         let config = UIImage.SymbolConfiguration(pointSize: 13.5, weight: .heavy)
@@ -2998,25 +2414,13 @@ private extension SettingsViewController
         {
         case .signIn:
             if isHeader {
-                setSectionHeaderTitle(
-                    settingsHeaderFooterView.primaryLabel,
-                    iconName: "person.crop.circle.fill",
-                    title: L("TÀI KHOẢN APPLE ID", "APPLE ID ACCOUNT", "APPLE ID 账户")
-                )
+                setSectionHeaderTitle(settingsHeaderFooterView.primaryLabel, iconName: "person.crop.circle.fill", title: "TÀI KHOẢN APPLE ID")
             } else {
-                settingsHeaderFooterView.secondaryLabel.text = L(
-                    "Đăng nhập bằng ID Apple của bạn để tải xuống và làm mới ứng dụng từ SideStore.",
-                    "Sign in with your Apple ID to download and refresh apps with SideStore.",
-                    "使用您的 Apple ID 登录，以便通过 SideStore 下载和刷新应用。"
-                )
+                settingsHeaderFooterView.secondaryLabel.text = "Đăng nhập bằng ID Apple của bạn để tải xuống và làm mới ứng dụng từ SideStore."
             }
             
         case .account:
-            setSectionHeaderTitle(
-                settingsHeaderFooterView.primaryLabel,
-                iconName: "person.text.rectangle.fill",
-                title: L("TÀI KHOẢN", "ACCOUNT", "账户")
-            )
+            setSectionHeaderTitle(settingsHeaderFooterView.primaryLabel, iconName: "person.text.rectangle.fill", title: "TÀI KHOẢN")
             
             let toggleBtn = UIButton(type: .system)
             toggleBtn.tag = toggleAccountTag
@@ -3024,9 +2428,7 @@ private extension SettingsViewController
             let eyeSymbol = self.isAccountDetailsExpanded ? "eye.slash.fill" : "eye.fill"
             let eyeConfig = UIImage.SymbolConfiguration(pointSize: 10.5, weight: .bold)
             toggleBtn.setImage(UIImage(systemName: eyeSymbol, withConfiguration: eyeConfig), for: .normal)
-            let toggleTitle = self.isAccountDetailsExpanded
-                ? L("  Ẩn ▲  ", "  Hide ▲  ", "  隐藏 ▲  ")
-                : L("  Hiện ▼  ", "  Show ▼  ", "  显示 ▼  ")
+            let toggleTitle = self.isAccountDetailsExpanded ? "  Ẩn ▲  " : "  Hiện ▼  "
             toggleBtn.setTitle(toggleTitle, for: .normal)
             toggleBtn.tintColor = CSSTheme.white
             toggleBtn.setTitleColor(CSSTheme.white, for: .normal)
@@ -3043,7 +2445,7 @@ private extension SettingsViewController
             
             let signOutBtn = settingsHeaderFooterView.button!
             signOutBtn.removeTarget(nil, action: nil, for: .allEvents)
-            signOutBtn.setTitle(L("  ĐĂNG XUẤT  ", "  SIGN OUT  ", "  退出登录  "), for: .normal)
+            signOutBtn.setTitle("  ĐĂNG XUẤT  ", for: .normal)
             signOutBtn.setTitleColor(CSSTheme.white, for: .normal)
             signOutBtn.titleLabel?.font = UIFont.systemFont(ofSize: 11, weight: .bold)
             signOutBtn.backgroundColor = CSSTheme.magenta
@@ -3063,17 +2465,9 @@ private extension SettingsViewController
             
         case .advancedSettings:
             if isHeader {
-                setSectionHeaderTitle(
-                    settingsHeaderFooterView.primaryLabel,
-                    iconName: "slider.horizontal.below.square.filled.and.square",
-                    title: L("TRUNG TÂM CÀI ĐẶT & HỆ THỐNG", "SETTINGS & SYSTEM CENTER", "设置与系统中心")
-                )
+                setSectionHeaderTitle(settingsHeaderFooterView.primaryLabel, iconName: "slider.horizontal.below.square.filled.and.square", title: "TRUNG TÂM CÀI ĐẶT & HỆ THỐNG")
             } else {
-                settingsHeaderFooterView.secondaryLabel.text = L(
-                    "Quản lý máy chủ Anisette, tệp Pairing & thiết bị ghép nối, cấu hình chứng chỉ, tùy chỉnh giao diện, ngôn ngữ hiển thị và dọn dẹp bộ nhớ đệm để tối ưu hóa hiệu suất hoạt động của SideStore.",
-                    "Manage Anisette servers, pairing files & devices, certificates, UI customizations, display language, and clear cache to optimize SideStore performance.",
-                    "管理 Anisette 服务器、配对文件与设备、证书配置、界面自定义、显示语言以及清理缓存，以优化 SideStore 运行性能。"
-                )
+                settingsHeaderFooterView.secondaryLabel.text = "Quản lý máy chủ Anisette, tệp Pairing & thiết bị ghép nối, cấu hình chứng chỉ, tùy chỉnh giao diện và dọn dẹp bộ nhớ đệm để tối ưu hóa hiệu suất hoạt động của SideStore."
             }
             
         case .patreon, .display, .appRefresh, .instructions, .techyThings, .credits, .betaTesting, .diagnostics:
@@ -3136,20 +2530,16 @@ private extension SettingsViewController
         let contentVC = SignOutAlertViewController()
         
         let alertController = UIAlertController(
-            title: L("Đăng xuất tài khoản", "Sign Out of Account", "退出账户登录"),
-            message: L(
-                "Bạn có chắc chắn muốn đăng xuất không? Bạn sẽ không thể cài đặt hoặc làm mới ứng dụng sau khi đăng xuất.",
-                "Are you sure you want to sign out? You will not be able to install or refresh apps after signing out.",
-                "您确定要退出登录吗？退出后将无法安装或刷新应用。"
-            ),
+            title: "Đăng xuất tài khoản",
+            message: "Bạn có chắc chắn muốn đăng xuất không? Bạn sẽ không thể cài đặt hoặc làm mới ứng dụng sau khi đăng xuất.",
             preferredStyle: .alert
         )
         
         alertController.setValue(contentVC, forKey: "contentViewController")
         
-        let cancelAction = UIAlertAction(title: L("Hủy", "Cancel", "取消"), style: .cancel, handler: nil)
+        let cancelAction = UIAlertAction(title: "Hủy", style: .cancel, handler: nil)
         
-        let signOutAction = UIAlertAction(title: L("Đăng xuất", "Sign Out", "退出登录"), style: .destructive) { [weak self] _ in
+        let signOutAction = UIAlertAction(title: "Đăng xuất", style: .destructive) { [weak self] _ in
             let keepCert = contentVC.isChecked
             let keepAnisette = contentVC.isKeepAnisetteChecked
             let keepAnisetteHeaders = contentVC.isKeepAnisetteHeadersChecked
@@ -3215,18 +2605,7 @@ private extension SettingsViewController
             for time in (1...3).reversed() {
                 DispatchQueue.main.async {
                     guard UserDefaults.standard.recreateDatabaseOnNextStart else { return }
-                    let toast = ToastView(
-                        text: L(
-                            "Đã lên lịch xóa Cơ sở dữ liệu ở lần mở tới",
-                            "Database reset scheduled for next launch",
-                            "已计划在下次启动时重置数据库"
-                        ),
-                        detailText: L(
-                            "Ứng dụng sẽ đóng sau \(time) giây...",
-                            "Closing app in \(time)s...",
-                            "应用将在 \(time) 秒后关闭..."
-                        )
-                    )
+                    let toast = ToastView(text: "Đã lên lịch xóa Cơ sở dữ liệu ở lần mở tới", detailText: "Ứng dụng sẽ đóng sau \(time) giây...")
                     toast.tintColor = CSSTheme.purple
                     toast.preferredDuration = 1
                     toast.show(in: self)
@@ -3253,22 +2632,16 @@ private extension SettingsViewController
     private func clearCache()
     {
         let makeCacheTitle: (String) -> String = { sizeString in
-            String(format: L("Dung lượng đệm: %@", "Cache Size: %@", "缓存大小：%@"), sizeString)
+            String(format: "Dung lượng đệm: %@", sizeString)
         }
-        let alertController = UIAlertController(
-            title: makeCacheTitle(L("Đang tính toán…", "Calculating…", "正在计算…")),
-            message: L(
-                "Thao tác này sẽ xóa toàn bộ tệp tạm thời cũng như bản sao lưu của các ứng dụng đã gỡ cài đặt.",
-                "This will remove all temporary files as well as backups of uninstalled apps.",
-                "此操作将删除所有临时文件以及已卸载应用的备份数据。"
-            ),
-            preferredStyle: .actionSheet
-        )
-        alertController.addAction(UIAlertAction(title: L("Hủy", "Cancel", "取消"), style: .cancel) { [weak self] _ in
+        let alertController = UIAlertController(title: makeCacheTitle("Đang tính toán…"),
+                                                message: "Thao tác này sẽ xóa toàn bộ tệp tạm thời cũng như bản sao lưu của các ứng dụng đã gỡ cài đặt.",
+                                                preferredStyle: .actionSheet)
+        alertController.addAction(UIAlertAction(title: "Hủy", style: .cancel) { [weak self] _ in
             self?.tableView.indexPathForSelectedRow.map { self?.tableView.deselectRow(at: $0, animated: true) }
             self?.restoreVisibleCellsWhiteBackground()
         })
-        alertController.addAction(UIAlertAction(title: L("Xóa bộ nhớ đệm", "Clear Cache", "清除缓存"), style: .destructive) { [weak self] _ in
+        alertController.addAction(UIAlertAction(title: "Xóa bộ nhớ đệm", style: .destructive) { [weak self] _ in
             AppManager.shared.clearAppCache { result in
                 DispatchQueue.main.async {
                     self?.tableView.indexPathForSelectedRow.map { self?.tableView.deselectRow(at: $0, animated: true) }
@@ -3276,11 +2649,7 @@ private extension SettingsViewController
                     switch result {
                     case .success: break
                     case .failure(let error):
-                        let alertController = UIAlertController(
-                            title: L("Không thể xóa bộ nhớ đệm", "Unable to Clear Cache", "无法清除缓存"),
-                            message: error.localizedDescription,
-                            preferredStyle: .alert
-                        )
+                        let alertController = UIAlertController(title: "Không thể xóa bộ nhớ đệm", message: error.localizedDescription, preferredStyle: .alert)
                         alertController.addAction(.ok)
                         self?.present(alertController, animated: true)
                     }
@@ -3343,22 +2712,6 @@ private extension SettingsViewController
     @IBAction private func followAltStoreThreads() { self.openThreads(username: "sidestore.io") }
     @IBAction private func followAltStoreTwitter() { self.openTwitter(username: "sidestoreio") }
     @objc @IBAction private func followAltStoreGitHub() { UIApplication.shared.open(AppConstants.URLs.sideStoreGitHub, options: [:]) }
-
-    private func presentLanguageSheet() {
-        let sheetView = SettingsLanguageSheetView(onDismiss: { [weak self] in
-            DispatchQueue.main.async {
-                self?.refreshLocalizedStaticViews()
-                self?.tableView.reloadData()
-                self?.restoreVisibleCellsWhiteBackground()
-            }
-        })
-        let hostingController = UIHostingController(rootView: sheetView)
-        hostingController.overrideUserInterfaceStyle = .light
-        hostingController.presentationController?.delegate = self
-        self.present(hostingController, animated: true) { [weak self] in
-            self?.restoreVisibleCellsWhiteBackground()
-        }
-    }
 
     private func presentAnisetteSheet() {
         let sheetView = SettingsAnisetteSheetView(onDismiss: { [weak self] in
@@ -3447,6 +2800,7 @@ extension SettingsViewController
         return max(super.tableView(tableView, heightForRowAt: indexPath), 50.0)
     }
 
+    // ✨ CAN THIỆP SÂU VÀO TỪNG CELL ĐỂ ÁP DỤNG 1 KHUNG DUY NHẤT, ICON & ẨN/HIỆN TÀI KHOẢN ✨
     override func tableView(_ tableView: UITableView, willDisplay cell: UITableViewCell, forRowAt indexPath: IndexPath)
     {
         let section = Section.allCases[indexPath.section]
@@ -3459,6 +2813,7 @@ extension SettingsViewController
                 cell.alpha = self.isAccountDetailsExpanded ? 1.0 : 0.0
             }
             
+            // Luôn gom 3 dòng Họ tên (0), Email (1), Loại tài khoản (2) thành 1 khung Card duy nhất (.top -> .middle -> .bottom)
             if let insetCell = cell as? InsetGroupTableViewCell {
                 if indexPath.row == 0 {
                     insetCell.style = .top
@@ -3480,6 +2835,7 @@ extension SettingsViewController
         
         self.styleInnerCardOfCell(cell, at: indexPath, totalRows: totalRows)
         
+        // Ép lại màu trắng tinh #FFFFFF ở chu kỳ RunLoop tiếp theo để thắng tuyệt đối hàm layoutSubviews() của InsetGroupTableViewCell
         if section == .account && indexPath.row < 3 {
             DispatchQueue.main.async { [weak self, weak cell] in
                 guard let self = self, let cell = cell else { return }
@@ -3702,14 +3058,8 @@ extension SettingsViewController
             case .pairingAndDevices:
                 self.presentPairingSheet()
                 
-            case .refreshAttempts:
-                self.performSegue(withIdentifier: "refreshAttempts", sender: nil)
-
-            case .errorLog:
-                self.performSegue(withIdentifier: "showErrorLog", sender: nil)
-
-            case .appLanguage:
-                self.presentLanguageSheet()
+            case .refreshAttempts, .errorLog:
+                break
                 
             case .refreshSideJITServer:
                 let vc = UIHostingController(rootView: SideJITServerConfigView())

@@ -20,40 +20,31 @@ public enum AppLanguage: String, CaseIterable, Sendable {
     case en = "en"
 
     public var displayName: String {
-        switch self {
-        case .vi: return "Tiếng Việt"
-        case .en: return "English"
-        }
+        self == .vi ? "Tiếng Việt" : "English"
     }
 
     public var flagDisplayName: String {
-        switch self {
-        case .vi: return "🇻🇳 Tiếng Việt"
-        case .en: return "🇬🇧 English"
-        }
+        self == .vi ? "🇻🇳 Tiếng Việt" : "🇬🇧 English"
     }
 
     public var locale: Locale {
-        switch self {
-        case .vi: return Locale(identifier: "vi_VN")
-        case .en: return Locale(identifier: "en_US")
-        }
+        Locale(identifier: self == .vi ? "vi_VN" : "en_US")
     }
 }
 
 // MARK: - 📚 KHO TỪ ĐIỂN SONG NGỮ TRUNG TÂM TOÀN APP
-// Đã chia thành các nhóm con phẳng (String, String) giúp trình biên dịch Swift
-// kiểm tra kiểu (type-check) tức thì trong < 0.05s, tuyệt đối không bao giờ bị lỗi timeout.
 private enum LocalizationCatalog {
-
     typealias Pair = (vi: String, en: String)
 
-    // =========================================================================
-    // 1. BỘ TỪ ĐIỂN KHỚP CHÍNH XÁC (CHIA NHỎ THEO TỪNG PHẦN ĐỂ TRÁNH LỖI COMPILER)
-    // =========================================================================
+    // Tiền tố icon/ký hiệu tự động bảo toàn hai chiều (giúp không cần lưu nhân đôi câu có/không có emoji)
+    static let preservedPrefixes: [String] = [
+        "💊 ", "❌ ", "✅ ", "⚠️ ", "🩺 ", "⏳ ", "🔄 ", "🌐 ", "📌 ", "🗂️ ",
+        "➕ ", "📥 ", "📤 ", "🗑️ ", "✍️ ", "⬇️ ", "🛜 ", "❤️ ", "✨ ",
+        "★ ", "✦ ", "✓ ", "✕ ", "• "
+    ]
 
     private static let part1_commonAndSettings: [Pair] = [
-        // --- Thanh TabBar & Điều hướng chung ---
+        // --- Điều hướng & Thao tác chung ---
         ("Tin tức", "News"),
         ("Nguồn", "Sources"),
         ("Ứng dụng", "My Apps"),
@@ -79,15 +70,12 @@ private enum LocalizationCatalog {
         ("Thử lại", "Retry"),
         ("Làm mới", "Refresh"),
         ("Làm mới tất cả", "Refresh All"),
-        ("  Làm mới tất cả  ", "  Refresh All  "),
         ("Cập nhật", "Update"),
-        ("CẬP NHẬT", "UPDATE"),
         ("Cập nhật tất cả", "Update All"),
         ("Mở", "Open"),
-        ("MỞ", "OPEN"),
         ("Nhận", "Get"),
-        ("MIỄN PHÍ", "FREE"),
         ("Miễn phí", "Free"),
+        ("MIỄN PHÍ", "FREE"),
         ("Cài đặt ứng dụng", "Install App"),
         ("Gỡ cài đặt", "Uninstall"),
         ("Xóa ứng dụng", "Delete App"),
@@ -101,49 +89,35 @@ private enum LocalizationCatalog {
         ("Xóa nguồn", "Remove Source"),
         ("Sửa", "Edit"),
         ("Quay lại", "Back"),
-        ("  Quay lại  ", "  Back  "),
         ("Bật JIT", "Enable JIT"),
         ("Đồng ý", "OK"),
-        ("OK", "OK"),
         ("Xác nhận", "Confirm"),
 
-        // --- Màn hình Cài đặt: Hero Banner, Section Header & Footer ---
+        // --- Màn hình Cài đặt ---
         ("Ngôn ngữ", "Language"),
         ("Chọn ngôn ngữ", "Select Language"),
         ("Ngôn ngữ hiển thị sẽ được đồng bộ ngay lập tức trên toàn bộ ứng dụng.", "The display language will be synced immediately across the entire app."),
-        ("✨ Tùy chỉnh & quản lý trải nghiệm cài đặt ứng dụng của bạn", "✨ Customize & manage your app installation experience"),
+        ("Tùy chỉnh & quản lý trải nghiệm cài đặt ứng dụng của bạn", "Customize & manage your app installation experience"),
         ("TÀI KHOẢN APPLE ID", "APPLE ID ACCOUNT"),
         ("Đăng nhập bằng ID Apple của bạn để tải xuống và làm mới ứng dụng từ SideStore.", "Sign in with your Apple ID to download and refresh apps with SideStore."),
         ("TÀI KHOẢN", "ACCOUNT"),
         ("Ẩn ▲", "Hide ▲"),
         ("Hiện ▼", "Show ▼"),
         ("ĐĂNG XUẤT", "SIGN OUT"),
+        ("Đăng xuất", "Sign Out"),
         ("TRUNG TÂM CÀI ĐẶT & HỆ THỐNG", "SETTINGS & SYSTEM CENTER"),
         ("Quản lý máy chủ Anisette, tệp Pairing & thiết bị ghép nối, cấu hình chứng chỉ, tùy chỉnh giao diện và dọn dẹp bộ nhớ đệm để tối ưu hóa hiệu suất hoạt động của SideStore.", "Manage Anisette servers, Pairing files & paired devices, certificates, UI customizations, and clear cache to optimize SideStore performance."),
-
-        // --- Chân trang Tri ân & Phiên bản ---
-        ("❤️ LỜI CẢM ƠN & TRI ÂN", "❤️ SPECIAL THANKS & CREDITS"),
+        ("LỜI CẢM ƠN & TRI ÂN", "SPECIAL THANKS & CREDITS"),
         (
-            """
-            Tri ân đội ngũ phát triển & cộng đồng mã nguồn mở:
-            SideStore Team (@sidestoreio) • Giao diện: @lit_ritt
-            Nền tảng AltStore: Riley Testut & Cộng đồng
-            """,
-            """
-            Special thanks to the developers & open-source community:
-            SideStore Team (@sidestoreio) • UI Design: @lit_ritt
-            AltStore Platform: Riley Testut & Community
-            """
+            "Tri ân đội ngũ phát triển & cộng đồng mã nguồn mở:\nSideStore Team (@sidestoreio) • Giao diện: @lit_ritt\nNền tảng AltStore: Riley Testut & Cộng đồng",
+            "Special thanks to the developers & open-source community:\nSideStore Team (@sidestoreio) • UI Design: @lit_ritt\nAltStore Platform: Riley Testut & Community"
         ),
-        ("Đã sao chép phiên bản! ", "Version copied! "),
-
-        // --- Tài khoản & Đăng nhập ---
+        ("Đã sao chép phiên bản!", "Version copied!"),
         ("Đăng nhập bằng ID Apple", "Sign in with Apple ID"),
         ("Đăng nhập", "Sign In"),
         ("ID Apple", "Apple ID"),
         ("Mật khẩu", "Password"),
         ("Họ tên", "Name"),
-        ("Email", "Email"),
         ("Loại tài khoản", "Account Type"),
         ("Nhà phát triển Miễn phí", "Free Developer Account"),
         ("Tài khoản Miễn phí", "Regular Account"),
@@ -153,21 +127,20 @@ private enum LocalizationCatalog {
         ("Tổ chức", "Organization"),
         ("Không xác định", "Unknown"),
 
-        // --- Danh mục Trung tâm Cài đặt ---
         ("Máy chủ Anisette", "Anisette Servers"),
+        ("Máy Chủ Anisette", "Anisette Servers"),
         ("Pairing & Thiết bị ghép nối", "Pairing & Paired Devices"),
+        ("Pairing & Thiết Bị Ghép Nối", "Pairing & Paired Devices"),
         ("Lịch sử làm mới ứng dụng", "Refresh Attempts"),
         ("Cấu hình máy chủ SideJITServer", "Configure SideJITServer"),
         ("Quản lý chứng chỉ (Certificate)", "Certificate Management"),
         ("Tùy chỉnh giao diện & người dùng", "User Customizations"),
         ("Nhật ký lỗi hệ thống", "System Error Log"),
+        ("Nhật Ký Lỗi Hệ Thống", "System Error Log"),
         ("Xem nhật ký lỗi hệ thống", "View System Error Log"),
         ("Xóa bộ nhớ đệm (Cache)", "Clear Cache"),
-
-        // --- Hộp thoại Đăng xuất, Xóa Cache & Cơ sở dữ liệu ---
         ("Đăng xuất tài khoản", "Sign Out"),
         ("Bạn có chắc chắn muốn đăng xuất không? Bạn sẽ không thể cài đặt hoặc làm mới ứng dụng sau khi đăng xuất.", "Are you sure you want to sign out? You will not be able to install or refresh apps after signing out."),
-        ("Đăng xuất", "Sign Out"),
         ("Giữ chứng chỉ đăng ký (Signing Certificate)", "Keep Signing Certificate"),
         ("Giữ dữ liệu Anisette", "Keep Anisette Data"),
         ("Giữ tiêu đề Anisette (Anisette Headers)", "Keep Anisette Headers"),
@@ -179,37 +152,31 @@ private enum LocalizationCatalog {
         ("Xóa bộ nhớ đệm", "Clear Cache"),
         ("Không thể xóa bộ nhớ đệm", "Unable to Clear Cache"),
 
-        // --- Sheet 1: Máy chủ Anisette ---
-        ("Máy Chủ Anisette", "Anisette Servers"),
+        // --- Máy chủ Anisette ---
         ("Máy chủ tùy chỉnh", "Custom Server"),
         ("Không ổn định • Hãy tắt Use On-Device Anisette", "Unstable • Turn off Use On-Device Anisette"),
         ("Máy Chủ Anisette Ổn Định", "Anisette Server Stable"),
         ("Đang Bật On-Device Anisette", "On-Device Anisette Enabled"),
         ("CHẾ ĐỘ XÁC THỰC ANISETTE", "ANISETTE AUTHENTICATION MODE"),
-        ("Use On-Device Anisette", "Use On-Device Anisette"),
         ("Đang BẬT (Khuyên tắt để ổn định hơn)", "ON (Recommended OFF for stability)"),
         ("(Nên Tắt Để Dễ Đăng Nhập)", "(Recommended OFF for easier sign-in)"),
-        ("Enable Auto Rotation", "Enable Auto Rotation"),
         ("(Tự Động Đổi Máy Chủ Khi Lỗi)", "(Auto-switch server on error)"),
         ("Đang Tắt “Nên chọn SideStore (New)”", "OFF “Recommended: SideStore (New)”"),
         ("Tắt ngay Use On-Device Anisette", "Turn Off Use On-Device Anisette Now"),
         ("CHỌN MÁY CHỦ ANISETTE", "SELECT ANISETTE SERVER"),
-        ("★ Khuyên dùng", "★ Recommended"),
+        ("Khuyên dùng", "Recommended"),
         ("Đang dùng", "Active"),
         ("Hoặc nhập URL máy chủ tùy chỉnh:", "Or enter a custom server URL:")
     ]
 
     private static let part2_pairingAndGeneral: [Pair] = [
-        // --- Sheet 2: Pairing & Thiết bị ghép nối ---
-        ("Pairing & Thiết Bị Ghép Nối", "Pairing & Paired Devices"),
+        // --- Pairing & Thiết bị ghép nối ---
         ("Xoá tệp Pairing?", "Delete Pairing File?"),
         ("Tệp Pairing hiện tại sẽ bị xoá hoàn toàn khỏi ứng dụng. Bạn sẽ cần ghép nối lại hoặc nhập tệp mới để cài đặt và gia hạn ứng dụng.", "The current Pairing file will be completely removed from the app. You will need to re-pair or import a new file to install and refresh apps."),
         ("Đã xoá toàn bộ tệp Pairing khỏi ứng dụng.", "Removed all Pairing files from the app."),
         ("Đã nạp và kích hoạt tệp Pairing thành công!", "Pairing file imported and activated successfully!"),
         ("Đã ghép nối và kích hoạt tệp Pairing thành công!", "Device paired and Pairing file activated successfully!"),
         ("Vui lòng hoàn tất Bước 2 & Bước 3 (nhập mã 6 chữ số trong Cài đặt ➔ Chế độ nhà phát triển) trước khi xuất tệp dự phòng.", "Please complete Step 2 & Step 3 (enter the 6-digit code in Settings ➔ Developer Mode) before exporting a backup file."),
-
-        // Phần 1 Pairing (Trực tiếp iOS 27)
         ("PHẦN 1: GHÉP NỐI TRỰC TIẾP TRÊN IOS 27", "PART 1: DIRECT PAIRING ON IOS 27"),
         ("Tự tạo & kích hoạt Pairing trực tiếp không cần máy tính", "Generate & activate Pairing directly without a computer"),
         ("Bắt đầu phát tín hiệu ghép nối", "Start broadcasting pairing signal"),
@@ -226,8 +193,6 @@ private enum LocalizationCatalog {
         ("Xuất tệp Pairing (Lưu dự phòng)", "Export Pairing File (Backup)"),
         ("Nhập tệp Pairing có sẵn (Từ Tệp)", "Import Existing Pairing File (From Files)"),
         ("Xoá tệp Pairing hiện tại", "Delete Current Pairing File"),
-
-        // Phần 2 Pairing (Qua máy tính dưới iOS 27)
         ("PHẦN 2: GHÉP NỐI QUA MÁY TÍNH DỚI IOS 27", "PART 2: COMPUTER PAIRING BELOW IOS 27"),
         ("PHẦN 2: GHÉP NỐI QUA MÁY TÍNH DƯỚI IOS 27", "PART 2: COMPUTER PAIRING BELOW IOS 27"),
         ("Tạo hoặc nạp tệp Pairing chuẩn từ Windows / macOS / Linux", "Generate or install a standard Pairing file from Windows / macOS / Linux"),
@@ -240,17 +205,17 @@ private enum LocalizationCatalog {
         ("• Tải và giải nén **jitterbugpair** (Windows / macOS / Linux).\n• Mở khóa màn hình iPhone ➔ chạy **`jitterbugpair.exe`** (Windows) hoặc mở Terminal chạy **`./jitterbugpair`** (macOS/Linux).\n• Công cụ sẽ xuất ra tệp **`<UDID>.mobiledevicepairing`** nằm cùng thư mục. Hãy gửi tệp đó sang iPhone ➔ chọn **Lưu vào Tệp (Save to Files)** ➔ nhấn nút **“Nhập tệp Pairing”** bên dưới.", "• Download and extract **jitterbugpair** (Windows / macOS / Linux).\n• Unlock your iPhone screen ➔ run **`jitterbugpair.exe`** (Windows) or run **`./jitterbugpair`** in Terminal (macOS/Linux).\n• It will output **`<UDID>.mobiledevicepairing`** in the same folder. Send that file to your iPhone ➔ **Save to Files** ➔ tap **“Import Pairing File”** below."),
         ("Nhập tệp Pairing (Từ ứng dụng Tệp)", "Import Pairing File (From Files App)"),
 
-        // --- Các màn hình con trong Cài đặt & Toàn bộ các Tab khác ---
+        // --- Trạng thái & Nhãn chung ---
         ("Đang hoạt động", "Active"),
         ("Không hoạt động", "Inactive"),
         ("Đã hết hạn", "Expired"),
-        ("ĐÃ HẾT HẠN", "EXPIRED"),
         ("Hết hạn", "Expired"),
         ("Sắp hết hạn", "Expiring Soon"),
         ("ID Ứng dụng", "App IDs"),
         ("Không có bản cập nhật", "No Updates Available"),
         ("Bản cập nhật khả dụng", "Updates Available"),
         ("Ứng dụng đã cài đặt", "Installed Apps"),
+        ("ĐÃ CÀI ĐẶT", "INSTALLED"),
         ("Ứng dụng nổi bật", "Featured Apps"),
         ("Tất cả ứng dụng", "All Apps"),
         ("Nguồn được đề xuất", "Recommended Sources"),
@@ -259,7 +224,6 @@ private enum LocalizationCatalog {
         ("Lịch sử phiên bản", "Version History"),
         ("Xem thêm", "More"),
         ("Thu gọn", "Less"),
-        ("THU GỌN", "LESS"),
         ("Xem tất cả", "See All"),
         ("Quyền riêng tư", "Privacy"),
         ("Quyền ứng dụng", "App Permissions"),
@@ -274,7 +238,6 @@ private enum LocalizationCatalog {
         ("Khôi phục bản sao lưu", "Restore Backup"),
         ("Hủy kích hoạt", "Deactivate"),
         ("Kích hoạt", "Activate"),
-        ("KÍCH HOẠT", "ACTIVATE"),
         ("Chứng chỉ", "Certificates"),
         ("Thu hồi", "Revoke"),
         ("Thu hồi chứng chỉ", "Revoke Certificate"),
@@ -283,6 +246,7 @@ private enum LocalizationCatalog {
         ("Tên", "Title"),
         ("Gần đây", "Recent"),
         ("Thành công", "Success"),
+        ("Thất bại", "Failed"),
         ("Lỗi", "Error"),
         ("Cảnh báo", "Warning"),
         ("Đang tải...", "Loading..."),
@@ -294,15 +258,14 @@ private enum LocalizationCatalog {
     ]
 
     private static let part3_systemDoctorAndCustomizations: [Pair] = [
-        // --- SystemDiagnosticViewController (Bác Sĩ Hệ Thống) ---
+        // --- Bác Sĩ Hệ Thống (Tiền tố emoji ❌/✅/⚠️/💊/🩺/⏳/🛜 tự động khớp!) ---
         ("Bác Sĩ Hệ Thống", "System Doctor"),
-        ("✨ Khám bệnh toàn diện VPN, đường truyền 127.0.0.1, File Pairing, Anisette, Chứng chỉ & Chuẩn ID", "✨ Comprehensive diagnostics for VPN, 127.0.0.1 tunnel, Pairing File, Anisette, Certificates & App IDs"),
-        ("🛜 Mạng hiện tại: Wi-Fi (Kiểm tra trực tiếp không cần tắt 4G)", "🛜 Current Network: Wi-Fi (Direct check without disabling Cellular)"),
-        ("  🩺 NHẤP VÀO ĐÂY ĐỂ KHÁM BỆNH  ", "  🩺 TAP HERE TO RUN DIAGNOSTICS  "),
-        ("🩺 NHẤP VÀO ĐÂY ĐỂ KHÁM BỆNH", "🩺 TAP HERE TO RUN DIAGNOSTICS"),
-        ("  ⏳ BÁC SĨ ĐANG KHÁM HỆ THỐNG...  ", "  ⏳ RUNNING SYSTEM DIAGNOSTICS...  "),
-        ("⏳ BÁC SĨ ĐANG KHÁM HỆ THỐNG...", "⏳ RUNNING SYSTEM DIAGNOSTICS..."),
-
+        ("Bác Sĩ", "Doctor"),
+        ("Bác Sĩ Hệ Thống • Khám lỗi VPN, Pairing & Chứng chỉ", "System Doctor • Diagnose VPN, Pairing & Certificates"),
+        ("Khám bệnh toàn diện VPN, đường truyền 127.0.0.1, File Pairing, Anisette, Chứng chỉ & Chuẩn ID", "Comprehensive diagnostics for VPN, 127.0.0.1 tunnel, Pairing File, Anisette, Certificates & App IDs"),
+        ("Mạng hiện tại: Wi-Fi (Kiểm tra trực tiếp không cần tắt 4G)", "Current Network: Wi-Fi (Direct check without disabling Cellular)"),
+        ("NHẤP VÀO ĐÂY ĐỂ KHÁM BỆNH", "TAP HERE TO RUN DIAGNOSTICS"),
+        ("BÁC SĨ ĐANG KHÁM HỆ THỐNG...", "RUNNING SYSTEM DIAGNOSTICS..."),
         ("KẾT QUẢ CHẨN ĐOÁN 6 HẠNG MỤC", "6-POINT DIAGNOSTIC RESULTS"),
         ("1. Kết nối LocalDevVPN", "1. LocalDevVPN Connection"),
         ("2. Đường truyền ngầm & File Pairing", "2. Local Tunnel & Pairing File"),
@@ -311,7 +274,6 @@ private enum LocalizationCatalog {
         ("5. Đồng bộ Chứng chỉ các App đang cài", "5. Installed Apps Certificate Sync"),
         ("6. Chuẩn Gộp ID Mở rộng (Tối ưu Làm mới)", "6. Unified Main Profile Standard (Refresh Optimization)"),
         ("PHÁC ĐỒ KHẮC PHỤC LỖI PHÁT HIỆN", "DETECTED ISSUES REMEDIATION PLAN"),
-
         ("Chờ khám", "Pending"),
         ("Chưa kiểm tra", "Not checked"),
         ("Bấm nút Khám bệnh phía trên để bắt đầu kiểm tra...", "Tap the Run Diagnostics button above to start checking..."),
@@ -319,56 +281,34 @@ private enum LocalizationCatalog {
         ("Tốt • Ổn định", "Good • Stable"),
         ("Cần chú ý", "Attention"),
         ("Phát hiện lỗi", "Issue Detected"),
-
         ("Đang quét giao diện mạng tun/utun của LocalDevVPN...", "Scanning LocalDevVPN tun/utun network interfaces..."),
-        ("❌ Chưa bật LocalDevVPN! Đã dừng kiểm tra.", "❌ LocalDevVPN is not enabled! Diagnostics stopped."),
         ("Chưa bật LocalDevVPN! Đã dừng kiểm tra.", "LocalDevVPN is not enabled! Diagnostics stopped."),
-        ("✅ Đã bật LocalDevVPN (Đang dùng Wi-Fi)", "✅ LocalDevVPN Enabled (Using Wi-Fi)"),
         ("Đã bật LocalDevVPN (Đang dùng Wi-Fi)", "LocalDevVPN Enabled (Using Wi-Fi)"),
-        ("✅ Đã bật LocalDevVPN (Đang dùng 4G)", "✅ LocalDevVPN Enabled (Using Cellular)"),
         ("Đã bật LocalDevVPN (Đang dùng 4G)", "LocalDevVPN Enabled (Using Cellular)"),
         ("Chưa bật LocalDevVPN: Bạn hãy mở ứng dụng LocalDevVPN (hoặc StosVPN) lên và gạt nút Bật kết nối VPN, sau đó quay lại đây bấm Khám bệnh lại nhé!", "LocalDevVPN Not Enabled: Please open LocalDevVPN (or StosVPN) and turn on the VPN connection, then return here and run diagnostics again!"),
-        ("💊 Chưa bật LocalDevVPN: Bạn hãy mở ứng dụng LocalDevVPN (hoặc StosVPN) lên và gạt nút Bật kết nối VPN, sau đó quay lại đây bấm Khám bệnh lại nhé!", "💊 LocalDevVPN Not Enabled: Please open LocalDevVPN (or StosVPN) and turn on the VPN connection, then return here and run diagnostics again!"),
-
         ("Tầng 1: Đang kiểm tra cấu trúc File Pairing...", "Layer 1: Checking Pairing File structure..."),
-        ("❌ Thiếu File Pairing hoặc cấu trúc file bị hỏng (Cần cắm máy tính tạo lại)!", "❌ Missing Pairing File or corrupted file structure (Regenerate via computer)!"),
         ("Thiếu File Pairing hoặc cấu trúc file bị hỏng (Cần cắm máy tính tạo lại)!", "Missing Pairing File or corrupted file structure (Regenerate via computer)!"),
         ("Thiếu File Pairing: Hãy cắm iPhone/iPad vào máy tính, dùng idevicepair (hoặc jitterbugpair) để tạo lại file ghép nối rồi nạp lại vào ứng dụng.", "Missing Pairing File: Connect your iPhone/iPad to a computer, use idevicepair (or jitterbugpair) to generate a new pairing file, and import it into the app."),
-        ("💊 Thiếu File Pairing: Hãy cắm iPhone/iPad vào máy tính, dùng idevicepair (hoặc jitterbugpair) để tạo lại file ghép nối rồi nạp lại vào ứng dụng.", "💊 Missing Pairing File: Connect your iPhone/iPad to a computer, use idevicepair (or jitterbugpair) to generate a new pairing file, and import it into the app."),
         ("Không có Wi-Fi: Đang gọi Phím tắt TẮT 4G để kiểm tra đường truyền 127.0.0.1...", "No Wi-Fi: Running Turn Off Cellular shortcut to test 127.0.0.1 tunnel..."),
         ("Tầng 2: Đang ping đường truyền ngầm lockdownd (Minimuxer)...", "Layer 2: Pinging lockdownd local tunnel (Minimuxer)..."),
-        ("✅ Ghép nối & Đường truyền ngầm: Hoạt động hoàn hảo!", "✅ Pairing & Local Tunnel: Working perfectly!"),
         ("Ghép nối & Đường truyền ngầm: Hoạt động hoàn hảo!", "Pairing & Local Tunnel: Working perfectly!"),
-        ("❌ Lỗi File Pairing hoặc Thiết bị đã ghép nối trên iPhone có vấn đề hoặc Kẹt đường truyền ngầm của iOS!", "❌ Pairing File error, trusted device issue on iPhone, or stuck iOS local tunnel!"),
         ("Lỗi File Pairing hoặc Thiết bị đã ghép nối trên iPhone có vấn đề hoặc Kẹt đường truyền ngầm của iOS!", "Pairing File error, trusted device issue on iPhone, or stuck iOS local tunnel!"),
         ("Kẹt đường truyền ngầm / Lỗi ghép nối: Hãy Khởi động lại (Restart) iPhone/iPad rồi thử lại. Nếu vẫn báo lỗi này, hãy cắm máy tính để thiết lập lại Thiết bị đã ghép nối (Trust) và tạo lại Pairing File mới!", "Stuck Tunnel / Pairing Issue: Please restart your iPhone/iPad and try again. If the error persists, connect to a computer to re-trust the device and generate a new Pairing File!"),
-        ("💊 Kẹt đường truyền ngầm / Lỗi ghép nối: Hãy Khởi động lại (Restart) iPhone/iPad rồi thử lại. Nếu vẫn báo lỗi này, hãy cắm máy tính để thiết lập lại Thiết bị đã ghép nối (Trust) và tạo lại Pairing File mới!", "💊 Stuck Tunnel / Pairing Issue: Please restart your iPhone/iPad and try again. If the error persists, connect to a computer to re-trust the device and generate a new Pairing File!"),
-
         ("Đang gọi Phím tắt BẬT LẠI 4G để kiểm tra Máy chủ Anisette...", "Running Turn On Cellular shortcut to test Anisette Server..."),
         ("Đang kiểm tra gói dữ liệu bảo mật từ Máy chủ Anisette...", "Checking security headers from Anisette Server..."),
-        ("❌ Máy chủ Anisette đang lỗi dữ liệu (Không trả về định dạng JSON hợp lệ).", "❌ Anisette Server data error (Invalid JSON response)."),
         ("Máy chủ Anisette đang lỗi dữ liệu (Không trả về định dạng JSON hợp lệ).", "Anisette Server data error (Invalid JSON response)."),
-        ("❌ Máy chủ Anisette đang lỗi dữ liệu (Dù máy chủ vẫn mở nhưng thiếu mã X-Apple-I-MD / X-Apple-I-MD-M, không thể dùng để Refresh). Vui lòng vào Cài đặt -> Máy chủ Anisette đổi máy chủ khác!", "❌ Anisette Server data error (Server is online but missing X-Apple-I-MD / X-Apple-I-MD-M headers required for Refresh). Please go to Settings -> Anisette Server to switch servers!"),
         ("Máy chủ Anisette đang lỗi dữ liệu (Dù máy chủ vẫn mở nhưng thiếu mã X-Apple-I-MD / X-Apple-I-MD-M, không thể dùng để Refresh). Vui lòng vào Cài đặt -> Máy chủ Anisette đổi máy chủ khác!", "Anisette Server data error (Server is online but missing X-Apple-I-MD / X-Apple-I-MD-M headers required for Refresh). Please go to Settings -> Anisette Server to switch servers!"),
         ("Lỗi Máy chủ Anisette: Máy chủ hiện tại không trả về đủ mã bảo mật (X-Apple-I-MD / machineID) để Làm mới App. Vui lòng vào tab Cài đặt -> Máy chủ Anisette để đổi sang máy chủ khác!", "Anisette Server Error: The current server did not return required security headers (X-Apple-I-MD / machineID) for App Refresh. Please go to Settings -> Anisette Server and choose another server!"),
-        ("💊 Lỗi Máy chủ Anisette: Máy chủ hiện tại không trả về đủ mã bảo mật (X-Apple-I-MD / machineID) để Làm mới App. Vui lòng vào tab Cài đặt -> Máy chủ Anisette để đổi sang máy chủ khác!", "💊 Anisette Server Error: The current server did not return required security headers (X-Apple-I-MD / machineID) for App Refresh. Please go to Settings -> Anisette Server and choose another server!"),
-
         ("Đang kiểm tra Chứng chỉ phát triển và Tài khoản Apple ID...", "Checking Developer Certificate and Apple ID Account..."),
-        ("❌ Chứng chỉ lỗi hoặc chưa đăng nhập tài khoản Apple ID!", "❌ Certificate error or Apple ID account not signed in!"),
         ("Chứng chỉ lỗi hoặc chưa đăng nhập tài khoản Apple ID!", "Certificate error or Apple ID account not signed in!"),
         ("Lỗi Chứng chỉ gốc: Chưa có chứng chỉ hợp lệ hoặc bạn chưa đăng nhập Apple ID. Hãy vào tab Cài đặt -> Tài khoản để đăng nhập lại và làm mới ứng dụng.", "Root Certificate Error: No valid certificate found or you are not signed in to an Apple ID. Go to Settings -> Account to sign in again and refresh your apps."),
-        ("💊 Lỗi Chứng chỉ gốc: Chưa có chứng chỉ hợp lệ hoặc bạn chưa đăng nhập Apple ID. Hãy vào tab Cài đặt -> Tài khoản để đăng nhập lại và làm mới ứng dụng.", "💊 Root Certificate Error: No valid certificate found or you are not signed in to an Apple ID. Go to Settings -> Account to sign in again and refresh your apps."),
         ("Đang quét và đối chiếu chứng chỉ của toàn bộ ứng dụng đã cài...", "Scanning and verifying certificates of all installed apps..."),
-        ("⚠️ Không thể đối chiếu do chưa có Chứng chỉ gốc ở Bước 4.", "⚠️ Cannot verify because no Root Certificate was found in Step 4."),
         ("Không thể đối chiếu do chưa có Chứng chỉ gốc ở Bước 4.", "Cannot verify because no Root Certificate was found in Step 4."),
-
         ("Đang kiểm tra cấu trúc ID và Phần mở rộng (App Extensions) của các ứng dụng...", "Checking App ID structure and App Extensions of installed apps..."),
-        ("✅ Hệ thống đang dùng chuẩn gộp 1 ID chính mới nhất (Tối ưu làm mới & Tiết kiệm App ID).", "✅ System is using the latest unified 1-Main-ID standard (Optimized refresh & App ID saving)."),
         ("Hệ thống đang dùng chuẩn gộp 1 ID chính mới nhất (Tối ưu làm mới & Tiết kiệm App ID).", "System is using the latest unified 1-Main-ID standard (Optimized refresh & App ID saving)."),
-        ("✅ Chuẩn ID mới: Tất cả ứng dụng đều dùng 1 ID chính duy nhất (Giữ mở rộng ăn theo, làm mới siêu ổn định).", "✅ New ID Standard: All apps use a single Main ID (Extensions attached to main profile, ultra-stable refresh)."),
         ("Chuẩn ID mới: Tất cả ứng dụng đều dùng 1 ID chính duy nhất (Giữ mở rộng ăn theo, làm mới siêu ổn định).", "New ID Standard: All apps use a single Main ID (Extensions attached to main profile, ultra-stable refresh)."),
 
-        // --- UserCustomizationsView.swift (Tùy Chỉnh Người Dùng) ---
+        // --- Tùy chỉnh người dùng ---
         ("Tùy Chỉnh Người Dùng", "User Customizations"),
         ("Thiết lập chuyên sâu quy trình cài đặt, xác minh và làm mới ứng dụng", "Advanced configuration for app installation, verification, and refresh workflows"),
         ("DỮ LIỆU ĐỊNH DANH ANISETTE", "ANISETTE IDENTITY DATA"),
@@ -378,7 +318,6 @@ private enum LocalizationCatalog {
         ("Xem và quản lý thông tin định danh thiết bị cùng dữ liệu cấp phép Anisette", "View and manage device identity info and Anisette provisioning data"),
         ("Đặt lại dữ liệu adi.pb", "Reset adi.pb Data"),
         ("Xoá dữ liệu cấp phép Anisette cục bộ khỏi Chuỗi khóa bảo mật", "Remove local Anisette provisioning data from Keychain"),
-
         ("CÀI ĐẶT CHUNG", "GENERAL SETTINGS"),
         ("Tùy chỉnh tệp cấu hình Info.plist", "Customize Info.plist"),
         ("Tùy chỉnh Mã định danh ứng dụng (ID)", "Customize App Bundle ID"),
@@ -395,14 +334,12 @@ private enum LocalizationCatalog {
         ("Tự động sửa lỗi lệch chữ hoa/thường trong Nhóm ứng dụng", "Automatically fix case sensitivity mismatches in App Group IDs"),
         ("Tùy chỉnh Biểu tượng ứng dụng", "Customize App Icon"),
         ("Hỏi chọn biểu tượng thay thế trước khi cài đặt", "Prompt to choose an alternate icon before installation"),
-
         ("XÁC MINH ỨNG DỤNG", "APP VERIFICATION"),
         ("Tắt tất cả bước xác minh", "Disable All Verifications"),
         ("Kiểm tra Mã định danh gói (ID ứng dụng)", "Verify Bundle Identifier (App ID)"),
         ("Kiểm tra phiên bản hệ điều hành iOS", "Verify iOS Version Compatibility"),
         ("Kiểm tra phiên bản ứng dụng", "Verify App Version"),
         ("Kiểm tra quyền truy cập ứng dụng", "Verify App Permissions"),
-
         ("LÀM MỚI QUA MẠNG DI ĐỘNG (4G/5G)", "CELLULAR REFRESH (4G/5G)"),
         ("Làm mới qua mạng di động (4G/5G)", "Refresh Over Cellular (4G/5G)"),
         ("Tự động bật/tắt dữ liệu di động qua ứng dụng Phím tắt trong quá trình gia hạn", "Automatically toggle cellular data via Shortcuts during app refresh"),
@@ -413,7 +350,6 @@ private enum LocalizationCatalog {
         ("Nhập tên chính xác của phím tắt Bật 4G trong ứng dụng Phím tắt (mặc định: TurnOnData)", "Enter the exact name of the Turn On Cellular shortcut in the Shortcuts app (default: TurnOnData)"),
         ("Tên phím tắt Tắt mạng di động", "Turn Off Cellular Shortcut Name"),
         ("Nhập tên chính xác của phím tắt Tắt 4G trong ứng dụng Phím tắt (mặc định: TurnOffData)", "Enter the exact name of the Turn Off Cellular shortcut in the Shortcuts app (default: TurnOffData)"),
-
         ("NHÂN KẾT NỐI MINIMUXER", "MINIMUXER GATEWAY BACKEND"),
         ("Cổ điển (Legacy)", "Legacy"),
         ("Hiện đại (Modern)", "Modern"),
@@ -424,7 +360,6 @@ private enum LocalizationCatalog {
         ("Nhân Swift", "Swift Backend"),
         ("Giao thức idevice", "idevice Protocol"),
         ("Giao thức usbmuxd", "usbmuxd Protocol"),
-
         ("Hỏi người dùng", "Prompt User"),
         ("Dùng hồ sơ chính", "Use Main Profile"),
         ("Luôn hỏi", "Always Ask"),
@@ -447,7 +382,6 @@ private enum LocalizationCatalog {
         ("Liên kết URL", "URL"),
         ("Liên kết mạng", "Web URL"),
         ("Liên kết", "Link"),
-
         ("Cần Khởi Động Lại", "Restart Required"),
         ("Khởi động lại ngay", "Restart Now"),
         ("Việc thay đổi cấu hình Anisette sẽ làm mất hiệu lực dữ liệu Anisette hiện tại và tài khoản của bạn sẽ được đăng xuất.\n\nThao tác này yêu cầu khởi động lại ứng dụng, bạn có muốn tiếp tục không?", "Changing the Anisette configuration will invalidate your current Anisette data and sign out your account.\n\nThis action requires restarting the app. Do you want to continue?"),
@@ -460,25 +394,18 @@ private enum LocalizationCatalog {
     ]
 
     private static let part4_refreshSideJITNewsAndPipeline: [Pair] = [
-        // --- RefreshAttemptsView (Lịch Sử Làm Mới) ---
+        // --- Lịch sử làm mới & SideJITServer ---
         ("Lịch Sử Làm Mới", "Refresh History"),
         ("Theo dõi chi tiết các lần tự động gia hạn & làm mới ứng dụng", "Track detailed auto-renewal & app refresh history"),
-        ("✓ Chưa Có Lịch Sử Làm Mới", "✓ No Refresh History Yet"),
+        ("Chưa Có Lịch Sử Làm Mới", "No Refresh History Yet"),
         ("Lịch sử làm mới hiện đang trống.\nKhi bạn sử dụng SideStore, hệ thống sẽ tự động ghi lại chi tiết các lần gia hạn ứng dụng tại đây.", "Refresh history is currently empty.\nAs you use SideStore, the system will automatically record app renewal details here."),
         ("Xoá toàn bộ lịch sử?", "Clear All History?"),
         ("Đã xoá toàn bộ lịch sử làm mới", "Cleared all refresh history"),
-        ("  ✓ Thành công  ", "  ✓ Success  "),
-        ("✓ Thành công", "✓ Success"),
         ("Tất cả ứng dụng đã được gia hạn thành công.", "All apps were refreshed successfully."),
-        ("  ✕ Thất bại  ", "  ✕ Failed  "),
-        ("✕ Thất bại", "✕ Failed"),
         ("Đã xảy ra lỗi không xác định trong quá trình làm mới.", "An unknown error occurred during the refresh process."),
-
-        // --- SideJITServerConfigView.swift (Cấu hình SideJITServer) ---
         ("Đang dò tìm Bonjour…", "Discovering Bonjour…"),
         ("Đang kiểm tra kết nối…", "Checking connection…"),
         ("Không thể kết nối", "Unable to Connect"),
-        ("SideJITServer", "SideJITServer"),
         ("Kích hoạt biên dịch JIT tốc độ cao cho ứng dụng trên iOS 17+", "Enable high-speed JIT compilation for apps on iOS 17+"),
         ("KÍCH HOẠT DỊCH VỤ", "SERVICE ACTIVATION"),
         ("Bật máy chủ SideJITServer", "Enable SideJITServer"),
@@ -499,7 +426,6 @@ private enum LocalizationCatalog {
         ("Làm mới bộ nhớ đệm thiết bị (/re/)", "Refresh Device Cache (/re/)"),
         ("Kiểm tra thông tin phiên bản (/ver/)", "Check Version Info (/ver/)"),
         ("PHẢN HỒI MỚI NHẤT TỪ MÁY CHỦ", "LATEST SERVER RESPONSE"),
-        ("LỖI", "ERROR"),
         ("Sao chép phản hồi", "Copy Response"),
         ("Đã sao chép vào bộ nhớ tạm!", "Copied to clipboard!"),
         ("URL không hợp lệ", "Invalid URL"),
@@ -509,22 +435,17 @@ private enum LocalizationCatalog {
         ("SideJITServer giúp gắn dịch vụ debugserver của Apple từ máy tính vào các ứng dụng đang chạy trên iOS 17+ thông qua mạng Wi-Fi nội bộ hoặc cáp USB.", "SideJITServer attaches Apple's debugserver from your computer to running apps on iOS 17+ over local Wi-Fi or USB."),
         ("Khi SideStore yêu cầu bật JIT, SideJITServer sẽ gửi tín hiệu gỡ lỗi và kích hoạt thực thi Just-In-Time (JIT) ngay lập tức.", "When SideStore requests JIT, SideJITServer sends a debug signal and enables Just-In-Time (JIT) execution immediately."),
 
-        // --- SourcesViewController.swift (Tin tức, Hướng dẫn & Sửa lỗi) ---
+        // --- Tin tức, Hướng dẫn & Tổng quan 4G ---
         ("Chạm để phát video hướng dẫn", "Tap to play video guide"),
         ("HƯỚNG DẪN VIDEO", "VIDEO GUIDE"),
         ("Xem video hướng dẫn chi tiết bên dưới để thực hiện từng bước trực quan và chính xác nhất.", "Watch the detailed video guide below to follow each step visually and accurately."),
         ("Tin tức & Sửa lỗi", "News & Troubleshooting"),
         ("Cẩm nang khắc phục sự cố do cộng đồng mạng chia sẻ", "Community-shared troubleshooting handbook & guides"),
         ("TỔNG HỢP CÁC DANH MỤC", "ALL CATEGORIES"),
-        ("  Mới nhất ▲  ", "  Newest ▲  "),
         ("Mới nhất ▲", "Newest ▲"),
-        ("• Nhấn để xem chi tiết hướng dẫn đầy đủ và hình ảnh minh họa...", "• Tap to view full step-by-step instructions and illustrations..."),
-        ("  ★ MỚI NHẤT  ", "  ★ NEWEST  "),
-        ("★ MỚI NHẤT", "★ NEWEST"),
-        ("  • Chi tiết  ", "  • Details  "),
-        ("• Chi tiết", "• Details"),
+        ("Nhấn để xem chi tiết hướng dẫn đầy đủ và hình ảnh minh họa...", "Tap to view full step-by-step instructions and illustrations..."),
+        ("MỚI NHẤT", "NEWEST"),
         ("Không thể tải hình ảnh minh họa", "Unable to load illustration image"),
-        ("  Thử tải lại ảnh  ", "  Retry Loading Image  "),
         ("Thử tải lại ảnh", "Retry Loading Image"),
         ("Chờ tải xong bạn chọn Lưu Vào Tệp để lưu file", "Wait for download to finish, then select Save to Files to save"),
         ("Lưu Vào Tệp", "Save to Files"),
@@ -534,7 +455,6 @@ private enum LocalizationCatalog {
         ("HƯỚNG DẪN & KHẮC PHỤC SỰ CỐ", "TROUBLESHOOTING & GUIDE"),
         ("Nội dung hướng dẫn đang được cập nhật.", "Guide content is currently being updated."),
         ("Dữ liệu hướng dẫn được đồng bộ trực tiếp từ hệ thống máy chủ\nKéo xuống để cập nhật các hướng dẫn mới nhất", "Guide data is synced directly from the server\nPull down to refresh the latest guides"),
-        ("  Tải Lại Hướng Dẫn  ", "  Reload Guides  "),
         ("Tải Lại Hướng Dẫn", "Reload Guides"),
         ("Đang tải danh sách hướng dẫn...", "Loading guides list..."),
         ("Vui lòng chờ trong giây lát khi hệ thống đồng bộ nội dung mới nhất.", "Please wait a moment while the system syncs the latest content."),
@@ -542,10 +462,7 @@ private enum LocalizationCatalog {
         ("Hiện chưa có bài viết hướng dẫn nào trong tệp cấu hình.", "There are currently no guide articles in the configuration file."),
         ("Không thể kết nối tới máy chủ GitHub. Vui lòng kiểm tra kết nối mạng và thử lại.", "Unable to connect to GitHub server. Please check your network connection and try again."),
         ("Chưa tải được dữ liệu", "Failed to Load Data"),
-
-        // --- NewsViewController (Tổng quan & Tính năng 4G) ---
         ("Tổng quan & Tính năng", "Overview & Features"),
-        ("TỔNG QUAN & TÍNH NĂNG", "OVERVIEW & FEATURES"),
         ("Tự động làm mới ứng dụng qua 4G/5G & Hướng dẫn Phím tắt", "Auto-refresh apps over 4G/5G & Shortcuts Guide"),
         ("PHÍM TẮT & LÀM MỚI 4G", "SHORTCUTS & 4G REFRESH"),
         ("Bật 'Cellular Refresh' và thêm các phím tắt để tự động gia hạn ứng dụng trực tiếp qua mạng 4G/5G.", "Enable 'Cellular Refresh' and add shortcuts to automatically refresh apps directly over 4G/5G."),
@@ -566,18 +483,16 @@ private enum LocalizationCatalog {
         ("HƯỚNG DẪN VIDEO PHÍM TẮT", "SHORTCUT VIDEO GUIDE"),
         ("Nếu phím tắt tải về không tương thích với phiên bản iOS trên máy của bạn, bạn có thể xem video bên dưới để tự tạo phím tắt.", "If the downloaded shortcut is incompatible with your iOS version, watch the video below to create it yourself."),
 
-        // --- PipelineHandler.swift (Chọn App ID, Tiện ích & Cài đặt) ---
+        // --- PipelineHandler ---
         ("Chọn Định Danh (App ID)", "Select App ID"),
         ("Tự động gộp mọi tiện ích mở rộng vào 1 ID chính duy nhất", "Automatically merge all app extensions into a single main App ID"),
         ("Dùng ID gốc của IPA", "Use Original IPA Bundle ID"),
         ("Dùng lại ID cũ", "Reuse Existing App ID"),
         ("Hiện không có ID cũ nào rảnh rỗi ngoài các ứng dụng đang hoạt động.", "No unused App IDs are currently available outside of active apps."),
-        ("0 ID", "0 ID"),
         ("Cài đè lên App", "Overwrite Existing App"),
         ("Chưa có ứng dụng nào trên máy có thể cài đè.", "No installed apps available to overwrite."),
         ("Cài đè", "Overwrite"),
         ("Tự nhập Bundle ID tùy chỉnh khác", "Enter Custom Bundle ID"),
-        ("com.example.app", "com.example.app"),
         ("Bắt đầu Cài Đặt", "Start Installation"),
         ("Hủy cài đặt", "Cancel Installation"),
         ("Tiện Ích Mở Rộng (Extensions)", "App Extensions"),
@@ -607,27 +522,19 @@ private enum LocalizationCatalog {
         ("Giữ biểu tượng gốc", "Keep Original Icon"),
         ("Chọn Hồ Sơ Cấu Hình", "Select Provisioning Profile"),
         ("Mặc định (Hồ sơ nhóm tự động)", "Default (Automatic Team Profile)"),
-        ("✓ Sẵn sàng", "✓ Ready"),
+        ("Sẵn sàng", "Ready"),
         ("Thiếu khóa", "Missing Key")
     ]
 
     private static let part5_installedAppsAndBrowse: [Pair] = [
-        // --- InstalledAppsViewController (Tab Ứng dụng) ---
+        // --- Tab Ứng dụng & Kho App ---
         ("Quản lý, cài đặt tệp .ipa & gia hạn ứng dụng dễ dàng", "Easily manage, install .ipa files & refresh your apps"),
-        (" IPA", " IPA"),
         ("Chuyển qua LiveContainer", "Switch to LiveContainer"),
-        ("  Bác Sĩ Hệ Thống • Khám lỗi VPN, Pairing & Chứng chỉ  ", "  System Doctor • Diagnose VPN, Pairing & Certificates  "),
         ("Không tìm thấy LiveContainer", "LiveContainer Not Found"),
         ("Bản cài đặt này chưa được gộp hoặc chưa cài đặt LiveContainer.", "This installation is not merged with LiveContainer or LiveContainer is not installed."),
         ("Hết hạn sau", "Expires in"),
         ("Đã thu hồi", "Revoked"),
-        ("ĐÃ THU HỒI", "REVOKED"),
         ("Xem danh sách App ID", "View App IDs"),
-        ("ĐÃ CÀI ĐẶT", "INSTALLED"),
-        ("ĐANG HOẠT ĐỘNG", "ACTIVE"),
-        ("KHÔNG HOẠT ĐỘNG", "INACTIVE"),
-        ("  🩺 Bác Sĩ  ", "  🩺 Doctor  "),
-        ("🩺 Bác Sĩ", "🩺 Doctor"),
         ("Đang làm mới", "Refreshing"),
         ("Không có mô tả chi tiết cho bản cập nhật này.", "No detailed description available for this update."),
         ("Không thể làm mới 1 ứng dụng.", "Failed to refresh 1 app."),
@@ -679,60 +586,45 @@ private enum LocalizationCatalog {
         ("Đặt lại hồ sơ mặc định", "Reset to Default Profile"),
         ("Hồ sơ cấu hình (Profile)", "Provisioning Profile"),
 
-        // --- BrowseViewController (Kho App Game) ---
+        // --- BrowseViewController ---
         ("File IPA Đã Tải", "Downloaded IPAs"),
         ("Quản Lý Nguồn App", "Manage App Sources"),
-        ("📥 Đã tải", "📥 Downloads"),
-        ("➕ Nguồn", "➕ Sources"),
-        ("🌐 Tất cả nguồn • Chạm để lọc nguồn", "🌐 All Sources • Tap to Filter"),
+        ("Đã tải", "Downloads"),
+        ("Tất cả nguồn • Chạm để lọc nguồn", "All Sources • Tap to Filter"),
         ("Tìm tên App, Game, tác giả, Bundle ID...", "Search apps, games, developers, Bundle ID..."),
         ("DANH SÁCH APP & GAME", "APPS & GAMES LIST"),
-        ("🗂️ Chọn nguồn", "🗂️ Select Source"),
-        ("✍️ KÝ APP", "✍️ SIGN APP"),
-        ("⬇️ TẢI VỀ", "⬇️ DOWNLOAD"),
-        ("✍️ KÝ APP NGAY", "✍️ SIGN APP NOW"),
-        ("⬇️ TẢI VỀ IPA", "⬇️ DOWNLOAD IPA"),
+        ("Chọn nguồn", "Select Source"),
+        ("KÝ APP", "SIGN APP"),
+        ("TẢI VỀ", "DOWNLOAD"),
+        ("KÝ APP NGAY", "SIGN APP NOW"),
+        ("TẢI VỀ IPA", "DOWNLOAD IPA"),
         ("Chưa có file IPA nào được tải về.\nHãy bấm “⬇️ TẢI VỀ” ở ngoài để lưu IPA vào đây!", "No IPA files downloaded yet.\nTap “⬇️ DOWNLOAD” on any app to save its IPA here!"),
         ("Xóa hết", "Clear All"),
         ("Xóa tất cả file IPA?", "Delete All IPA Files?"),
         ("Toàn bộ các file .ipa đã tải trong bộ nhớ sẽ bị xóa để giải phóng dung lượng.", "All downloaded .ipa files in local storage will be permanently deleted to free up space."),
         ("Xóa tất cả", "Delete All"),
-        ("📤 Chia sẻ / Lưu vào Tệp (Files)", "📤 Share / Save to Files"),
-        ("🗑️ Xóa file IPA này", "🗑️ Delete This IPA File"),
+        ("Chia sẻ / Lưu vào Tệp (Files)", "Share / Save to Files"),
+        ("Xóa file IPA này", "Delete This IPA File"),
         ("Nguồn Mới", "New Source"),
         ("CHẠM ĐỂ XEM RIÊNG • BẬT CÔNG TẮC ĐỂ GỘP CHUNG", "TAP TO VIEW ONLY • TOGGLE SWITCH TO MERGE IN ALL"),
-        ("➕ Thêm Nguồn JSON Mới", "➕ Add New JSON Source"),
+        ("Thêm Nguồn JSON Mới", "Add New JSON Source"),
         ("Nhập hoặc dán đường dẫn nguồn .json bạn muốn thêm:", "Enter or paste the .json source URL you want to add:"),
-        ("⏳ Đang kiểm tra nguồn...", "⏳ Verifying source..."),
-        ("✅ Đã thêm nguồn thành công!", "✅ Source Added Successfully!"),
+        ("Đang kiểm tra nguồn...", "Verifying source..."),
+        ("Đã thêm nguồn thành công!", "Source Added Successfully!"),
         ("Xem ngay", "View Now"),
         ("Không thể thêm nguồn", "Unable to Add Source"),
         ("Địa chỉ URL không hợp lệ. Hãy nhập link bắt đầu bằng https://", "Invalid URL address. Please enter a link starting with https://"),
         ("Không tìm thấy ứng dụng hợp lệ trong đường dẫn JSON này.", "No valid apps found in this JSON URL."),
-        ("🗂️ Chế Độ Hiển Thị Nguồn App", "🗂️ Source Display Mode"),
+        ("Chế Độ Hiển Thị Nguồn App", "Source Display Mode"),
         ("Chọn xem gộp tất cả các nguồn hoặc lọc riêng từng kho ứng dụng:", "Choose to merge all enabled sources or filter by a specific repository:"),
-        ("🌐 Tất cả nguồn đang bật (Gộp chung)", "🌐 All Enabled Sources (Merged)"),
-        ("➕ Quản lý / Thêm nguồn JSON mới...", "➕ Manage / Add New JSON Source..."),
+        ("Tất cả nguồn đang bật (Gộp chung)", "All Enabled Sources (Merged)"),
+        ("Quản lý / Thêm nguồn JSON mới...", "Manage / Add New JSON Source..."),
         ("Lỗi tải file IPA", "Failed to Download IPA"),
         ("Bạn có muốn hủy tải file IPA này không?", "Do you want to cancel downloading this IPA file?"),
         ("Tiếp tục tải", "Continue Download"),
         ("Hủy tải", "Cancel Download"),
         ("Không tìm thấy file IPA", "IPA File Not Found"),
         ("File IPA đã bị xóa. Vui lòng tải lại.", "The IPA file has been removed. Please download it again."),
-        ("Kho App & Game (dvntm0)", "Apps & Games Repo (dvntm0)"),
-        ("Kho Giả Lập & Công Cụ (SideStore)", "Emulators & Tools Repo (SideStore)"),
-        ("Kho App Tổng Hợp (WuXu++)", "All-in-One App Repo (WuXu++)"),
-        ("Kho IPA AppTesters", "AppTesters IPA Repo"),
-        ("Kho App & Game Lớn (CyPwn IPA)", "Large Apps & Games Repo (CyPwn IPA)"),
-        ("Kho TrollStore IPAs (SwaggyP36000)", "TrollStore IPAs Repo (SwaggyP36000)"),
-        ("Kho Ứng Dụng Feather Repo", "Feather App Repository"),
-        ("Kho TrollStore IPAs (Neoncat-OG)", "TrollStore IPAs Repo (Neoncat-OG)"),
-        ("Kho App FastSign Lite", "FastSign Lite App Repo"),
-        ("Kho App & Game (AltStoreRus)", "Apps & Games Repo (AltStoreRus)"),
-        ("Kho IPA DriftyWinds", "DriftyWinds IPA Repo"),
-        ("Kho Game & Tweaked (Quantum++)", "Games & Tweaked Apps (Quantum++)"),
-        ("Kho Ứng Dụng Mở Rộng (WuXu Complete)", "Extended Apps Repo (WuXu Complete)"),
-        ("Kho App Tweaked & Mod (Burrito)", "Tweaked & Modded Apps (Burrito)"),
         ("Giả lập GBA, NDS, N64, SNES, NES trên iOS", "GBA, NDS, N64, SNES, NES emulator for iOS"),
         ("Trình giả lập hệ máy Nintendo đa năng (GBA, GBC, NES, SNES, N64, NDS) hỗ trợ tay cầm và Cheat Codes.", "All-in-one Nintendo console emulator (GBA, GBC, NES, SNES, N64, NDS) with controller and cheat code support."),
         ("Giả lập PlayStation Portable (PSP) mượt mà", "Smooth PlayStation Portable (PSP) emulator"),
@@ -748,7 +640,7 @@ private enum LocalizationCatalog {
     ]
 
     private static let part6_anisetteCertsAndErrorLogs: [Pair] = [
-        // --- AnisetteDataView.swift (Cấu Hình Anisette) ---
+        // --- Cấu hình Anisette ---
         ("Cấu Hình Anisette", "Anisette Configuration"),
         ("Tùy chỉnh định danh thiết bị & đồng bộ thông số xác thực ID Apple", "Customize device identifiers & sync Apple ID authentication parameters"),
         ("Giao diện Tương tác", "Interactive UI"),
@@ -807,7 +699,7 @@ private enum LocalizationCatalog {
         ("Đã áp dụng dữ liệu máy chủ vào cấu hình!", "Applied server data to configuration!"),
         ("Không thể chọn tệp", "Unable to Select File"),
 
-        // --- CertificatesView.swift & Subviews (Quản lý Chứng chỉ) ---
+        // --- Quản lý chứng chỉ ---
         ("Quản Lý Chứng Chỉ", "Certificate Management"),
         ("Tạo mới, nhập tệp .p12 và quản lý chứng chỉ ký ứng dụng của bạn", "Create new, import .p12 files, and manage your app signing certificates"),
         ("Tạo mới", "Create New"),
@@ -845,7 +737,7 @@ private enum LocalizationCatalog {
         ("Loại chứng chỉ", "Certificate Type"),
         ("Tên thiết bị", "Machine Name"),
         ("Nhập tên thiết bị...", "Enter machine name..."),
-        ("⚠️ Loại chứng chỉ này yêu cầu Tài khoản Nhà phát triển Apple trả phí (Paid Developer Account).", "⚠️ This certificate type requires a Paid Apple Developer Account."),
+        ("Loại chứng chỉ này yêu cầu Tài khoản Nhà phát triển Apple trả phí (Paid Developer Account).", "This certificate type requires a Paid Apple Developer Account."),
         ("Chạm vào tên loại chứng chỉ màu tím để đổi loại khác và đặt tên thiết bị dễ nhớ để quản lý.", "Tap the purple certificate type to switch types and enter a recognizable machine name."),
         ("Tạo chứng chỉ mới", "New Certificate"),
         ("Tạo ngay", "Create Now"),
@@ -863,12 +755,9 @@ private enum LocalizationCatalog {
         ("Ứng dụng Developer ID (Developer ID App)", "Developer ID Application"),
         ("Ứng dụng Developer ID", "Developer ID Application"),
         ("Bộ cài đặt Developer ID", "Developer ID Installer"),
-
-        ("CHỨNG CHỈ KÝ ĐANG DÙNG", "ACTIVE SIGNING CERTIFICATE"),
         ("Chứng chỉ ký đang dùng", "Active Signing Certificate"),
         ("Chưa có chứng chỉ nào đang kích hoạt", "No Active Signing Certificate"),
         ("Hãy chọn một chứng chỉ có sẵn khóa riêng tư ở danh sách bên dưới để kích hoạt ký ứng dụng.", "Select a certificate with a private key from the list below to activate app signing."),
-        ("DANH SÁCH CHỨNG CHỈ", "CERTIFICATES LIST"),
         ("Danh sách chứng chỉ", "Certificates List"),
         ("TẤT CẢ CHỨNG CHỈ", "ALL CERTIFICATES"),
         ("Chưa có chứng chỉ nào", "No Certificates Found"),
@@ -906,10 +795,9 @@ private enum LocalizationCatalog {
         ("Xuất chứng chỉ & khóa (.p12)", "Export Certificate & Key (.p12)"),
         ("Xuất khóa riêng tư (.pem)", "Export Private Key (.pem)"),
 
-        // --- ErrorLogViewController.swift (Nhật ký lỗi hệ thống) ---
-        ("Nhật Ký Lỗi Hệ Thống", "System Error Log"),
+        // --- Nhật ký lỗi hệ thống ---
         ("Theo dõi và chẩn đoán chi tiết các sự cố phát sinh khi cài đặt IPA hoặc làm mới ứng dụng", "Track and diagnose issues that occur when installing IPAs or refreshing apps"),
-        ("✓ Hệ Thống Hoạt Động Ổn Định", "✓ System Running Smoothly"),
+        ("Hệ Thống Hoạt Động Ổn Định", "System Running Smoothly"),
         ("Nhật ký hiện đang trống.\nMọi sự cố phát sinh khi cài đặt IPA hoặc làm mới (Refresh) ứng dụng sẽ được ghi lại tại đây.", "The error log is currently empty.\nAny issues encountered while installing IPAs or refreshing apps will be recorded here."),
         ("Xóa toàn bộ nhật ký lỗi?", "Clear All Error Logs?"),
         ("Thao tác này sẽ xóa vĩnh viễn tất cả lịch sử báo lỗi cài đặt IPA và làm mới ứng dụng.", "This will permanently delete all recorded IPA installation and app refresh error logs."),
@@ -922,9 +810,7 @@ private enum LocalizationCatalog {
         ("Tra cứu hướng dẫn sửa lỗi (FAQ)", "Search Error FAQ"),
         ("Xem chi tiết kỹ thuật", "View Technical Details"),
         ("Hôm nay", "Today"),
-        ("HÔM NAY", "TODAY"),
         ("Hôm qua", "Yesterday"),
-        ("HÔM QUA", "YESTERDAY"),
         ("Thao tác thất bại", "Operation Failed"),
         ("Không thể làm mới ứng dụng", "Failed to Refresh App"),
         ("Không thể làm mới các ứng dụng", "Failed to Refresh Apps"),
@@ -941,52 +827,15 @@ private enum LocalizationCatalog {
         ("Không thể xác minh gói IPA", "Failed to Verify App"),
         ("Không thể tải dữ liệu nguồn (Source)", "Failed to Fetch Source"),
         ("Đăng nhập tài khoản thất bại", "Failed to Log In"),
-        ("Đăng nhập ID Apple thất bại", "Failed to Sign In"),
-        ("Thao tác không thể hoàn tất.", "The operation couldn’t be completed."),
-        ("Không thể kết nối tới máy chủ.", "Could not connect to server."),
-        ("Kết nối mạng có vẻ đang bị ngắt.", "The Internet connection appears to be offline."),
-        ("Không tìm thấy máy chủ với tên miền được chỉ định.", "A server with the specified hostname could not be found."),
-        ("Yêu cầu kết nối đã quá thời gian chờ (Timeout).", "The request timed out."),
-        ("Hãy đảm bảo bạn đang bật Wi-Fi và đã kết nối VPN (StosVPN / WireGuard / LocalDevVPN).", "Make sure you are connected to Wi-Fi and your VPN/StosVPN/LocalDevVPN is enabled."),
-        ("Không thể kết nối với thiết bị. Hãy kiểm tra lại VPN hoặc tệp Pairing.", "Unable to connect to device."),
-        ("Tệp ghép đôi (Pairing file) không hợp lệ hoặc đã hết hạn", "Invalid pairing file"),
-        ("Không tìm thấy tệp ghép đôi (Pairing file)", "No pairing file found"),
-        ("Phiên đăng nhập ID Apple đã hết hạn. Vui lòng đăng nhập lại.", "Your session has expired. Please sign in again."),
-        ("Đã đạt giới hạn tối đa 10 App ID của tài khoản Apple miễn phí", "Maximum number of App IDs reached"),
-        ("Tài khoản miễn phí không thể kích hoạt quá 3 ứng dụng cùng lúc", "You cannot activate more than 3 apps"),
-        ("Tệp ứng dụng (.ipa) không hợp lệ hoặc bị hỏng.", "The app is invalid."),
-        ("Xác thực chữ ký số (Code Signature) thất bại", "Failed to verify code signature"),
-        ("Chứng chỉ phát triển đã bị thu hồi (Revoked)", "Certificate has been revoked"),
-        ("Lỗi máy chủ xác thực Anisette", "Anisette error"),
-        ("Không thể lấy dữ liệu xác thực Anisette", "Failed to fetch Anisette data")
+        ("Đăng nhập ID Apple thất bại", "Failed to Sign In")
     ]
 
-    static let exactDictionary: [String: [AppLanguage: String]] = {
-        let allGroups: [[Pair]] = [
-            part1_commonAndSettings,
-            part2_pairingAndGeneral,
-            part3_systemDoctorAndCustomizations,
-            part4_refreshSideJITNewsAndPipeline,
-            part5_installedAppsAndBrowse,
-            part6_anisetteCertsAndErrorLogs
-        ]
-        var dict = [String: [AppLanguage: String]]()
-        dict.reserveCapacity(650)
-        for group in allGroups {
-            for item in group {
-                dict[item.vi] = [.en: item.en]
-            }
-        }
-        return dict
-    }()
-
     // =========================================================================
-    // 2. BỘ TỪ ĐIỂN CỤM TỪ ĐỘNG (FRAGMENT MATCH - DÀNH CHO CHUỖI CÓ BIẾN SỐ)
+    // 2. BỘ TỪ ĐIỂN CỤM TỪ ĐỘNG (CŨNG ĐƯỢC HỖ TRỢ KHỚP CHÍNH XÁC TỰ ĐỘNG)
     // =========================================================================
-    private static let rawFragmentsPart1: [Pair] = [
-        ("Còn ", "Expires in "),
+    private static let rawFragments: [Pair] = [
         ("Hết hạn sau ", "Expires in "),
-        (" Hết hạn sau ", " Expires in "),
+        ("Còn ", "Expires in "),
         ("1 ngày", "1 day"),
         (" NGÀY", " DAYS"),
         (" ngày", " days"),
@@ -1007,82 +856,51 @@ private enum LocalizationCatalog {
         ("(Bản dựng ", "(Build "),
         ("Cập nhật lên ", "Update to "),
         ("Đã cập nhật ", "Updated "),
-
-        // --- Cụm từ động trong UserCustomizationsView.swift ---
         ("Đã đặt lại adi.pb (giữ tiêu đề Anisette: ", "Reset adi.pb (keep Anisette headers: "),
         (") và đăng xuất", ") and signed out"),
 
-        // --- Bước 3: Kết quả kiểm tra Máy chủ Anisette động ---
+        // Bác sĩ hệ thống động
         ("Cảnh báo Anisette: ", "Anisette Warning: "),
-        ("❌ Địa chỉ Máy chủ Anisette không hợp lệ: ", "❌ Invalid Anisette Server URL: "),
         ("Địa chỉ Máy chủ Anisette không hợp lệ: ", "Invalid Anisette Server URL: "),
-        ("❌ Máy chủ Anisette phản hồi lỗi HTTP ", "❌ Anisette Server returned HTTP error "),
         ("Máy chủ Anisette phản hồi lỗi HTTP ", "Anisette Server returned HTTP error "),
         ("). Vui lòng đổi máy chủ khác!", "). Please switch to another server!"),
         (" [Đang bật Anisette Nội bộ + Server ", " [On-Device Anisette + Server "),
         ("Đủ MD/MD-M/machineID", "Full MD/MD-M/machineID"),
         ("Đủ MD/MD-M", "Full MD/MD-M"),
-        ("✅ Rất tốt (", "✅ Excellent ("),
         ("Rất tốt (", "Excellent ("),
-        ("⚠️ Không kết nối được máy chủ phụ (", "⚠️ Could not reach secondary server ("),
         ("Không kết nối được máy chủ phụ (", "Could not reach secondary server ("),
         ("), nhưng máy đang bật chế độ Anisette Nội bộ (On-Device).", "), but On-Device Anisette is enabled."),
-        ("❌ Không thể kết nối tới Máy chủ Anisette (", "❌ Unable to connect to Anisette Server ("),
         ("Không thể kết nối tới Máy chủ Anisette (", "Unable to connect to Anisette Server ("),
         ("). Vui lòng kiểm tra mạng hoặc đổi máy chủ khác!", "). Please check your network or switch to another server!"),
-
-        // --- Bước 4: Kết quả kiểm tra Chứng chỉ gốc động ---
         ("Đã đăng nhập Apple ID", "Apple ID Signed In"),
         ("Chứng chỉ lưu sẵn", "Cached Certificate"),
-        ("✅ Hợp lệ (", "✅ Valid ("),
         ("Hợp lệ (", "Valid ("),
-        (" • Serial: ", " • Serial: "),
-
-        // --- Bước 5: Kết quả đối chiếu Chứng chỉ từng App đang cài ---
         ("5. App đang cài (", "5. Installed Apps ("),
         (" ứng dụng)", " apps)"),
-        ("✅ Đồng bộ ứng dụng: Tất cả ", "✅ App Sync: All "),
         ("Đồng bộ ứng dụng: Tất cả ", "App Sync: All "),
         (" app đều dùng đúng chứng chỉ hiện tại.", " apps are using the current active certificate."),
-        ("⚠️ Phát hiện lệch chứng chỉ ở ứng dụng: [", "⚠️ Certificate mismatch detected in apps: ["),
         ("Phát hiện lệch chứng chỉ ở ứng dụng: [", "Certificate mismatch detected in apps: ["),
         ("Ứng dụng [", "App(s) ["),
         ("] đang dùng chứng chỉ cũ (khác với chứng chỉ gốc hiện tại): Bạn hãy quay lại màn hình Ứng dụng, nhấn giữ lâu vào ứng dụng [", "] are using an old certificate (different from the current root certificate): Please return to My Apps, long-press ["),
         ("] và chọn Ký lại / Làm mới để nạp lại chứng chỉ mới nhé!", "] and select Resign / Refresh to apply the new certificate!"),
-
-        // --- Bước 6: Kết quả kiểm tra Chuẩn Gộp ID Mở rộng ---
-        ("⚠️ Phát hiện ứng dụng cài theo cấu trúc tách nhiều ID cũ: [", "⚠️ Detected apps installed with legacy multi-ID structure: ["),
         ("Phát hiện ứng dụng cài theo cấu trúc tách nhiều ID cũ: [", "Detected apps installed with legacy multi-ID structure: ["),
         ("Chuẩn hóa cấu trúc ID cho ứng dụng [", "Standardize App ID structure for ["),
         ("]: Các ứng dụng này có chứa phần mở rộng nhưng được cài từ bản cũ (đăng ký tách nhiều ID riêng), dễ gây lỗi hoặc kẹt hạn mức 10 ID khi Làm mới trên phiên bản mới. Bạn hãy quay lại màn hình Ứng dụng, nhấn giữ lâu vào ứng dụng [", "]: These apps contain extensions but were installed using a legacy multi-ID layout, which can cause errors or hit the 10-App-ID limit during refresh. Please return to My Apps, long-press ["),
         ("] và chọn Ký lại (hoặc tải file .ipa cài đè lên) để chuyển sang chuẩn 1 ID chính mới nhất mà không mất dữ liệu nhé!", "] and select Resign (or reinstall the .ipa file over it) to migrate to the latest single Main ID standard without losing data!"),
 
-        // --- Hộp thoại xác nhận xoá tất cả lịch sử ---
+        // Lịch sử, SideJIT & Nguồn hướng dẫn
         ("Bạn có chắc chắn muốn xoá tất cả ", "Are you sure you want to delete all "),
         (" mục trong lịch sử làm mới ứng dụng không? Thao tác này không thể hoàn tác.", " items in the app refresh history? This action cannot be undone."),
-
-        // --- Cụm từ động trong SideJITServerConfigView.swift ---
         ("Sẵn sàng (", "Ready ("),
-        (" ms)", " ms)"),
-        (" ms", " ms"),
-        ("HTTP ", "HTTP "),
         ("Lỗi: ", "Error: "),
-
-        // --- Cụm từ động trong SourcesViewController.swift ---
-        (" bài viết  ", " articles  "),
         (" bài viết", " articles"),
-        ("  • ", "  • "),
-        (" mục  ", " steps  "),
         (" mục", " steps"),
         (" ảnh", " photos"),
         (" video", " videos"),
         (" tệp", " files"),
-        ("  ✦ CHỦ ĐỀ #", "  ✦ TOPIC #"),
-        ("✦ CHỦ ĐỀ #", "✦ TOPIC #")
-    ]
+        ("CHỦ ĐỀ #", "TOPIC #"),
 
-    private static let rawFragmentsPart2: [Pair] = [
-        // --- Cụm từ động trong PipelineHandler.swift ---
+        // PipelineHandler & InstalledApps
         ("Cài đặt: ", "Install: "),
         ("Ứng dụng bạn đang cài đặt có Bundle ID (", "The app you are installing has a Bundle ID ("),
         (") không khớp với ứng dụng đang hoạt động (", ") that does not match the active app ("),
@@ -1095,14 +913,11 @@ private enum LocalizationCatalog {
         ("Bạn muốn chọn ảnh biểu tượng (Icon) mới cho '", "Would you like to choose a new custom icon for '"),
         ("' hay giữ nguyên biểu tượng gốc?", "' or keep the original icon?"),
         ("Chọn hồ sơ cấu hình (Provisioning Profile) cho '", "Select a provisioning profile for '"),
-        ("' (", "' ("),
         (") hoặc dùng hồ sơ tự động mặc định.", ") or use the default automatic profile."),
         (", HSD: ", ", Exp: "),
         (" (✓ Sẵn sàng, HSD: ", " (✓ Ready, Exp: "),
         (" (Hết hạn, HSD: ", " (Expired, Exp: "),
         (" (Thiếu khóa, HSD: ", " (Missing Key, Exp: "),
-
-        // --- Cụm từ động trong InstalledAppsViewController ---
         (" (Thử nghiệm)", " (Beta)"),
         ("Bản cập nhật ", "Update "),
         (". Phát hành vào ", ". Released "),
@@ -1132,16 +947,15 @@ private enum LocalizationCatalog {
         ("Đã nhập bản sao lưu cho ", "Imported backup for "),
         ("Thao tác này sẽ thay thế toàn bộ dữ liệu hiện tại trong ứng dụng ", "This will replace all current data in "),
         ("Xóa bản sao lưu của “", "Delete backup for “"),
-        ("”?", "”?"),
 
-        // --- Cụm từ động trong BrowseViewController ---
+        // Kho App & Nguồn Repo
         ("DANH SÁCH APP & GAME (", "APPS & GAMES LIST ("),
-        ("🔄 Đang đồng bộ ngầm ", "🔄 Syncing "),
+        ("Đang đồng bộ ngầm ", "Syncing "),
         (" nguồn • Đã hiện ", " sources • Showing "),
-        ("🌐 Đang gộp ", "🌐 Merged "),
+        ("Đang gộp ", "Merged "),
         (" nguồn lớn • ", " sources • "),
-        ("🔄 Đang cập nhật: ", "🔄 Updating: "),
-        ("📌 Nguồn: ", "📌 Source: "),
+        ("Đang cập nhật: ", "Updating: "),
+        ("Nguồn: ", "Source: "),
         (" (Chạm để đổi)", " (Tap to switch)"),
         ("Máy chủ phản hồi lỗi HTTP ", "Server returned HTTP error "),
         (" ứng dụng • ", " apps • "),
@@ -1149,7 +963,6 @@ private enum LocalizationCatalog {
         ("Ứng dụng từ nguồn ", "App from source "),
         ("Ứng dụng được cung cấp bởi nguồn ", "App provided by source "),
         ("👤 Tác giả: ", "👤 Developer: "),
-        ("🆔 Bundle ID: ", "🆔 Bundle ID: "),
         ("💾 Dung lượng: ", "💾 Size: "),
         ("📦 Nguồn: ", "📦 Source: "),
         ("Dung lượng: ", "Size: "),
@@ -1171,7 +984,7 @@ private enum LocalizationCatalog {
         ("Kho Ứng Dụng Mở Rộng (WuXu Complete)", "Extended Apps Repo (WuXu Complete)"),
         ("Kho App Tweaked & Mod (Burrito)", "Tweaked & Modded Apps (Burrito)"),
 
-        // --- Cụm từ động trong CertificatesView & AnisetteDataView ---
+        // Chứng chỉ & Nhật ký lỗi động
         ("Máy chủ: Đang hoạt động", "Server: Active"),
         ("Máy chủ: ", "Server: "),
         ("Vui lòng nhập mật khẩu để giải mã tệp chứng chỉ.\n\nTệp: ", "Please enter the password to decrypt the certificate file.\n\nFile: "),
@@ -1185,8 +998,6 @@ private enum LocalizationCatalog {
         ("Số Sê-ri: ", "Serial: "),
         ("Hết hạn: ", "Expires: "),
         ("Đã nhập thành công ", "Successfully imported "),
-
-        // --- Cụm từ động trong ErrorLogViewController.swift ---
         ("Lỗi cài đặt IPA ", "Failed to Sideload "),
         ("Lỗi cài đặt ", "Failed to Install "),
         ("Lỗi ký lại ", "Failed to Resign "),
@@ -1219,14 +1030,6 @@ private enum LocalizationCatalog {
         ("ID Ứng dụng còn lại: ", "App IDs Remaining: ")
     ]
 
-    static let fragmentDictionary: [(String, [AppLanguage: String])] = {
-        let combined = rawFragmentsPart1 + rawFragmentsPart2
-        return combined.map { ($0.vi, [.en: $0.en]) }
-    }()
-
-    // =========================================================================
-    // 3. BẢNG ÁNH XẠ ĐỒNG NGHĨA TỪ STORYBOARD / MÃ GỐC TIẾNG ANH SANG KHÓA CHUẨN
-    // =========================================================================
     static let sourceAliasToVietnamese: [String: String] = [
         "News": "Tin tức",
         "Sources": "Nguồn",
@@ -1235,12 +1038,10 @@ private enum LocalizationCatalog {
         "Settings": "Cài đặt",
         "Overview": "Tổng quan",
         "Troubleshoot": "Sửa lỗi",
-
         "Sign in with Apple ID": "Đăng nhập bằng ID Apple",
         "Sign In with Apple ID": "Đăng nhập bằng ID Apple",
         "Sign In": "Đăng nhập",
         "Name": "Họ tên",
-        "Email": "Email",
         "Type": "Loại tài khoản",
         "Account Type": "Loại tài khoản",
         "Free Developer Account": "Nhà phát triển Miễn phí",
@@ -1252,7 +1053,6 @@ private enum LocalizationCatalog {
         "Individual": "Cá nhân",
         "Organization": "Tổ chức",
         "Unknown": "Không xác định",
-
         "Error Log": "Nhật ký lỗi hệ thống",
         "View Error Log": "Xem nhật ký lỗi hệ thống",
         "Clear Cache": "Xóa bộ nhớ đệm (Cache)",
@@ -1265,56 +1065,72 @@ private enum LocalizationCatalog {
         "View Refresh Attempts": "Lịch sử làm mới ứng dụng",
         "Refresh Attempts": "Lịch sử làm mới ứng dụng",
         "Refresh SideJITServer": "Cấu hình máy chủ SideJITServer",
-        "SideJITServer": "Cấu hình máy chủ SideJITServer",
         "Certificate Management": "Quản lý chứng chỉ (Certificate)",
         "Certificates Management": "Quản lý chứng chỉ (Certificate)",
-        "User Customizations": "Tùy chỉnh giao diện & người dùng",
-
-        // Hộp thoại Đăng xuất & Các Tab toàn ứng dụng
-        "Keep Signing Certificate": "Giữ chứng chỉ đăng ký (Signing Certificate)",
-        "Keep Anisette Data": "Giữ dữ liệu Anisette",
-        "Keep Anisette Headers": "Giữ tiêu đề Anisette (Anisette Headers)",
-        "Keep SideSign Headers": "Giữ tiêu đề SideSign (SideSign Headers)",
-        "Active": "Đang hoạt động",
-        "Inactive": "Không hoạt động",
-        "Expired": "Đã hết hạn",
-        "Expiring Soon": "Sắp hết hạn",
-        "App IDs": "ID Ứng dụng",
-        "No Updates Available": "Không có bản cập nhật",
-        "Updates Available": "Bản cập nhật khả dụng",
-        "Installed Apps": "Ứng dụng đã cài đặt",
-        "Featured Apps": "Ứng dụng nổi bật",
-        "All Apps": "Tất cả ứng dụng"
+        "User Customizations": "Tùy chỉnh giao diện & người dùng"
     ]
 
-    // Tự động sinh bảng tra ngược Anh -> Việt O(1) từ exactDictionary
-    static let englishToVietnameseExact: [String: String] = {
-        var map: [String: String] = sourceAliasToVietnamese
-        for (viKey, langMap) in exactDictionary {
-            if let enVal = langMap[.en], !enVal.isEmpty, map[enVal] == nil {
-                map[enVal] = viKey
+    // Tối ưu phẳng O(1) [String: String] thay vì lồng [String: [AppLanguage: String]] tốn gấp đôi RAM
+    static let viToEnExact: [String: String] = {
+        let allGroups: [[Pair]] = [
+            part1_commonAndSettings,
+            part2_pairingAndGeneral,
+            part3_systemDoctorAndCustomizations,
+            part4_refreshSideJITNewsAndPipeline,
+            part5_installedAppsAndBrowse,
+            part6_anisetteCertsAndErrorLogs,
+            rawFragments
+        ]
+        var dict = [String: String](minimumCapacity: 680)
+        for group in allGroups {
+            for (vi, en) where !vi.isEmpty && !en.isEmpty {
+                dict[vi] = en
             }
+        }
+        return dict
+    }()
+
+    static let enToViExact: [String: String] = {
+        var map = sourceAliasToVietnamese
+        map.reserveCapacity(viToEnExact.count + 40)
+        for (vi, en) in viToEnExact where map[en] == nil {
+            map[en] = vi
         }
         return map
     }()
 
-    // Sắp xếp cụm từ dài trước cụm từ ngắn để tránh thay thế chồng chéo
-    static let sortedViFragments: [(vi: String, en: String)] = {
-        let all = rawFragmentsPart1 + rawFragmentsPart2
-        return all
+    // Bảng tra chữ IN HOA tự động (giúp mọi tiêu đề .uppercased() tự khớp mà không cần khai báo lặp)
+    static let upperLookup: (viToEn: [String: String], enToVi: [String: String]) = {
+        var uViToEn = [String: String](minimumCapacity: viToEnExact.count)
+        var uEnToVi = [String: String](minimumCapacity: viToEnExact.count)
+        let viLocale = Locale(identifier: "vi_VN")
+        let enLocale = Locale(identifier: "en_US")
+        for (vi, en) in viToEnExact where vi.count <= 80 {
+            let upVi = vi.uppercased(with: viLocale)
+            let upEn = en.uppercased(with: enLocale)
+            if uViToEn[upVi] == nil { uViToEn[upVi] = upEn }
+            if uEnToVi[upEn] == nil { uEnToVi[upEn] = upVi }
+        }
+        return (uViToEn, uEnToVi)
+    }()
+
+    static let sortedViFragments: [Pair] = {
+        rawFragments
             .filter { !$0.vi.isEmpty && !$0.en.isEmpty }
             .sorted { $0.vi.count > $1.vi.count }
     }()
 
     static let sortedEnFragments: [(en: String, vi: String)] = {
-        let all = rawFragmentsPart1 + rawFragmentsPart2
-        return all
-            .filter { !$0.vi.isEmpty && !$0.en.isEmpty }
-            .map { (en: $0.en, vi: $0.vi) }
-            .sorted { $0.en.count > $1.en.count }
+        var seen = Set<String>()
+        var list = [(en: String, vi: String)]()
+        for item in rawFragments where !item.vi.isEmpty && !item.en.isEmpty {
+            if seen.insert(item.en).inserted {
+                list.append((en: item.en, vi: item.vi))
+            }
+        }
+        return list.sorted { $0.en.count > $1.en.count }
     }()
 
-    // Các hậu tố đơn vị thời gian cần đứng ngay sau chữ số (ví dụ "7 ngày" <-> "7 days") để không bao giờ dịch nhầm từ ghép thường
     static let numericUnitFragments: Set<String> = [
         " ngày", " giờ", " phút", " giây", " giây...",
         " days", " hours", " minutes", " seconds", " seconds..."
@@ -1338,10 +1154,8 @@ public final class LocalizationManager: ObservableObject, @unchecked Sendable {
         self.backingLanguage = resolved
         self.currentLanguage = resolved
 
-        // Kích hoạt chốt chặn tầng Bundle ngay lập tức (an toàn đa luồng)
         BundleHookManager.shared.activateOnce()
 
-        // Kích hoạt chốt chặn toàn bộ UIKit ngay lập tức nếu đang ở Main Thread
         if Thread.isMainThread {
             AppAutoLocalizer.shared.activateIfNeeded()
         } else {
@@ -1376,7 +1190,6 @@ public final class LocalizationManager: ObservableObject, @unchecked Sendable {
             if changed {
                 NotificationCenter.default.post(name: Self.languageDidChangeNotification, object: language)
             }
-            // Quét bồi lần 2 ở chu kỳ RunLoop kế tiếp để bắt mọi cell / subview vừa được reloadData() hoặc SwiftUI vừa re-render
             DispatchQueue.main.async {
                 AppAutoLocalizer.shared.refreshAllOpenWindows(forceReloadDataLists: false)
             }
@@ -1389,32 +1202,43 @@ public final class LocalizationManager: ObservableObject, @unchecked Sendable {
         }
     }
 
-    /// Dịch chuỗi bất kỳ (dù đầu vào đang là Tiếng Việt hay Tiếng Anh) sang ngôn ngữ đang chọn ở Tab Cài đặt
     public func translate(_ input: String, to targetLanguage: AppLanguage? = nil) -> String {
         guard !input.isEmpty else { return input }
         let lang = targetLanguage ?? activeLanguage
 
         // 1. Khớp chính xác trực tiếp O(1)
-        if let directExact = resolveExact(input, to: lang) {
+        if let directExact = resolveExactOrUpper(input, to: lang) {
             return directExact
         }
 
-        // 2. Bảo toàn khoảng trắng/xuống dòng ở đầu/cuối chuỗi (ví dụ "  ĐĂNG XUẤT  ", "Đã sao chép phiên bản! ")
-        let leadingCount = input.prefix(while: { $0 == " " || $0 == "\n" || $0 == "\t" }).count
-        let trailingCount = input.reversed().prefix(while: { $0 == " " || $0 == "\n" || $0 == "\t" }).count
-        if leadingCount > 0 || trailingCount > 0, leadingCount + trailingCount < input.count {
-            let startIdx = input.index(input.startIndex, offsetBy: leadingCount)
-            let endIdx = input.index(input.endIndex, offsetBy: -trailingCount)
-            let core = String(input[startIdx..<endIdx])
+        // 2. Tự động bóc tách khoảng trắng đầu/cuối + Tiền tố Emoji/Icon (❌, ✅, ⚠️, 💊...)
+        let leadingWS = input.prefix(while: { $0 == " " || $0 == "\n" || $0 == "\t" })
+        let afterLeading = input.dropFirst(leadingWS.count)
+        let trailingWSCount = afterLeading.reversed().prefix(while: { $0 == " " || $0 == "\n" || $0 == "\t" }).count
+        let trimmedSub = afterLeading.dropLast(trailingWSCount)
 
-            if let exactCore = resolveExact(core, to: lang) {
-                let lead = String(input.prefix(leadingCount))
-                let trail = String(input.suffix(trailingCount))
-                return lead + exactCore + trail
+        if !trimmedSub.isEmpty {
+            let trimmedStr = String(trimmedSub)
+            let trailStr = trailingWSCount > 0 ? String(afterLeading.suffix(trailingWSCount)) : ""
+
+            if trimmedStr.count < input.count, let exactTrimmed = resolveExactOrUpper(trimmedStr, to: lang) {
+                return String(leadingWS) + exactTrimmed + trailStr
+            }
+
+            // Kiểm tra tiền tố ký hiệu/emoji (VD: "💊 Thiếu File Pairing...")
+            for prefix in LocalizationCatalog.preservedPrefixes where trimmedStr.hasPrefix(prefix) {
+                let body = String(trimmedStr.dropFirst(prefix.count))
+                if let exactBody = resolveExactOrUpper(body, to: lang) {
+                    return String(leadingWS) + prefix + exactBody + trailStr
+                }
+                let fragBody = resolveFragments(body, to: lang)
+                if fragBody != body {
+                    return String(leadingWS) + prefix + fragBody + trailStr
+                }
             }
         }
 
-        // 3. Không khớp chính xác -> Chạy qua Bộ từ điển cụm từ động (Fragment Match)
+        // 3. Cụm từ động (Fragment Match)
         return resolveFragments(input, to: lang)
     }
 
@@ -1424,21 +1248,21 @@ public final class LocalizationManager: ObservableObject, @unchecked Sendable {
         return (result != input) ? result : nil
     }
 
-    private func resolveExact(_ text: String, to lang: AppLanguage) -> String? {
-        if let langMap = LocalizationCatalog.exactDictionary[text] {
-            switch lang {
-            case .vi: return text
-            case .en: return langMap[.en] ?? text
+    private func resolveExactOrUpper(_ text: String, to lang: AppLanguage) -> String? {
+        if let enVal = LocalizationCatalog.viToEnExact[text] {
+            return lang == .vi ? text : enVal
+        }
+        if let viKey = LocalizationCatalog.enToViExact[text] {
+            return lang == .vi ? viKey : (LocalizationCatalog.viToEnExact[viKey] ?? text)
+        }
+        // Tự động khớp chuỗi IN HOA (ví dụ "CẬP NHẬT" <-> "UPDATE", "ĐÃ HẾT HẠN" <-> "EXPIRED")
+        if text.count >= 2 && text.count <= 80 {
+            if lang == .en, let upEn = LocalizationCatalog.upperLookup.viToEn[text] {
+                return upEn
+            } else if lang == .vi, let upVi = LocalizationCatalog.upperLookup.enToVi[text] {
+                return upVi
             }
         }
-
-        if let viKey = LocalizationCatalog.englishToVietnameseExact[text] {
-            switch lang {
-            case .vi: return viKey
-            case .en: return LocalizationCatalog.exactDictionary[viKey]?[.en] ?? text
-            }
-        }
-
         return nil
     }
 
@@ -1454,17 +1278,10 @@ public final class LocalizationManager: ObservableObject, @unchecked Sendable {
                     working = working.replacingOccurrences(of: viFrag, with: enFrag)
                 }
             }
-            if working.contains("1 days") {
-                working = working.replacingOccurrences(of: "1 days", with: "1 day")
-            }
-            if working.contains("1 hours") {
-                working = working.replacingOccurrences(of: "1 hours", with: "1 hour")
-            }
-            if working.contains("1 minutes") {
-                working = working.replacingOccurrences(of: "1 minutes", with: "1 minute")
-            }
-            if working.contains("1 seconds") {
-                working = working.replacingOccurrences(of: "1 seconds", with: "1 second")
+            for (plural, singular) in [("1 days", "1 day"), ("1 hours", "1 hour"), ("1 minutes", "1 minute"), ("1 seconds", "1 second")] {
+                if working.contains(plural) {
+                    working = working.replacingOccurrences(of: plural, with: singular)
+                }
             }
 
         case .vi:
@@ -1476,39 +1293,28 @@ public final class LocalizationManager: ObservableObject, @unchecked Sendable {
                     working = working.replacingOccurrences(of: enFrag, with: viFrag)
                 }
             }
-            if working.contains("Expires in ") {
-                working = working.replacingOccurrences(of: "Expires in ", with: "Còn ")
-            }
-            if working.contains("1 day") && !working.contains("1 days") {
-                working = working.replacingOccurrences(of: "1 day", with: "1 ngày")
-            }
-            if working.contains("1 hour") && !working.contains("1 hours") {
-                working = working.replacingOccurrences(of: "1 hour", with: "1 giờ")
-            }
-            if working.contains("1 minute") && !working.contains("1 minutes") {
-                working = working.replacingOccurrences(of: "1 minute", with: "1 phút")
-            }
-            if working.contains("1 second") && !working.contains("1 seconds") {
-                working = working.replacingOccurrences(of: "1 second", with: "1 giây")
+            for (enSing, viSing, enPlur) in [
+                ("1 day", "1 ngày", "1 days"),
+                ("1 hour", "1 giờ", "1 hours"),
+                ("1 minute", "1 phút", "1 minutes"),
+                ("1 second", "1 giây", "1 seconds")
+            ] {
+                if working.contains(enSing) && !working.contains(enPlur) {
+                    working = working.replacingOccurrences(of: enSing, with: viSing)
+                }
             }
         }
         return working
     }
 
-    /// Chỉ thay thế đơn vị thời gian (" ngày", " days"...) khi đứng ngay sau chữ số để đảm bảo câu văn tự nhiên 100%
     private func replaceNumericUnitFragment(in source: String, target: String, replacement: String) -> String {
         var result = ""
         var searchStart = source.startIndex
 
         while let range = source.range(of: target, range: searchStart..<source.endIndex) {
             result.append(contentsOf: source[searchStart..<range.lowerBound])
-            if range.lowerBound > source.startIndex {
-                let prevChar = source[source.index(before: range.lowerBound)]
-                if prevChar.isNumber {
-                    result.append(contentsOf: replacement)
-                } else {
-                    result.append(contentsOf: target)
-                }
+            if range.lowerBound > source.startIndex, source[source.index(before: range.lowerBound)].isNumber {
+                result.append(contentsOf: replacement)
             } else {
                 result.append(contentsOf: target)
             }
@@ -1539,37 +1345,23 @@ private final class BundleHookManager: @unchecked Sendable {
         defer { lock.unlock() }
         guard !isHooked else { return }
         isHooked = true
-
         Bundle.sidestore_swizzleLocalizedStringOnce()
     }
 
     var isReentering: Bool {
         get { pthread_getspecific(tlsKey) != nil }
-        set {
-            if newValue {
-                pthread_setspecific(tlsKey, UnsafeMutableRawPointer(bitPattern: 1))
-            } else {
-                pthread_setspecific(tlsKey, nil)
-            }
-        }
+        set { pthread_setspecific(tlsKey, newValue ? UnsafeMutableRawPointer(bitPattern: 1) : nil) }
     }
 
     func shouldInterceptBundle(_ bundle: Bundle) -> Bool {
-        if bundle === Bundle.main {
-            return true
-        }
-        // Chỉ dịch cho các Bundle nằm trong gói ứng dụng, tuyệt đối không can thiệp Framework nội bộ của Apple (/System/Library/...)
-        return bundle.bundlePath.hasPrefix(appBundlePathPrefix)
+        bundle === Bundle.main || bundle.bundlePath.hasPrefix(appBundlePathPrefix)
     }
 }
 
 private extension Bundle {
     static func sidestore_swizzleLocalizedStringOnce() {
-        let originalSelector = #selector(Bundle.localizedString(forKey:value:table:))
-        let swizzledSelector = #selector(Bundle.sidestore_localizedString(forKey:value:table:))
-
-        guard let originalMethod = class_getInstanceMethod(Bundle.self, originalSelector),
-              let swizzledMethod = class_getInstanceMethod(Bundle.self, swizzledSelector) else {
+        guard let originalMethod = class_getInstanceMethod(Bundle.self, #selector(Bundle.localizedString(forKey:value:table:))),
+              let swizzledMethod = class_getInstanceMethod(Bundle.self, #selector(Bundle.sidestore_localizedString(forKey:value:table:))) else {
             return
         }
         method_exchangeImplementations(originalMethod, swizzledMethod)
@@ -1585,55 +1377,40 @@ private extension Bundle {
         let systemResult = self.sidestore_localizedString(forKey: key, value: value, table: tableName)
         BundleHookManager.shared.isReentering = false
 
-        // Ưu tiên dịch từ key gốc trước, nếu không có mới dịch kết quả từ bảng .strings của bundle
         let translatedFromKey = LocalizationManager.shared.translate(key)
         if translatedFromKey != key {
             return translatedFromKey
         }
-
         if let val = value, !val.isEmpty, val != "com.sidestore.SystemLocalizedStringNotFound" {
             let translatedFromVal = LocalizationManager.shared.translate(val)
             if translatedFromVal != val {
                 return translatedFromVal
             }
         }
-
         if systemResult != "com.sidestore.SystemLocalizedStringNotFound" {
             return LocalizationManager.shared.translate(systemResult)
         }
-
         return systemResult
     }
 }
 
-// MARK: - 🧩 BỘ GIẢI MÃ LOCALIZEDSTRINGKEY & CHỐT CHẶN TRỰC TIẾP 100% SWIFTUI
+// MARK: - 🧩 BỘ GIẢI MÃ LOCALIZEDSTRINGKEY & HỖ TRỢ SWIFTUI
 private enum SwiftUILocalizedKeyExtractor {
-    /// Trích xuất chuỗi gốc từ `LocalizedStringKey` (hỗ trợ cả chuỗi tĩnh lẫn chuỗi nội suy `\(...)`)
     static func extractString(from key: LocalizedStringKey) -> String {
         let mirror = Mirror(reflecting: key)
         var rawKey = ""
         var arguments: [Any] = []
 
         for child in mirror.children {
-            if child.label == "key" {
-                if let str = child.value as? String {
-                    rawKey = str
-                }
+            if child.label == "key", let str = child.value as? String {
+                rawKey = str
             } else if child.label == "arguments" {
-                let argsMirror = Mirror(reflecting: child.value)
-                for argChild in argsMirror.children {
-                    let elementMirror = Mirror(reflecting: argChild.value)
+                for argChild in Mirror(reflecting: child.value).children {
                     var extractedArg: Any?
-                    for prop in elementMirror.children {
+                    for prop in Mirror(reflecting: argChild.value).children {
                         if prop.label == "storage" {
-                            let storageMirror = Mirror(reflecting: prop.value)
-                            for storageChild in storageMirror.children {
-                                if storageChild.label == "value" {
-                                    let valTupleMirror = Mirror(reflecting: storageChild.value)
-                                    if let firstVal = valTupleMirror.children.first?.value {
-                                        extractedArg = firstVal
-                                    }
-                                }
+                            for storageChild in Mirror(reflecting: prop.value).children where storageChild.label == "value" {
+                                extractedArg = Mirror(reflecting: storageChild.value).children.first?.value
                             }
                         } else if prop.label == "value" {
                             extractedArg = prop.value
@@ -1648,7 +1425,6 @@ private enum SwiftUILocalizedKeyExtractor {
 
         guard !rawKey.isEmpty else { return "" }
 
-        // Nếu có biến nội suy \(...) bên trong LocalizedStringKey (nơi SwiftUI thay bằng %@, %lld, %f...)
         if !arguments.isEmpty {
             var reconstructed = rawKey
             let specifiers = ["%@", "%lld", "%ld", "%d", "%u", "%llu", "%lu", "%f", "%lf"]
@@ -1656,14 +1432,9 @@ private enum SwiftUILocalizedKeyExtractor {
                 let argString = LocalizationManager.shared.translate(String(describing: arg))
                 var earliestRange: Range<String.Index>?
                 for spec in specifiers {
-                    if let r = reconstructed.range(of: spec) {
-                        if let currentEarliest = earliestRange {
-                            if r.lowerBound < currentEarliest.lowerBound {
-                                earliestRange = r
-                            }
-                        } else {
-                            earliestRange = r
-                        }
+                    if let r = reconstructed.range(of: spec),
+                       earliestRange == nil || r.lowerBound < earliestRange!.lowerBound {
+                        earliestRange = r
                     }
                 }
                 if let rangeToReplace = earliestRange {
@@ -1677,15 +1448,12 @@ private enum SwiftUILocalizedKeyExtractor {
     }
 
     static func translateKey(_ key: LocalizedStringKey) -> String {
-        _ = LocalizationManager.shared
         let extracted = extractString(from: key)
-        guard !extracted.isEmpty else { return "" }
-        return LocalizationManager.shared.translate(extracted)
+        return extracted.isEmpty ? "" : LocalizationManager.shared.translate(extracted)
     }
 
     static func createTranslatedMarkdownOrVerbatimText(_ rawString: String) -> Text {
         let translated = LocalizationManager.shared.translate(rawString)
-        // Bảo toàn định dạng in đậm Markdown (**...**) nếu có trong chuỗi hướng dẫn
         if translated.contains("**") {
             let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
             if let attributed = try? AttributedString(markdown: translated, options: options) {
@@ -1696,8 +1464,6 @@ private enum SwiftUILocalizedKeyExtractor {
     }
 }
 
-/// View trung gian tự động lắng nghe `LocalizationManager.shared.currentLanguage` để mọi nút/nhãn/ô nhập SwiftUI
-/// tự động đổi ngôn ngữ tức thì ngay cả khi màn hình cha không khai báo `@ObservedObject`.
 public struct ReactiveLocalizedTextView: SwiftUI.View {
     private let rawSource: String
     @ObservedObject private var manager = LocalizationManager.shared
@@ -1712,7 +1478,6 @@ public struct ReactiveLocalizedTextView: SwiftUI.View {
     }
 }
 
-/// ViewModifier giúp bất kỳ cây giao diện SwiftUI nào tự động đồng bộ `Locale` và lắng nghe sự kiện chuyển ngôn ngữ tức thì.
 private struct SwiftUILanguageObserverModifier: SwiftUI.ViewModifier {
     let recreateSubtree: Bool
     @ObservedObject private var manager = LocalizationManager.shared
@@ -1730,14 +1495,12 @@ private struct SwiftUILanguageObserverModifier: SwiftUI.ViewModifier {
 }
 
 public extension SwiftUI.View {
-    /// Gắn vào View gốc SwiftUI để tự động đồng bộ `Locale` và cập nhật ngôn ngữ tức thì không cần khởi động lại ứng dụng.
     func observeAppLanguage(recreateSubtree: Bool = false) -> some SwiftUI.View {
         self.modifier(SwiftUILanguageObserverModifier(recreateSubtree: recreateSubtree))
     }
 }
 
 public extension Text {
-    /// Bắt 100% `Text("Chuỗi tĩnh")` hoặc `Text("Chuỗi có \(biến)")` trong mọi View SwiftUI
     init(
         _ key: LocalizedStringKey,
         tableName: String? = nil,
@@ -1745,134 +1508,85 @@ public extension Text {
         comment: StaticString? = nil
     ) {
         let extracted = SwiftUILocalizedKeyExtractor.extractString(from: key)
-        if !extracted.isEmpty {
-            self = SwiftUILocalizedKeyExtractor.createTranslatedMarkdownOrVerbatimText(extracted)
-        } else {
-            self.init(verbatim: "")
-        }
+        self = extracted.isEmpty
+            ? Text(verbatim: "")
+            : SwiftUILocalizedKeyExtractor.createTranslatedMarkdownOrVerbatimText(extracted)
     }
 
-    /// Bắt 100% `Text(biến_String)` trong mọi View SwiftUI
     init<S>(_ content: S) where S: StringProtocol {
-        _ = LocalizationManager.shared
-        let raw = String(content)
-        self = SwiftUILocalizedKeyExtractor.createTranslatedMarkdownOrVerbatimText(raw)
+        self = SwiftUILocalizedKeyExtractor.createTranslatedMarkdownOrVerbatimText(String(content))
     }
 }
 
 public extension SwiftUI.Button where Label == Text {
-    /// Bắt `Button("Tiêu đề") { ... }`
     init(_ titleKey: LocalizedStringKey, action: @escaping () -> Void) {
-        let translated = SwiftUILocalizedKeyExtractor.translateKey(titleKey)
-        self.init(action: action) {
-            Text(verbatim: translated)
-        }
+        self.init(action: action) { Text(verbatim: SwiftUILocalizedKeyExtractor.translateKey(titleKey)) }
     }
 
-    /// Bắt `Button(biến_String) { ... }`
     init<S>(_ title: S, action: @escaping () -> Void) where S: StringProtocol {
-        let translated = LocalizationManager.shared.translate(String(title))
-        self.init(action: action) {
-            Text(verbatim: translated)
-        }
+        self.init(action: action) { Text(verbatim: LocalizationManager.shared.translate(String(title))) }
     }
 
-    /// Bắt `Button("Tiêu đề", role: .destructive / .cancel) { ... }`
     @available(iOS 15.0, tvOS 15.0, *)
     init(_ titleKey: LocalizedStringKey, role: ButtonRole?, action: @escaping () -> Void) {
-        let translated = SwiftUILocalizedKeyExtractor.translateKey(titleKey)
-        self.init(role: role, action: action) {
-            Text(verbatim: translated)
-        }
+        self.init(role: role, action: action) { Text(verbatim: SwiftUILocalizedKeyExtractor.translateKey(titleKey)) }
     }
 
-    /// Bắt `Button(biến_String, role: .destructive / .cancel) { ... }`
     @available(iOS 15.0, tvOS 15.0, *)
     init<S>(_ title: S, role: ButtonRole?, action: @escaping () -> Void) where S: StringProtocol {
-        let translated = LocalizationManager.shared.translate(String(title))
-        self.init(role: role, action: action) {
-            Text(verbatim: translated)
-        }
+        self.init(role: role, action: action) { Text(verbatim: LocalizationManager.shared.translate(String(title))) }
     }
 }
 
 public extension Label where Title == Text, Icon == Image {
-    /// Bắt `Label("Tiêu đề", systemImage: "...")`
     init(_ titleKey: LocalizedStringKey, systemImage name: String) {
         let translated = SwiftUILocalizedKeyExtractor.translateKey(titleKey)
-        self.init {
-            Text(verbatim: translated)
-        } icon: {
-            Image(systemName: name)
-        }
+        self.init { Text(verbatim: translated) } icon: { Image(systemName: name) }
     }
 
-    /// Bắt `Label(biến_String, systemImage: "...")`
     init<S>(_ title: S, systemImage name: String) where S: StringProtocol {
         let translated = LocalizationManager.shared.translate(String(title))
-        self.init {
-            Text(verbatim: translated)
-        } icon: {
-            Image(systemName: name)
-        }
+        self.init { Text(verbatim: translated) } icon: { Image(systemName: name) }
     }
 }
 
 public extension Toggle where Label == Text {
-    /// Bắt `Toggle("Tiêu đề", isOn: $binding)`
     init(_ titleKey: LocalizedStringKey, isOn: Binding<Bool>) {
         let translated = SwiftUILocalizedKeyExtractor.translateKey(titleKey)
-        self.init(isOn: isOn) {
-            Text(verbatim: translated)
-        }
+        self.init(isOn: isOn) { Text(verbatim: translated) }
     }
 
-    /// Bắt `Toggle(biến_String, isOn: $binding)`
     init<S>(_ title: S, isOn: Binding<Bool>) where S: StringProtocol {
         let translated = LocalizationManager.shared.translate(String(title))
-        self.init(isOn: isOn) {
-            Text(verbatim: translated)
-        }
+        self.init(isOn: isOn) { Text(verbatim: translated) }
     }
 }
 
 public extension TextField where Label == Text {
-    /// Bắt `TextField("Placeholder", text: $binding)`
     init(_ titleKey: LocalizedStringKey, text: Binding<String>) {
         let translated = SwiftUILocalizedKeyExtractor.translateKey(titleKey)
-        self.init(text: text) {
-            Text(verbatim: translated)
-        }
+        self.init(text: text) { Text(verbatim: translated) }
     }
 
-    /// Bắt `TextField(biến_String, text: $binding)`
     init<S>(_ title: S, text: Binding<String>) where S: StringProtocol {
         let translated = LocalizationManager.shared.translate(String(title))
-        self.init(text: text) {
-            Text(verbatim: translated)
-        }
+        self.init(text: text) { Text(verbatim: translated) }
     }
 }
 
 public extension SecureField where Label == Text {
-    /// Bắt `SecureField("Placeholder", text: $binding)`
     init(_ titleKey: LocalizedStringKey, text: Binding<String>) {
         let translated = SwiftUILocalizedKeyExtractor.translateKey(titleKey)
-        self.init(text: text) {
-            Text(verbatim: translated)
-        }
+        self.init(text: text) { Text(verbatim: translated) }
     }
 
-    /// Bắt `SecureField(biến_String, text: $binding)`
     init<S>(_ title: S, text: Binding<String>) where S: StringProtocol {
         let translated = LocalizationManager.shared.translate(String(title))
-        self.init(text: text) {
-            Text(verbatim: translated)
-        }
+        self.init(text: text) { Text(verbatim: translated) }
     }
 }
 
-// MARK: - 🔄 ĐỘNG CƠ TỰ ĐỘNG ĐỒNG BỘ TOÀN BỘ UIKIT (100% ZERO-TOUCH, BAO GỒM CẢ CÁC TAB ẨN)
+// MARK: - 🔄 ĐỘNG CƠ TỰ ĐỘNG ĐỒNG BỘ TOÀN BỘ UIKIT (AN TOÀN TUYỆT ĐỐI CHO DIFFABLE DATASOURCE & ALERT)
 final class AppAutoLocalizer: @unchecked Sendable {
     static let shared = AppAutoLocalizer()
 
@@ -1890,15 +1604,12 @@ final class AppAutoLocalizer: @unchecked Sendable {
     fileprivate static var originalSegmentTitlesKey: UInt8 = 0
     fileprivate static var originalAlertTitleKey: UInt8 = 0
     fileprivate static var originalAlertMessageKey: UInt8 = 0
-    fileprivate static var originalAlertActionTitleKey: UInt8 = 0
 
     private init() {}
 
     func activateIfNeeded() {
         guard Thread.isMainThread else {
-            DispatchQueue.main.async { [weak self] in
-                self?.activateIfNeeded()
-            }
+            DispatchQueue.main.async { [weak self] in self?.activateIfNeeded() }
             return
         }
         guard !isActivated else { return }
@@ -1918,7 +1629,18 @@ final class AppAutoLocalizer: @unchecked Sendable {
         refreshAllOpenWindows(forceReloadDataLists: false)
     }
 
-    /// Kiểm tra an toàn: Bỏ qua bàn phím hệ thống và vùng văn bản người dùng đang nhập trong TextField/TextView
+    /// Kiểm tra nhanh view có chứa văn bản cần dịch không (tránh tốn CPU cho 90% UIView thuần khi cuộn 120fps)
+    fileprivate func isLocalizableLeafView(_ view: UIView) -> Bool {
+        view is UILabel ||
+        view is UIButton ||
+        view is UITextField ||
+        view is UITextView ||
+        view is UISearchBar ||
+        view is UISegmentedControl ||
+        view is UINavigationBar ||
+        view is UITabBar
+    }
+
     fileprivate func shouldIgnoreView(_ view: UIView) -> Bool {
         if let window = view.window {
             let winClass = NSStringFromClass(type(of: window))
@@ -1932,15 +1654,11 @@ final class AppAutoLocalizer: @unchecked Sendable {
             return true
         }
 
-        // Nếu là UILabel con nằm bên trong UITextField -> chỉ cho phép dịch Placeholder, tuyệt đối không dịch nội dung người dùng gõ
         if view is UILabel {
             var parent = view.superview
             while let current = parent {
                 if current is UITextField {
-                    if selfClass.contains("Placeholder") {
-                        return false
-                    }
-                    return true
+                    return !selfClass.contains("Placeholder")
                 }
                 parent = current.superview
             }
@@ -1986,29 +1704,22 @@ final class AppAutoLocalizer: @unchecked Sendable {
     func localizeViewController(_ vc: UIViewController, forceReloadDataLists: Bool = false) {
         guard Thread.isMainThread else { return }
 
-        // Dịch TabBarItem của chính VC đó và toàn bộ TabBarItems trong UITabBarController
         if let tabBarItem = vc.tabBarItem {
             localizeBarItem(tabBarItem)
         }
-        if let tabBarController = vc.tabBarController, let items = tabBarController.tabBar.items {
-            for item in items {
-                localizeBarItem(item)
-            }
+        if let items = vc.tabBarController?.tabBar.items {
+            items.forEach { localizeBarItem($0) }
         }
         if let asTabBar = vc as? UITabBarController, let items = asTabBar.tabBar.items {
-            for item in items {
-                localizeBarItem(item)
-            }
+            items.forEach { localizeBarItem($0) }
         }
 
         localizeNavigationItem(vc.navigationItem)
 
-        // Hộp thoại UIAlertController trên toàn ứng dụng
         if let alert = vc as? UIAlertController {
             localizeAlertController(alert)
         }
 
-        // SettingsViewController tự quản lý riêng các Cell CSS Theme & Icon 28x28
         if vc is SettingsViewController {
             return
         }
@@ -2019,7 +1730,6 @@ final class AppAutoLocalizer: @unchecked Sendable {
                 skipSettingsCustomTable: true,
                 forceReloadDataLists: forceReloadDataLists
             )
-            // Hỗ trợ làm mới layout cho các UIHostingController (SwiftUI) hoặc NewsViewController / SourcesViewController đang mở
             vc.view.setNeedsLayout()
             if vc.view.window != nil {
                 vc.view.layoutIfNeeded()
@@ -2027,74 +1737,36 @@ final class AppAutoLocalizer: @unchecked Sendable {
         }
     }
 
-    /// Quét đệ quy TẤT CẢ các ViewController trong bộ nhớ, bao gồm cả các Tab chưa đang mở (`tabBar.viewControllers`)
-    /// và toàn bộ stack của `UINavigationController` (`nav.viewControllers`), giúp tab "Tổng quan & Tính năng" đổi ngôn ngữ tức thì!
     private func localizeViewControllerHierarchy(
         _ vc: UIViewController,
         visited: inout Set<ObjectIdentifier>,
         forceReloadDataLists: Bool
     ) {
-        let id = ObjectIdentifier(vc)
-        guard !visited.contains(id) else { return }
-        visited.insert(id)
+        guard visited.insert(ObjectIdentifier(vc)).inserted else { return }
 
         localizeViewController(vc, forceReloadDataLists: forceReloadDataLists)
 
-        // 1. Duyệt qua toàn bộ children trực tiếp
         for child in vc.children {
-            localizeViewControllerHierarchy(
-                child,
-                visited: &visited,
-                forceReloadDataLists: forceReloadDataLists
-            )
+            localizeViewControllerHierarchy(child, visited: &visited, forceReloadDataLists: forceReloadDataLists)
         }
-
-        // 2. QUAN TRỌNG: Duyệt qua TẤT CẢ các tab trong UITabBarController (kể cả tab đang không chọn như Tổng quan & Tính năng)
-        if let tabBarController = vc as? UITabBarController,
-           let allTabVCs = tabBarController.viewControllers {
+        if let tabBarController = vc as? UITabBarController, let allTabVCs = tabBarController.viewControllers {
             for tabVC in allTabVCs {
-                localizeViewControllerHierarchy(
-                    tabVC,
-                    visited: &visited,
-                    forceReloadDataLists: forceReloadDataLists
-                )
+                localizeViewControllerHierarchy(tabVC, visited: &visited, forceReloadDataLists: forceReloadDataLists)
             }
         }
-
-        // 3. QUAN TRỌNG: Duyệt qua TẤT CẢ các màn hình trong UINavigationController stack
         if let navController = vc as? UINavigationController {
-            localizeViewHierarchy(
-                navController.navigationBar,
-                skipSettingsCustomTable: true,
-                forceReloadDataLists: false
-            )
+            localizeViewHierarchy(navController.navigationBar, skipSettingsCustomTable: true, forceReloadDataLists: false)
             for stackedVC in navController.viewControllers {
-                localizeViewControllerHierarchy(
-                    stackedVC,
-                    visited: &visited,
-                    forceReloadDataLists: forceReloadDataLists
-                )
+                localizeViewControllerHierarchy(stackedVC, visited: &visited, forceReloadDataLists: forceReloadDataLists)
             }
         }
-
-        // 4. Duyệt qua UISplitViewController / UIPageViewController nếu có
         if let splitVC = vc as? UISplitViewController {
             for subVC in splitVC.viewControllers {
-                localizeViewControllerHierarchy(
-                    subVC,
-                    visited: &visited,
-                    forceReloadDataLists: forceReloadDataLists
-                )
+                localizeViewControllerHierarchy(subVC, visited: &visited, forceReloadDataLists: forceReloadDataLists)
             }
         }
-
-        // 5. Duyệt qua các modal/sheet đang được present
         if let presented = vc.presentedViewController {
-            localizeViewControllerHierarchy(
-                presented,
-                visited: &visited,
-                forceReloadDataLists: forceReloadDataLists
-            )
+            localizeViewControllerHierarchy(presented, visited: &visited, forceReloadDataLists: forceReloadDataLists)
         }
     }
 
@@ -2111,15 +1783,6 @@ final class AppAutoLocalizer: @unchecked Sendable {
             let translated = LocalizationManager.shared.translate(base)
             if alert.message != translated {
                 performInternal { alert.message = translated }
-            }
-        }
-        for action in alert.actions {
-            if let actionTitle = action.title, !actionTitle.isEmpty {
-                let base = captureOrResolveBaseText(for: action, key: &Self.originalAlertActionTitleKey, incoming: actionTitle)
-                let translated = LocalizationManager.shared.translate(base)
-                if actionTitle != translated {
-                    action.setValue(translated, forKey: "title")
-                }
             }
         }
         if alert.isViewLoaded {
@@ -2182,7 +1845,7 @@ final class AppAutoLocalizer: @unchecked Sendable {
     }
 
     fileprivate func localizeSingleView(_ view: UIView) {
-        guard !shouldIgnoreView(view) else { return }
+        guard isLocalizableLeafView(view), !shouldIgnoreView(view) else { return }
 
         if let label = view as? UILabel {
             localizeLabelSafely(label)
@@ -2203,17 +1866,21 @@ final class AppAutoLocalizer: @unchecked Sendable {
         }
     }
 
+    private func canSafelyReloadDataSource(_ dataSource: AnyObject?) -> Bool {
+        guard let ds = dataSource else { return false }
+        let className = NSStringFromClass(type(of: ds))
+        // Bảo vệ tuyệt đối UICollectionViewDiffableDataSource / UITableViewDiffableDataSource khỏi xung đột snapshot
+        return !className.contains("DiffableDataSource")
+    }
+
     private func localizeViewHierarchy(
         _ view: UIView,
         skipSettingsCustomTable: Bool,
         forceReloadDataLists: Bool
     ) {
-        if skipSettingsCustomTable,
-           let nextResponder = view.next,
-           nextResponder is SettingsViewController {
+        if skipSettingsCustomTable, view.next is SettingsViewController {
             return
         }
-
         if shouldIgnoreView(view) {
             return
         }
@@ -2227,7 +1894,7 @@ final class AppAutoLocalizer: @unchecked Sendable {
             if let footer = tableView.tableFooterView {
                 localizeViewHierarchy(footer, skipSettingsCustomTable: skipSettingsCustomTable, forceReloadDataLists: false)
             }
-            if forceReloadDataLists && !belongsToSettingsViewController(tableView) {
+            if forceReloadDataLists && !belongsToSettingsViewController(tableView) && canSafelyReloadDataSource(tableView.dataSource) {
                 tableView.reloadData()
             }
             for cell in tableView.visibleCells {
@@ -2235,7 +1902,7 @@ final class AppAutoLocalizer: @unchecked Sendable {
             }
             tableView.setNeedsLayout()
         } else if let collectionView = view as? UICollectionView {
-            if forceReloadDataLists && !belongsToSettingsViewController(collectionView) {
+            if forceReloadDataLists && !collectionView.isHidden && !belongsToSettingsViewController(collectionView) && canSafelyReloadDataSource(collectionView.dataSource) {
                 collectionView.reloadData()
             }
             for cell in collectionView.visibleCells {
@@ -2256,9 +1923,7 @@ final class AppAutoLocalizer: @unchecked Sendable {
     private func belongsToSettingsViewController(_ view: UIView) -> Bool {
         var responder: UIResponder? = view.next
         while let current = responder {
-            if current is SettingsViewController {
-                return true
-            }
+            if current is SettingsViewController { return true }
             responder = current.next
         }
         return false
@@ -2267,15 +1932,11 @@ final class AppAutoLocalizer: @unchecked Sendable {
     fileprivate func localizeLabelSafely(_ label: UILabel) {
         guard !shouldIgnoreView(label) else { return }
 
-        // Trường hợp Label dùng NSAttributedString có đính kèm NSTextAttachment (\u{FFFC})
-        // -> Dịch từng run văn bản bên cạnh icon, giữ nguyên icon đính kèm 100%!
         if let attr = label.attributedText, attr.length > 0, attr.string.contains("\u{FFFC}") {
             let baseAttr = captureOrResolveBaseAttributedText(for: label, incoming: attr)
             let updatedAttr = translateAttributedStringPreservingAttachments(baseAttr)
             if updatedAttr.string != attr.string {
-                performInternal {
-                    label.attributedText = updatedAttr
-                }
+                performInternal { label.attributedText = updatedAttr }
             }
             return
         }
@@ -2287,8 +1948,7 @@ final class AppAutoLocalizer: @unchecked Sendable {
 
         performInternal {
             if let currentAttr = label.attributedText, currentAttr.length > 0 {
-                let updatedAttr = translateAttributedStringPreservingStyle(currentAttr, forcedBaseString: base)
-                label.attributedText = updatedAttr
+                label.attributedText = translateAttributedStringPreservingStyle(currentAttr, forcedBaseString: base)
             } else {
                 label.text = translated
             }
@@ -2296,9 +1956,8 @@ final class AppAutoLocalizer: @unchecked Sendable {
     }
 
     fileprivate func localizeReadOnlyTextViewSafely(_ textView: UITextView) {
-        // Chỉ dịch UITextView tĩnh (không cho người dùng sửa, ví dụ khung mô tả / hướng dẫn trong Tổng quan & Tính năng)
-        guard !textView.isEditable, !shouldIgnoreView(textView) else { return }
-        guard let current = textView.text, !current.isEmpty else { return }
+        guard !textView.isEditable, !shouldIgnoreView(textView),
+              let current = textView.text, !current.isEmpty else { return }
 
         let base = captureOrResolveBaseText(for: textView, key: &Self.originalTextKey, incoming: current)
         let translated = LocalizationManager.shared.translate(base)
@@ -2344,16 +2003,12 @@ final class AppAutoLocalizer: @unchecked Sendable {
             }
         }
 
-        let states: [UIControl.State] = [.normal, .highlighted, .selected, .disabled]
-        for state in states {
+        for state: UIControl.State in [.normal, .highlighted, .selected, .disabled] {
             if let attrTitle = button.attributedTitle(for: state), attrTitle.length > 0 {
                 let baseAttr = captureOrResolveButtonAttributedTitle(for: button, state: state, incoming: attrTitle)
-                let translatedAttr: NSAttributedString
-                if baseAttr.string.contains("\u{FFFC}") {
-                    translatedAttr = translateAttributedStringPreservingAttachments(baseAttr)
-                } else {
-                    translatedAttr = translateAttributedStringPreservingStyle(baseAttr, forcedBaseString: baseAttr.string)
-                }
+                let translatedAttr = baseAttr.string.contains("\u{FFFC}")
+                    ? translateAttributedStringPreservingAttachments(baseAttr)
+                    : translateAttributedStringPreservingStyle(baseAttr, forcedBaseString: baseAttr.string)
                 if translatedAttr.string != attrTitle.string {
                     performInternal {
                         UIView.performWithoutAnimation {
@@ -2378,7 +2033,6 @@ final class AppAutoLocalizer: @unchecked Sendable {
             }
         }
 
-        // Dịch cả các UILabel tùy chỉnh được addSubview trực tiếp vào trong UIButton (rất phổ biến ở các nút Card trong Tổng quan & Tính năng)
         if let titleLabel = button.titleLabel {
             localizeLabelSafely(titleLabel)
         }
@@ -2389,9 +2043,7 @@ final class AppAutoLocalizer: @unchecked Sendable {
         let base = captureOrResolveBaseText(for: textField, key: &Self.originalPlaceholderKey, incoming: placeholder)
         let translated = LocalizationManager.shared.translate(base)
         if translated != placeholder {
-            performInternal {
-                textField.placeholder = translated
-            }
+            performInternal { textField.placeholder = translated }
         }
     }
 
@@ -2402,16 +2054,11 @@ final class AppAutoLocalizer: @unchecked Sendable {
         for idx in 0..<segmented.numberOfSegments {
             guard let segTitle = segmented.titleForSegment(at: idx), !segTitle.isEmpty else { continue }
             let base: String
-            if let saved = dict[idx] {
-                let savedVi = LocalizationManager.shared.translate(saved, to: .vi)
-                let savedEn = LocalizationManager.shared.translate(saved, to: .en)
-                if segTitle == saved || segTitle == savedVi || segTitle == savedEn {
-                    base = saved
-                } else {
-                    base = segTitle
-                    dict[idx] = segTitle
-                    didUpdateDict = true
-                }
+            if let saved = dict[idx],
+               segTitle == saved ||
+               segTitle == LocalizationManager.shared.translate(saved, to: .vi) ||
+               segTitle == LocalizationManager.shared.translate(saved, to: .en) {
+                base = saved
             } else {
                 base = segTitle
                 dict[idx] = segTitle
@@ -2420,9 +2067,7 @@ final class AppAutoLocalizer: @unchecked Sendable {
 
             let translated = LocalizationManager.shared.translate(base)
             if translated != segTitle {
-                performInternal {
-                    segmented.setTitle(translated, forSegmentAt: idx)
-                }
+                performInternal { segmented.setTitle(translated, forSegmentAt: idx) }
             }
         }
 
@@ -2431,7 +2076,6 @@ final class AppAutoLocalizer: @unchecked Sendable {
         }
     }
 
-    /// Dịch NSAttributedString có chứa icon NSTextAttachment (\u{FFFC}) mà không làm mất icon
     fileprivate func translateAttributedStringPreservingAttachments(
         _ attr: NSAttributedString,
         to targetLanguage: AppLanguage? = nil
@@ -2444,13 +2088,16 @@ final class AppAutoLocalizer: @unchecked Sendable {
             } else {
                 let rawSub = (attr.string as NSString).substring(with: range)
                 if rawSub.contains("\u{FFFC}") {
-                    let parts = rawSub.components(separatedBy: "\u{FFFC}")
-                    let translatedParts = parts.map { LocalizationManager.shared.translate($0, to: targetLanguage) }
-                    let joined = translatedParts.joined(separator: "\u{FFFC}")
+                    let joined = rawSub
+                        .components(separatedBy: "\u{FFFC}")
+                        .map { LocalizationManager.shared.translate($0, to: targetLanguage) }
+                        .joined(separator: "\u{FFFC}")
                     mutable.append(NSAttributedString(string: joined, attributes: attrs))
                 } else {
-                    let translatedSub = LocalizationManager.shared.translate(rawSub, to: targetLanguage)
-                    mutable.append(NSAttributedString(string: translatedSub, attributes: attrs))
+                    mutable.append(NSAttributedString(
+                        string: LocalizationManager.shared.translate(rawSub, to: targetLanguage),
+                        attributes: attrs
+                    ))
                 }
             }
         }
@@ -2462,15 +2109,11 @@ final class AppAutoLocalizer: @unchecked Sendable {
         forcedBaseString: String? = nil,
         to targetLanguage: AppLanguage? = nil
     ) -> NSAttributedString {
-        guard attr.length > 0 else {
-            return attr
-        }
-
+        guard attr.length > 0 else { return attr }
         if attr.string.contains("\u{FFFC}") {
             return translateAttributedStringPreservingAttachments(attr, to: targetLanguage)
         }
 
-        // Nếu toàn bộ chuỗi có cùng 1 định dạng hoặc khớp nguyên câu, giữ trọn bộ attributes ở ký tự đầu
         let fullRaw = forcedBaseString ?? attr.string
         let fullTranslated = LocalizationManager.shared.translate(fullRaw, to: targetLanguage)
 
@@ -2478,42 +2121,31 @@ final class AppAutoLocalizer: @unchecked Sendable {
         _ = attr.attributes(at: 0, effectiveRange: &rangeCheck)
         if rangeCheck.length == attr.length {
             guard fullTranslated != attr.string else { return attr }
-            let baseAttrs = attr.attributes(at: 0, effectiveRange: nil)
-            return NSAttributedString(string: fullTranslated, attributes: baseAttrs)
+            return NSAttributedString(string: fullTranslated, attributes: attr.attributes(at: 0, effectiveRange: nil))
         }
 
-        // Nếu nhiều đoạn style khác nhau trong 1 NSAttributedString -> dịch từng đoạn style riêng lẻ
         let mutable = NSMutableAttributedString()
         var didChangeAnyRun = false
         attr.enumerateAttributes(in: NSRange(location: 0, length: attr.length), options: []) { attrs, range, _ in
             let subRaw = (attr.string as NSString).substring(with: range)
             let subTranslated = LocalizationManager.shared.translate(subRaw, to: targetLanguage)
-            if subTranslated != subRaw {
-                didChangeAnyRun = true
-            }
+            if subTranslated != subRaw { didChangeAnyRun = true }
             mutable.append(NSAttributedString(string: subTranslated, attributes: attrs))
         }
 
-        if didChangeAnyRun {
-            return mutable
-        }
-
-        // Nếu ghép nhiều run mà cả câu khớp từ điển (ví dụ in đậm 1 từ giữa câu)
+        if didChangeAnyRun { return mutable }
         if fullTranslated != attr.string {
-            let baseAttrs = attr.attributes(at: 0, effectiveRange: nil)
-            return NSAttributedString(string: fullTranslated, attributes: baseAttrs)
+            return NSAttributedString(string: fullTranslated, attributes: attr.attributes(at: 0, effectiveRange: nil))
         }
-
         return attr
     }
 
     fileprivate func captureOrResolveBaseText(for object: AnyObject, key: UnsafeRawPointer, incoming: String) -> String {
-        if let saved = objc_getAssociatedObject(object, key) as? String {
-            let savedVi = LocalizationManager.shared.translate(saved, to: .vi)
-            let savedEn = LocalizationManager.shared.translate(saved, to: .en)
-            if incoming == saved || incoming == savedVi || incoming == savedEn {
-                return saved
-            }
+        if let saved = objc_getAssociatedObject(object, key) as? String,
+           incoming == saved ||
+           incoming == LocalizationManager.shared.translate(saved, to: .vi) ||
+           incoming == LocalizationManager.shared.translate(saved, to: .en) {
+            return saved
         }
         objc_setAssociatedObject(object, key, incoming, .OBJC_ASSOCIATION_COPY_NONATOMIC)
         return incoming
@@ -2534,12 +2166,11 @@ final class AppAutoLocalizer: @unchecked Sendable {
 
     fileprivate func captureOrResolveButtonTitle(for button: UIButton, state: UIControl.State, incoming: String) -> String {
         var dict = (objc_getAssociatedObject(button, &Self.originalButtonTitlesKey) as? [UInt: String]) ?? [:]
-        if let saved = dict[state.rawValue] {
-            let savedVi = LocalizationManager.shared.translate(saved, to: .vi)
-            let savedEn = LocalizationManager.shared.translate(saved, to: .en)
-            if incoming == saved || incoming == savedVi || incoming == savedEn {
-                return saved
-            }
+        if let saved = dict[state.rawValue],
+           incoming == saved ||
+           incoming == LocalizationManager.shared.translate(saved, to: .vi) ||
+           incoming == LocalizationManager.shared.translate(saved, to: .en) {
+            return saved
         }
         dict[state.rawValue] = incoming
         objc_setAssociatedObject(button, &Self.originalButtonTitlesKey, dict, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
@@ -2553,15 +2184,12 @@ final class AppAutoLocalizer: @unchecked Sendable {
     ) -> NSAttributedString {
         var dict = (objc_getAssociatedObject(button, &Self.originalButtonAttrTitlesKey) as? [UInt: NSAttributedString]) ?? [:]
         if let saved = dict[state.rawValue] {
-            let savedVi: String
-            let savedEn: String
-            if saved.string.contains("\u{FFFC}") {
-                savedVi = translateAttributedStringPreservingAttachments(saved, to: .vi).string
-                savedEn = translateAttributedStringPreservingAttachments(saved, to: .en).string
-            } else {
-                savedVi = LocalizationManager.shared.translate(saved.string, to: .vi)
-                savedEn = LocalizationManager.shared.translate(saved.string, to: .en)
-            }
+            let savedVi = saved.string.contains("\u{FFFC}")
+                ? translateAttributedStringPreservingAttachments(saved, to: .vi).string
+                : LocalizationManager.shared.translate(saved.string, to: .vi)
+            let savedEn = saved.string.contains("\u{FFFC}")
+                ? translateAttributedStringPreservingAttachments(saved, to: .en).string
+                : LocalizationManager.shared.translate(saved.string, to: .en)
             if incoming.string == saved.string || incoming.string == savedVi || incoming.string == savedEn {
                 return saved
             }
@@ -2580,7 +2208,7 @@ final class AppAutoLocalizer: @unchecked Sendable {
     }
 }
 
-// MARK: - 🔌 HỆ THỐNG INTERCEPTOR CHO MỌI THÀNH PHẦN UIKIT (DYNAMIC CELLS, ALERTS, BARS)
+// MARK: - 🔌 HỆ THỐNG INTERCEPTOR CHO MỌI THÀNH PHẦN UIKIT (PUBLIC API 100%, KHÔNG DÙNG KVC RIÊNG TƯ)
 private enum UIKitSwizzleEngine {
     private static var didInstall = false
 
@@ -2588,40 +2216,50 @@ private enum UIKitSwizzleEngine {
         guard !didInstall else { return }
         didInstall = true
 
-        swizzle(UILabel.self, #selector(setter: UILabel.text), #selector(UILabel.sidestore_setText(_:)))
-        swizzle(UILabel.self, #selector(setter: UILabel.attributedText), #selector(UILabel.sidestore_setAttributedText(_:)))
-        swizzle(UIButton.self, #selector(UIButton.setTitle(_:for:)), #selector(UIButton.sidestore_setTitle(_:for:)))
-        swizzle(UIButton.self, #selector(UIButton.setAttributedTitle(_:for:)), #selector(UIButton.sidestore_setAttributedTitle(_:for:)))
-        swizzle(UIView.self, #selector(UIView.didMoveToWindow), #selector(UIView.sidestore_loc_didMoveToWindow))
-        swizzle(UIBarItem.self, #selector(setter: UIBarItem.title), #selector(UIBarItem.sidestore_setBarTitle(_:)))
-        swizzle(UINavigationItem.self, #selector(setter: UINavigationItem.title), #selector(UINavigationItem.sidestore_setNavTitle(_:)))
-        swizzle(UITextField.self, #selector(setter: UITextField.placeholder), #selector(UITextField.sidestore_setPlaceholder(_:)))
-        swizzle(UISearchBar.self, #selector(setter: UISearchBar.placeholder), #selector(UISearchBar.sidestore_setSearchPlaceholder(_:)))
-        swizzle(UIViewController.self, #selector(UIViewController.viewWillAppear(_:)), #selector(UIViewController.sidestore_loc_viewWillAppear(_:)))
-        swizzle(UIViewController.self, #selector(UIViewController.viewDidLoad), #selector(UIViewController.sidestore_loc_viewDidLoad))
+        swizzleInstance(UILabel.self, #selector(setter: UILabel.text), #selector(UILabel.sidestore_setText(_:)))
+        swizzleInstance(UILabel.self, #selector(setter: UILabel.attributedText), #selector(UILabel.sidestore_setAttributedText(_:)))
+        swizzleInstance(UIButton.self, #selector(UIButton.setTitle(_:for:)), #selector(UIButton.sidestore_setTitle(_:for:)))
+        swizzleInstance(UIButton.self, #selector(UIButton.setAttributedTitle(_:for:)), #selector(UIButton.sidestore_setAttributedTitle(_:for:)))
+        swizzleInstance(UIView.self, #selector(UIView.didMoveToWindow), #selector(UIView.sidestore_loc_didMoveToWindow))
+        swizzleInstance(UIBarItem.self, #selector(setter: UIBarItem.title), #selector(UIBarItem.sidestore_setBarTitle(_:)))
+        swizzleInstance(UINavigationItem.self, #selector(setter: UINavigationItem.title), #selector(UINavigationItem.sidestore_setNavTitle(_:)))
+        swizzleInstance(UITextField.self, #selector(setter: UITextField.placeholder), #selector(UITextField.sidestore_setPlaceholder(_:)))
+        swizzleInstance(UISearchBar.self, #selector(setter: UISearchBar.placeholder), #selector(UISearchBar.sidestore_setSearchPlaceholder(_:)))
+        swizzleInstance(UIViewController.self, #selector(UIViewController.viewWillAppear(_:)), #selector(UIViewController.sidestore_loc_viewWillAppear(_:)))
+        swizzleInstance(UIViewController.self, #selector(UIViewController.viewDidLoad), #selector(UIViewController.sidestore_loc_viewDidLoad))
+        swizzleClass(UIAlertAction.self, #selector(UIAlertAction.init(title:style:handler:)), #selector(UIAlertAction.sidestore_action(title:style:handler:)))
     }
 
-    private static func swizzle(_ cls: AnyClass, _ original: Selector, _ replacement: Selector) {
+    private static func swizzleInstance(_ cls: AnyClass, _ original: Selector, _ replacement: Selector) {
         guard let origMethod = class_getInstanceMethod(cls, original),
-              let replMethod = class_getInstanceMethod(cls, replacement) else {
-            return
-        }
-        let didAdd = class_addMethod(
-            cls,
-            original,
-            method_getImplementation(replMethod),
-            method_getTypeEncoding(replMethod)
-        )
-        if didAdd {
-            class_replaceMethod(
-                cls,
-                replacement,
-                method_getImplementation(origMethod),
-                method_getTypeEncoding(origMethod)
-            )
+              let replMethod = class_getInstanceMethod(cls, replacement) else { return }
+        if class_addMethod(cls, original, method_getImplementation(replMethod), method_getTypeEncoding(replMethod)) {
+            class_replaceMethod(cls, replacement, method_getImplementation(origMethod), method_getTypeEncoding(origMethod))
         } else {
             method_exchangeImplementations(origMethod, replMethod)
         }
+    }
+
+    private static func swizzleClass(_ cls: AnyClass, _ original: Selector, _ replacement: Selector) {
+        guard let metaCls = object_getClass(cls),
+              let origMethod = class_getClassMethod(cls, original),
+              let replMethod = class_getClassMethod(cls, replacement) else { return }
+        if class_addMethod(metaCls, original, method_getImplementation(replMethod), method_getTypeEncoding(replMethod)) {
+            class_replaceMethod(metaCls, replacement, method_getImplementation(origMethod), method_getTypeEncoding(origMethod))
+        } else {
+            method_exchangeImplementations(origMethod, replMethod)
+        }
+    }
+}
+
+private extension UIAlertAction {
+    @objc class func sidestore_action(
+        title: String?,
+        style: UIAlertAction.Style,
+        handler: ((UIAlertAction) -> Void)?
+    ) -> UIAlertAction {
+        let localizedTitle = title.map { LocalizationManager.shared.translate($0) }
+        return self.sidestore_action(title: localizedTitle, style: style, handler: handler)
     }
 }
 
@@ -2630,7 +2268,8 @@ private extension UIView {
         self.sidestore_loc_didMoveToWindow()
         guard Thread.isMainThread,
               self.window != nil,
-              !AppAutoLocalizer.shared.isPerformingInternalSetter else {
+              !AppAutoLocalizer.shared.isPerformingInternalSetter,
+              AppAutoLocalizer.shared.isLocalizableLeafView(self) else {
             return
         }
         AppAutoLocalizer.shared.localizeSingleView(self)
@@ -2646,14 +2285,8 @@ private extension UILabel {
             self.sidestore_setText(newText)
             return
         }
-
-        let base = AppAutoLocalizer.shared.captureOrResolveBaseText(
-            for: self,
-            key: &AppAutoLocalizer.originalTextKey,
-            incoming: raw
-        )
-        let translated = LocalizationManager.shared.translate(base)
-        self.sidestore_setText(translated)
+        let base = AppAutoLocalizer.shared.captureOrResolveBaseText(for: self, key: &AppAutoLocalizer.originalTextKey, incoming: raw)
+        self.sidestore_setText(LocalizationManager.shared.translate(base))
     }
 
     @objc func sidestore_setAttributedText(_ newAttr: NSAttributedString?) {
@@ -2664,21 +2297,13 @@ private extension UILabel {
             self.sidestore_setAttributedText(newAttr)
             return
         }
-
         if attr.string.contains("\u{FFFC}") {
             let baseAttr = AppAutoLocalizer.shared.captureOrResolveBaseAttributedText(for: self, incoming: attr)
-            let translatedAttr = AppAutoLocalizer.shared.translateAttributedStringPreservingAttachments(baseAttr)
-            self.sidestore_setAttributedText(translatedAttr)
+            self.sidestore_setAttributedText(AppAutoLocalizer.shared.translateAttributedStringPreservingAttachments(baseAttr))
             return
         }
-
-        let base = AppAutoLocalizer.shared.captureOrResolveBaseText(
-            for: self,
-            key: &AppAutoLocalizer.originalTextKey,
-            incoming: attr.string
-        )
-        let translatedAttr = AppAutoLocalizer.shared.translateAttributedStringPreservingStyle(attr, forcedBaseString: base)
-        self.sidestore_setAttributedText(translatedAttr)
+        let base = AppAutoLocalizer.shared.captureOrResolveBaseText(for: self, key: &AppAutoLocalizer.originalTextKey, incoming: attr.string)
+        self.sidestore_setAttributedText(AppAutoLocalizer.shared.translateAttributedStringPreservingStyle(attr, forcedBaseString: base))
     }
 }
 
@@ -2691,10 +2316,8 @@ private extension UIButton {
             self.sidestore_setTitle(title, for: state)
             return
         }
-
         let base = AppAutoLocalizer.shared.captureOrResolveButtonTitle(for: self, state: state, incoming: raw)
-        let translated = LocalizationManager.shared.translate(base)
-        self.sidestore_setTitle(translated, for: state)
+        self.sidestore_setTitle(LocalizationManager.shared.translate(base), for: state)
     }
 
     @objc func sidestore_setAttributedTitle(_ title: NSAttributedString?, for state: UIControl.State) {
@@ -2705,14 +2328,10 @@ private extension UIButton {
             self.sidestore_setAttributedTitle(title, for: state)
             return
         }
-
         let baseAttr = AppAutoLocalizer.shared.captureOrResolveButtonAttributedTitle(for: self, state: state, incoming: attr)
-        let translatedAttr: NSAttributedString
-        if baseAttr.string.contains("\u{FFFC}") {
-            translatedAttr = AppAutoLocalizer.shared.translateAttributedStringPreservingAttachments(baseAttr)
-        } else {
-            translatedAttr = AppAutoLocalizer.shared.translateAttributedStringPreservingStyle(baseAttr, forcedBaseString: baseAttr.string)
-        }
+        let translatedAttr = baseAttr.string.contains("\u{FFFC}")
+            ? AppAutoLocalizer.shared.translateAttributedStringPreservingAttachments(baseAttr)
+            : AppAutoLocalizer.shared.translateAttributedStringPreservingStyle(baseAttr, forcedBaseString: baseAttr.string)
         self.sidestore_setAttributedTitle(translatedAttr, for: state)
     }
 }
@@ -2725,14 +2344,8 @@ private extension UIBarItem {
             self.sidestore_setBarTitle(title)
             return
         }
-
-        let base = AppAutoLocalizer.shared.captureOrResolveBaseText(
-            for: self,
-            key: &AppAutoLocalizer.originalTextKey,
-            incoming: raw
-        )
-        let translated = LocalizationManager.shared.translate(base)
-        self.sidestore_setBarTitle(translated)
+        let base = AppAutoLocalizer.shared.captureOrResolveBaseText(for: self, key: &AppAutoLocalizer.originalTextKey, incoming: raw)
+        self.sidestore_setBarTitle(LocalizationManager.shared.translate(base))
     }
 }
 
@@ -2744,14 +2357,8 @@ private extension UINavigationItem {
             self.sidestore_setNavTitle(title)
             return
         }
-
-        let base = AppAutoLocalizer.shared.captureOrResolveBaseText(
-            for: self,
-            key: &AppAutoLocalizer.originalNavTitleKey,
-            incoming: raw
-        )
-        let translated = LocalizationManager.shared.translate(base)
-        self.sidestore_setNavTitle(translated)
+        let base = AppAutoLocalizer.shared.captureOrResolveBaseText(for: self, key: &AppAutoLocalizer.originalNavTitleKey, incoming: raw)
+        self.sidestore_setNavTitle(LocalizationManager.shared.translate(base))
     }
 }
 
@@ -2763,14 +2370,8 @@ private extension UITextField {
             self.sidestore_setPlaceholder(placeholder)
             return
         }
-
-        let base = AppAutoLocalizer.shared.captureOrResolveBaseText(
-            for: self,
-            key: &AppAutoLocalizer.originalPlaceholderKey,
-            incoming: raw
-        )
-        let translated = LocalizationManager.shared.translate(base)
-        self.sidestore_setPlaceholder(translated)
+        let base = AppAutoLocalizer.shared.captureOrResolveBaseText(for: self, key: &AppAutoLocalizer.originalPlaceholderKey, incoming: raw)
+        self.sidestore_setPlaceholder(LocalizationManager.shared.translate(base))
     }
 }
 
@@ -2782,51 +2383,15 @@ private extension UISearchBar {
             self.sidestore_setSearchPlaceholder(placeholder)
             return
         }
-
-        let base = AppAutoLocalizer.shared.captureOrResolveBaseText(
-            for: self,
-            key: &AppAutoLocalizer.originalPlaceholderKey,
-            incoming: raw
-        )
-        let translated = LocalizationManager.shared.translate(base)
-        self.sidestore_setSearchPlaceholder(translated)
-    }
-}
-
-/// Tự động gỡ bỏ đăng ký NotificationCenter ngay khi UIViewController được giải phóng khỏi bộ nhớ
-private final class LocalizationObserverToken {
-    private let token: NSObjectProtocol
-
-    init(_ token: NSObjectProtocol) {
-        self.token = token
-    }
-
-    deinit {
-        NotificationCenter.default.removeObserver(token)
+        let base = AppAutoLocalizer.shared.captureOrResolveBaseText(for: self, key: &AppAutoLocalizer.originalPlaceholderKey, incoming: raw)
+        self.sidestore_setSearchPlaceholder(LocalizationManager.shared.translate(base))
     }
 }
 
 private extension UIViewController {
-    private static var languageObserverKey: UInt8 = 0
-
     @objc func sidestore_loc_viewDidLoad() {
         self.sidestore_loc_viewDidLoad()
         guard Thread.isMainThread else { return }
-
-        // Tự động đăng ký lắng nghe sự kiện đổi ngôn ngữ cho MỌI UIViewController (bao gồm cả NewsViewController - Tổng quan & Tính năng)
-        if objc_getAssociatedObject(self, &Self.languageObserverKey) == nil {
-            let rawToken = NotificationCenter.default.addObserver(
-                forName: LocalizationManager.languageDidChangeNotification,
-                object: nil,
-                queue: .main
-            ) { [weak self] _ in
-                guard let self = self else { return }
-                AppAutoLocalizer.shared.localizeViewController(self, forceReloadDataLists: true)
-            }
-            let wrapper = LocalizationObserverToken(rawToken)
-            objc_setAssociatedObject(self, &Self.languageObserverKey, wrapper, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
-        }
-
         AppAutoLocalizer.shared.localizeViewController(self, forceReloadDataLists: false)
     }
 
@@ -2839,9 +2404,8 @@ private extension UIViewController {
 
 // MARK: - 🧩 STRING EXTENSIONS & SYSTEM LOCALIZATION HOOKS
 public extension String {
-    /// Trả về chuỗi đã đồng bộ theo ngôn ngữ đang chọn trong Tab Cài đặt (.vi / .en)
     var loc: String {
-        return LocalizationManager.shared.translate(self)
+        LocalizationManager.shared.translate(self)
     }
 
     init(formatted: String, comment: String? = nil, _ args: String...) {
@@ -2854,7 +2418,6 @@ public extension String {
 }
 
 public func systemLocalizedString(_ string: String) -> String {
-    // Tự động kích hoạt toàn bộ hệ thống đồng bộ ngay lần đầu ứng dụng khởi chạy
     _ = LocalizationManager.shared
 
     if let appTranslated = LocalizationManager.shared.translateIfRecognized(string) {
@@ -2864,8 +2427,7 @@ public func systemLocalizedString(_ string: String) -> String {
     let bundle = Bundle(for: UIApplication.self)
     let localizedString = bundle.localizedString(forKey: string, value: "com.sidestore.SystemLocalizedStringNotFound", table: nil)
     if localizedString == "com.sidestore.SystemLocalizedStringNotFound" {
-        let nsTranslated = NSLocalizedString(string, comment: "")
-        return LocalizationManager.shared.translate(nsTranslated)
+        return LocalizationManager.shared.translate(NSLocalizedString(string, comment: ""))
     }
     return LocalizationManager.shared.translate(localizedString)
 }

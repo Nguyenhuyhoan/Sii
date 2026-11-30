@@ -1,4 +1,5 @@
 
+
 //
 //  String+Localization.swift
 //  AltStore
@@ -32,11 +33,18 @@ public enum AppLanguage: String, CaseIterable, Sendable {
         case .en: return "🇬🇧 English"
         }
     }
+
+    public var locale: Locale {
+        switch self {
+        case .vi: return Locale(identifier: "vi_VN")
+        case .en: return Locale(identifier: "en_US")
+        }
+    }
 }
 
 // MARK: - 📚 KHO TỪ ĐIỂN SONG NGỮ TRUNG TÂM TOÀN APP
 // Bạn chỉ cần thêm từ vựng của bất kỳ màn hình nào vào 1 trong 2 bộ dưới đây,
-// hệ thống sẽ tự động tra cứu cả 2 chiều (Việt <-> Anh) trên toàn bộ ứng dụng.
+// hệ thống sẽ tự động tra cứu cả 2 chiều (Việt <-> Anh) trên toàn bộ ứng dụng (UIKit & SwiftUI).
 private enum LocalizationCatalog {
 
     // =========================================================================
@@ -158,6 +166,7 @@ AltStore Platform: Riley Testut & Community
         "Giữ chứng chỉ đăng ký (Signing Certificate)": [.en: "Keep Signing Certificate"],
         "Giữ dữ liệu Anisette": [.en: "Keep Anisette Data"],
         "Giữ tiêu đề Anisette (Anisette Headers)": [.en: "Keep Anisette Headers"],
+        "Giữ cấu hình tiêu đề Anisette": [.en: "Keep Anisette Header Configuration"],
         "Giữ tiêu đề SideSign (SideSign Headers)": [.en: "Keep SideSign Headers"],
         "Đã lên lịch xóa Cơ sở dữ liệu ở lần mở tới": [.en: "Database reset scheduled for next launch"],
         "Đang tính toán…": [.en: "Calculating…"],
@@ -818,7 +827,7 @@ AltStore Platform: Riley Testut & Community
         "Không thể chọn tệp": [.en: "Unable to Select File"],
 
         // =====================================================================
-        // MARK: - CertificatesView.swift (Quản lý Chứng chỉ)
+        // MARK: - CertificatesView.swift & Subviews (Quản lý Chứng chỉ)
         // =====================================================================
         "Quản Lý Chứng Chỉ": [.en: "Certificate Management"],
         "Tạo mới, nhập tệp .p12 và quản lý chứng chỉ ký ứng dụng của bạn": [.en: "Create new, import .p12 files, and manage your app signing certificates"],
@@ -875,6 +884,49 @@ AltStore Platform: Riley Testut & Community
         "Ứng dụng Developer ID (Developer ID App)": [.en: "Developer ID Application"],
         "Ứng dụng Developer ID": [.en: "Developer ID Application"],
         "Bộ cài đặt Developer ID": [.en: "Developer ID Installer"],
+
+        // --- Subviews của CertificatesView (ActiveCertSectionView, CertificatesListView, DetailView, PrivateKeyTextInputView) ---
+        "CHỨNG CHỈ KÝ ĐANG DÙNG": [.en: "ACTIVE SIGNING CERTIFICATE"],
+        "Chứng chỉ ký đang dùng": [.en: "Active Signing Certificate"],
+        "Chưa có chứng chỉ nào đang kích hoạt": [.en: "No Active Signing Certificate"],
+        "Hãy chọn một chứng chỉ có sẵn khóa riêng tư ở danh sách bên dưới để kích hoạt ký ứng dụng.": [.en: "Select a certificate with a private key from the list below to activate app signing."],
+        "DANH SÁCH CHỨNG CHỈ": [.en: "CERTIFICATES LIST"],
+        "Danh sách chứng chỉ": [.en: "Certificates List"],
+        "TẤT CẢ CHỨNG CHỈ": [.en: "ALL CERTIFICATES"],
+        "Chưa có chứng chỉ nào": [.en: "No Certificates Found"],
+        "Nhấn nút + để tạo chứng chỉ mới hoặc nhập tệp chứng chỉ .p12 có sẵn.": [.en: "Tap + to create a new certificate or import an existing .p12 certificate file."],
+        "Dùng để ký": [.en: "Use for Signing"],
+        "Kích hoạt ký": [.en: "Activate for Signing"],
+        "Đang dùng để ký": [.en: "Active for Signing"],
+        "Có khóa riêng tư": [.en: "Private Key Available"],
+        "Có khóa": [.en: "Has Key"],
+        "Không có khóa riêng tư": [.en: "Missing Private Key"],
+        "Thêm khóa riêng tư (Từ tệp)": [.en: "Add Private Key (From File)"],
+        "Thêm khóa riêng tư (Dán văn bản)": [.en: "Add Private Key (Paste Text)"],
+        "Nhập khóa từ tệp": [.en: "Import Key from File"],
+        "Dán mã khóa PEM": [.en: "Paste PEM Key"],
+        "Nhập Khóa Riêng Tư (PEM)": [.en: "Import Private Key (PEM)"],
+        "Dán nội dung khóa riêng tư định dạng PEM (-----BEGIN PRIVATE KEY-----) vào khung bên dưới:": [.en: "Paste the PEM-formatted private key (-----BEGIN PRIVATE KEY-----) below:"],
+        "Lưu khóa": [.en: "Save Key"],
+        "Giữ bản sao trên thiết bị": [.en: "Keep Local Copy"],
+        "Giữ lại chứng chỉ trên máy sau khi thu hồi": [.en: "Keep local certificate after revoking"],
+        "Chi Tiết Chứng Chỉ": [.en: "Certificate Details"],
+        "Chi tiết chứng chỉ": [.en: "Certificate Details"],
+        "Số Sê-ri": [.en: "Serial Number"],
+        "Số Sê-ri (Hex)": [.en: "Serial Number (Hex)"],
+        "Số Sê-ri (Thập phân)": [.en: "Serial Number (Decimal)"],
+        "Ngày hết hạn": [.en: "Expiration Date"],
+        "Ngày yêu cầu": [.en: "Requested Date"],
+        "Nền tảng": [.en: "Platform"],
+        "Mã định danh": [.en: "Identifier"],
+        "Mã thiết bị": [.en: "Machine Identifier"],
+        "Người yêu cầu": [.en: "Requester"],
+        "Email người yêu cầu": [.en: "Requester Email"],
+        "Chủ sở hữu": [.en: "Owner"],
+        "Xuất chứng chỉ (.cer)": [.en: "Export Certificate (.cer)"],
+        "Xuất chứng chỉ (.pem)": [.en: "Export Certificate (.pem)"],
+        "Xuất chứng chỉ & khóa (.p12)": [.en: "Export Certificate & Key (.p12)"],
+        "Xuất khóa riêng tư (.pem)": [.en: "Export Private Key (.pem)"],
 
         // =====================================================================
         // MARK: - ErrorLogViewController.swift (Nhật ký lỗi hệ thống)
@@ -1133,6 +1185,9 @@ AltStore Platform: Riley Testut & Community
         ("Không thể chọn tệp chứng chỉ: ", [.en: "Unable to select certificate file: "]),
         ("Không thể chọn khóa riêng tư: ", [.en: "Unable to select private key: "]),
         ("Không thể chọn ", [.en: "Unable to select "]),
+        ("Số Sê-ri: ", [.en: "Serial: "]),
+        ("Hết hạn: ", [.en: "Expires: "]),
+        ("Đã nhập thành công ", [.en: "Successfully imported "]),
 
         // --- Cụm từ động trong ErrorLogViewController.swift ---
         ("Lỗi cài đặt IPA ", [.en: "Failed to Sideload "]),
@@ -1461,7 +1516,7 @@ public final class LocalizationManager: ObservableObject, @unchecked Sendable {
     }
 }
 
-// MARK: - 🛡️ CHỐT CHẶN TẦNG BUNDLE (BẮT TỰ ĐỘNG 100% SWIFTUI & NSLOCALIZEDSTRING)
+// MARK: - 🛡️ CHỐT CHẶN TẦNG BUNDLE (BẮT TỰ ĐỘNG 100% NSLOCALIZEDSTRING & BUNDLE)
 private final class BundleHookManager: @unchecked Sendable {
     static let shared = BundleHookManager()
 
@@ -1547,27 +1602,307 @@ private extension Bundle {
     }
 }
 
-// MARK: - 🧩 CHỐT CHẶN SWIFTUI TEXT / LABEL / BUTTON (BẮT 100% BIẾN STRING & INTERPOLATION)
+// MARK: - 🧩 BỘ GIẢI MÃ LOCALIZEDSTRINGKEY & CHỐT CHẶN TRỰC TIẾP 100% SWIFTUI
+// SwiftUI trên iOS 16/17+ dùng CFBundleCopyLocalizedStringForLocalization ở tầng C nên sẽ bỏ qua
+// Bundle.localizedString(forKey:value:table:) nếu ứng dụng không có thư mục .lproj tương ứng.
+// Giải pháp: Trích xuất trực tiếp chuỗi từ LocalizedStringKey / StringProtocol và dịch ngay lập tức
+// qua Text(verbatim:) ở mọi thành phần SwiftUI (Text, Button, Label, Toggle, TextField, SecureField, Alert, NavigationTitle).
+
+private enum SwiftUILocalizedKeyExtractor {
+    /// Trích xuất chuỗi gốc từ `LocalizedStringKey` (hỗ trợ cả chuỗi tĩnh lẫn chuỗi nội suy `\(...)`)
+    static func extractString(from key: LocalizedStringKey) -> String {
+        let mirror = Mirror(reflecting: key)
+        var rawKey = ""
+        var arguments: [Any] = []
+
+        for child in mirror.children {
+            if child.label == "key" {
+                if let str = child.value as? String {
+                    rawKey = str
+                }
+            } else if child.label == "arguments" {
+                let argsMirror = Mirror(reflecting: child.value)
+                for argChild in argsMirror.children {
+                    let elementMirror = Mirror(reflecting: argChild.value)
+                    var extractedArg: Any?
+                    for prop in elementMirror.children {
+                        if prop.label == "storage" {
+                            let storageMirror = Mirror(reflecting: prop.value)
+                            for storageChild in storageMirror.children {
+                                if storageChild.label == "value" {
+                                    let valTupleMirror = Mirror(reflecting: storageChild.value)
+                                    if let firstVal = valTupleMirror.children.first?.value {
+                                        extractedArg = firstVal
+                                    }
+                                }
+                            }
+                        } else if prop.label == "value" {
+                            extractedArg = prop.value
+                        }
+                    }
+                    if let arg = extractedArg {
+                        arguments.append(arg)
+                    }
+                }
+            }
+        }
+
+        guard !rawKey.isEmpty else { return "" }
+
+        // Nếu có biến nội suy \(...) bên trong LocalizedStringKey (nơi SwiftUI thay bằng %@, %lld, %f...)
+        if !arguments.isEmpty {
+            var reconstructed = rawKey
+            let specifiers = ["%@", "%lld", "%ld", "%d", "%u", "%llu", "%lu", "%f", "%lf"]
+            for arg in arguments {
+                let argString = LocalizationManager.shared.translate(String(describing: arg))
+                var earliestRange: Range<String.Index>?
+                for spec in specifiers {
+                    if let r = reconstructed.range(of: spec) {
+                        if earliestRange == nil || r.lowerBound < earliestRange!.lowerBound {
+                            earliestRange = r
+                        }
+                    }
+                }
+                if let rangeToReplace = earliestRange {
+                    reconstructed.replaceSubrange(rangeToReplace, with: argString)
+                }
+            }
+            return reconstructed
+        }
+
+        return rawKey
+    }
+
+    static func translateKey(_ key: LocalizedStringKey) -> String {
+        _ = LocalizationManager.shared
+        let extracted = extractString(from: key)
+        guard !extracted.isEmpty else { return "" }
+        return LocalizationManager.shared.translate(extracted)
+    }
+
+    static func createTranslatedMarkdownOrVerbatimText(_ rawString: String) -> Text {
+        let translated = LocalizationManager.shared.translate(rawString)
+        // Bảo toàn định dạng in đậm Markdown (**...**) nếu có trong chuỗi hướng dẫn
+        if translated.contains("**"),
+           let attributed = try? AttributedString(markdown: translated, options: AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)) {
+            return Text(attributed)
+        }
+        return Text(verbatim: translated)
+    }
+}
+
 public extension Text {
-    /// Tự động dịch mọi biến `String` hoặc `Substring` truyền vào `Text(variable)` trong SwiftUI
-    /// (Bao gồm `UserCustomizationsView`, `CertificatesView`, `SideJITServerConfigView`, `AnisetteDataView`)
-    @_disfavoredOverload
+    /// Bắt 100% `Text("Chuỗi tĩnh")` hoặc `Text("Chuỗi có \(biến)")` trong mọi View SwiftUI
+    /// (UserCustomizationsView, AnisetteDataView, CertificatesView, SideJITServerConfigView...)
+    init(
+        _ key: LocalizedStringKey,
+        tableName: String? = nil,
+        bundle: Bundle? = nil,
+        comment: StaticString? = nil
+    ) {
+        let extracted = SwiftUILocalizedKeyExtractor.extractString(from: key)
+        if !extracted.isEmpty {
+            self = SwiftUILocalizedKeyExtractor.createTranslatedMarkdownOrVerbatimText(extracted)
+        } else {
+            self.init(verbatim: "")
+        }
+    }
+
+    /// Bắt 100% `Text(biến_String)` trong mọi View SwiftUI
     init<S>(_ content: S) where S: StringProtocol {
         _ = LocalizationManager.shared
         let raw = String(content)
-        let translated = LocalizationManager.shared.translate(raw)
-        self.init(LocalizedStringKey(translated), tableName: nil, bundle: .main, comment: nil)
+        self = SwiftUILocalizedKeyExtractor.createTranslatedMarkdownOrVerbatimText(raw)
+    }
+}
+
+public extension SwiftUI.Button where Label == Text {
+    /// Bắt `Button("Tiêu đề") { ... }`
+    init(_ titleKey: LocalizedStringKey, action: @escaping () -> Void) {
+        let translated = SwiftUILocalizedKeyExtractor.translateKey(titleKey)
+        self.init(action: action) {
+            Text(verbatim: translated)
+        }
+    }
+
+    /// Bắt `Button(biến_String) { ... }`
+    init<S>(_ title: S, action: @escaping () -> Void) where S: StringProtocol {
+        let translated = LocalizationManager.shared.translate(String(title))
+        self.init(action: action) {
+            Text(verbatim: translated)
+        }
+    }
+
+    /// Bắt `Button("Tiêu đề", role: .destructive / .cancel) { ... }`
+    @available(iOS 15.0, tvOS 15.0, *)
+    init(_ titleKey: LocalizedStringKey, role: ButtonRole?, action: @escaping () -> Void) {
+        let translated = SwiftUILocalizedKeyExtractor.translateKey(titleKey)
+        self.init(role: role, action: action) {
+            Text(verbatim: translated)
+        }
+    }
+
+    /// Bắt `Button(biến_String, role: .destructive / .cancel) { ... }`
+    @available(iOS 15.0, tvOS 15.0, *)
+    init<S>(_ title: S, role: ButtonRole?, action: @escaping () -> Void) where S: StringProtocol {
+        let translated = LocalizationManager.shared.translate(String(title))
+        self.init(role: role, action: action) {
+            Text(verbatim: translated)
+        }
     }
 }
 
 public extension Label where Title == Text, Icon == Image {
-    /// Tự động dịch mọi biến `String` truyền vào `Label(title, systemImage: ...)` trong SwiftUI
-    @_disfavoredOverload
+    /// Bắt `Label("Tiêu đề", systemImage: "...")`
+    init(_ titleKey: LocalizedStringKey, systemImage name: String) {
+        let translated = SwiftUILocalizedKeyExtractor.translateKey(titleKey)
+        self.init {
+            Text(verbatim: translated)
+        } icon: {
+            Image(systemName: name)
+        }
+    }
+
+    /// Bắt `Label(biến_String, systemImage: "...")`
     init<S>(_ title: S, systemImage name: String) where S: StringProtocol {
-        _ = LocalizationManager.shared
-        let raw = String(title)
-        let translated = LocalizationManager.shared.translate(raw)
-        self.init(LocalizedStringKey(translated), systemImage: name)
+        let translated = LocalizationManager.shared.translate(String(title))
+        self.init {
+            Text(verbatim: translated)
+        } icon: {
+            Image(systemName: name)
+        }
+    }
+}
+
+public extension Toggle where Label == Text {
+    /// Bắt `Toggle("Tiêu đề", isOn: $binding)`
+    init(_ titleKey: LocalizedStringKey, isOn: Binding<Bool>) {
+        let translated = SwiftUILocalizedKeyExtractor.translateKey(titleKey)
+        self.init(isOn: isOn) {
+            Text(verbatim: translated)
+        }
+    }
+
+    /// Bắt `Toggle(biến_String, isOn: $binding)`
+    init<S>(_ title: S, isOn: Binding<Bool>) where S: StringProtocol {
+        let translated = LocalizationManager.shared.translate(String(title))
+        self.init(isOn: isOn) {
+            Text(verbatim: translated)
+        }
+    }
+}
+
+public extension TextField where Label == Text {
+    /// Bắt `TextField("Placeholder", text: $binding)`
+    init(_ titleKey: LocalizedStringKey, text: Binding<String>) {
+        let translated = SwiftUILocalizedKeyExtractor.translateKey(titleKey)
+        self.init(text: text) {
+            Text(verbatim: translated)
+        }
+    }
+
+    /// Bắt `TextField(biến_String, text: $binding)`
+    init<S>(_ title: S, text: Binding<String>) where S: StringProtocol {
+        let translated = LocalizationManager.shared.translate(String(title))
+        self.init(text: text) {
+            Text(verbatim: translated)
+        }
+    }
+}
+
+public extension SecureField where Label == Text {
+    /// Bắt `SecureField("Placeholder", text: $binding)`
+    init(_ titleKey: LocalizedStringKey, text: Binding<String>) {
+        let translated = SwiftUILocalizedKeyExtractor.translateKey(titleKey)
+        self.init(text: text) {
+            Text(verbatim: translated)
+        }
+    }
+
+    /// Bắt `SecureField(biến_String, text: $binding)`
+    init<S>(_ title: S, text: Binding<String>) where S: StringProtocol {
+        let translated = LocalizationManager.shared.translate(String(title))
+        self.init(text: text) {
+            Text(verbatim: translated)
+        }
+    }
+}
+
+public extension View {
+    /// Bắt `.navigationTitle("Tiêu đề")` trong SwiftUI
+    func navigationTitle(_ titleKey: LocalizedStringKey) -> some View {
+        let translated = SwiftUILocalizedKeyExtractor.translateKey(titleKey)
+        return self.navigationTitle(Text(verbatim: translated))
+    }
+
+    /// Bắt `.navigationTitle(biến_String)` trong SwiftUI
+    func navigationTitle<S>(_ title: S) -> some View where S: StringProtocol {
+        let translated = LocalizationManager.shared.translate(String(title))
+        return self.navigationTitle(Text(verbatim: translated))
+    }
+
+    /// Bắt `.alert("Tiêu đề", isPresented: $binding) { ... } message: { ... }`
+    @available(iOS 15.0, tvOS 15.0, *)
+    func alert<A: View, M: View>(
+        _ titleKey: LocalizedStringKey,
+        isPresented: Binding<Bool>,
+        @ViewBuilder actions: () -> A,
+        @ViewBuilder message: () -> M
+    ) -> some View {
+        let translated = SwiftUILocalizedKeyExtractor.translateKey(titleKey)
+        return self.alert(Text(verbatim: translated), isPresented: isPresented, actions: actions, message: message)
+    }
+
+    /// Bắt `.alert(biến_String, isPresented: $binding) { ... } message: { ... }`
+    @available(iOS 15.0, tvOS 15.0, *)
+    func alert<S: StringProtocol, A: View, M: View>(
+        _ title: S,
+        isPresented: Binding<Bool>,
+        @ViewBuilder actions: () -> A,
+        @ViewBuilder message: () -> M
+    ) -> some View {
+        let translated = LocalizationManager.shared.translate(String(title))
+        return self.alert(Text(verbatim: translated), isPresented: isPresented, actions: actions, message: message)
+    }
+
+    /// Bắt `.alert("Tiêu đề", isPresented: $binding) { ... }` (không có message)
+    @available(iOS 15.0, tvOS 15.0, *)
+    func alert<A: View>(
+        _ titleKey: LocalizedStringKey,
+        isPresented: Binding<Bool>,
+        @ViewBuilder actions: () -> A
+    ) -> some View {
+        let translated = SwiftUILocalizedKeyExtractor.translateKey(titleKey)
+        return self.alert(Text(verbatim: translated), isPresented: isPresented, actions: actions)
+    }
+
+    /// Bắt `.alert(biến_String, isPresented: $binding) { ... }` (không có message)
+    @available(iOS 15.0, tvOS 15.0, *)
+    func alert<S: StringProtocol, A: View>(
+        _ title: S,
+        isPresented: Binding<Bool>,
+        @ViewBuilder actions: () -> A
+    ) -> some View {
+        let translated = LocalizationManager.shared.translate(String(title))
+        return self.alert(Text(verbatim: translated), isPresented: isPresented, actions: actions)
+    }
+
+    /// Bắt `.accessibilityLabel("Nhãn trợ năng")`
+    func accessibilityLabel(_ labelKey: LocalizedStringKey) -> ModifiedContent<Self, AccessibilityAttachmentModifier> {
+        let translated = SwiftUILocalizedKeyExtractor.translateKey(labelKey)
+        return self.accessibilityLabel(Text(verbatim: translated))
+    }
+
+    /// Bắt `.accessibilityLabel(biến_String)`
+    func accessibilityLabel<S>(_ label: S) -> ModifiedContent<Self, AccessibilityAttachmentModifier> where S: StringProtocol {
+        let translated = LocalizationManager.shared.translate(String(title: label))
+        return self.accessibilityLabel(Text(verbatim: translated))
+    }
+}
+
+private extension String {
+    init<S: StringProtocol>(title: S) {
+        self = String(title)
     }
 }
 
@@ -1587,6 +1922,7 @@ final class AppAutoLocalizer: @unchecked Sendable {
     fileprivate static var originalButtonConfigSubtitleKey: UInt8 = 0
     fileprivate static var originalAlertTitleKey: UInt8 = 0
     fileprivate static var originalAlertMessageKey: UInt8 = 0
+    fileprivate static var originalAlertActionTitleKey: UInt8 = 0
 
     private init() {}
 
@@ -1729,6 +2065,15 @@ final class AppAutoLocalizer: @unchecked Sendable {
             let translated = LocalizationManager.shared.translate(base)
             if alert.message != translated {
                 performInternal { alert.message = translated }
+            }
+        }
+        for action in alert.actions {
+            if let actionTitle = action.title, !actionTitle.isEmpty {
+                let base = captureOrResolveBaseText(for: action, key: &Self.originalAlertActionTitleKey, incoming: actionTitle)
+                let translated = LocalizationManager.shared.translate(base)
+                if actionTitle != translated {
+                    action.setValue(translated, forKey: "title")
+                }
             }
         }
         if alert.isViewLoaded {

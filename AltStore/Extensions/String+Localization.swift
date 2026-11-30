@@ -1,3 +1,4 @@
+
 //
 //  String+Localization.swift
 //  AltStore
@@ -206,7 +207,7 @@ private enum LocalizationCatalog {
         ("Cách 1: Dùng idevice_pair (Khuyên dùng chính thức)", "Method 1: Using idevice_pair (Officially Recommended)", "方法 1：使用 idevice_pair（官方推荐）"),
         ("• Tải và mở ứng dụng **idevice_pair** (Windows / macOS / Linux), chọn iPhone của bạn ở menu trên cùng.\n• Giữ màn hình iPhone mở khóa ở Màn hình chính ➔ nhấn nút **Generate** để tạo tệp.\n• **Nạp tự động:** Ở mục **App Management** bên dưới, nhấn nút **Install** cạnh **SideStore** (hoặc **LiveContainer**) để chép thẳng tệp Pairing vào ứng dụng.\n• **Lưu tệp dự phòng:** Nhấn **Export** để lưu tệp `.mobiledevicepairing` ra máy tính, gửi sang iPhone (qua AirDrop / Zalo / iCloud Drive) ➔ **Lưu vào Tệp** ➔ nhấn nút **“Nhập tệp Pairing”** bên dưới.", "• Download and open **idevice_pair** (Windows / macOS / Linux) and select your iPhone from the top menu.\n• Keep your iPhone unlocked on the Home Screen ➔ click **Generate** to create the file.\n• **Auto-Install:** Under **App Management**, click **Install** next to **SideStore** (or **LiveContainer**) to copy the Pairing file directly into the app.\n• **Backup File:** Click **Export** to save the `.mobiledevicepairing` file, send it to your iPhone (via AirDrop / iCloud Drive) ➔ **Save to Files** ➔ tap **“Import Pairing File”** below.", "• 下载并打开 **idevice_pair**（支持 Windows / macOS / Linux），在顶部菜单选择您的 iPhone。\n• 保持 iPhone 解锁并停留在主屏幕 ➔ 点击 **Generate** 生成文件。\n• **自动导入：** 在下方的 **App Management** 区域，点击 **SideStore**（或 **LiveContainer**）旁边的 **Install**，将配对文件直接写入应用。\n• **保存备份：** 点击 **Export** 将 `.mobiledevicepairing` 保存到电脑，发送至 iPhone（通过 AirDrop / 微信 / iCloud Drive）➔ **存储到“文件”** ➔ 点击下方的 **“导入配对文件”** 按钮。"),
         ("Cách 2: Dùng iloader (Tự động cài đặt & nạp Pairing)", "Method 2: Using iloader (Auto-install & import Pairing)", "方法 2：使用 iloader（自动安装与导入配对文件）"),
-        ("• Tải và mở công cụ **iloader** trên máy tính, kết nối cáp với iPhone đã nhấn **Tin cậy (Trust)**.\n• Chọn mục **Manage / Install Pairing File** trong giao diện **iloader**, công cụ sẽ tự động tạo và chép thẳng tệp Pairing vào thư mục của **SideStore / LiveContainer** mà không cần thao tác thủ công.", "• Download and open **iloader** on your computer and connect your **Trusted** iPhone via USB.\n• Select **Manage / Install Pairing File** inside **iloader**; the tool will automatically generate and place the Pairing file directly into **SideStore / LiveContainer** with no manual steps required.", "• 在电脑上下载并打开 **iloader** 工具，通过 USB 连接已点击 **信任 (Trust)** 的 iPhone。\n• 在 **iloader** 界面中选择 **Manage / Install Pairing File**，工具会自动生成配对文件并直接复制到 **SideStore / LiveContainer** 目录中，无需手动操作。"),
+        ("• Tải và mở công cụ **iloader** trên máy tính, kết nối cáp với iPhone đã nhấn **Tin cậy (Trust)**.\n• Chọn mục **Manage / Install Pairing File** trong giao diện **iloader**, công cụ sẽ tự động tạo và chép thẳng tệp Pairing vào thư mục của **SideStore / LiveContainer** mà không cần thao tác thủ công.", "• Download and open **iloader** on your computer and connect your **Trusted** iPhone via USB.\n• Select **Manage / Install Pairing File** inside **iloader}$; the tool will automatically generate and place the Pairing file directly into **SideStore / LiveContainer** with no manual steps required.".replacingOccurrences(of: "**iloader}$", with: "**iloader**"), "• 在电脑上下载并打开 **iloader** 工具，通过 USB 连接已点击 **信任 (Trust)** 的 iPhone。\n• 在 **iloader** 界面中选择 **Manage / Install Pairing File**，工具会自动生成配对文件并直接复制到 **SideStore / LiveContainer** 目录中，无需手动操作。"),
         ("Cách 3: Dùng jitterbugpair (Công cụ dòng lệnh CLI)", "Method 3: Using jitterbugpair (Command-Line Tool)", "方法 3：使用 jitterbugpair（命令行工具 CLI）"),
         ("• Tải và giải nén **jitterbugpair** (Windows / macOS / Linux).\n• Mở khóa màn hình iPhone ➔ chạy **`jitterbugpair.exe`** (Windows) hoặc mở Terminal chạy **`./jitterbugpair`** (macOS/Linux).\n• Công cụ sẽ xuất ra tệp **`<UDID>.mobiledevicepairing`** nằm cùng thư mục. Hãy gửi tệp đó sang iPhone ➔ chọn **Lưu vào Tệp (Save to Files)** ➔ nhấn nút **“Nhập tệp Pairing”** bên dưới.", "• Download and extract **jitterbugpair** (Windows / macOS / Linux).\n• Unlock your iPhone screen ➔ run **`jitterbugpair.exe`** (Windows) or run **`./jitterbugpair`** in Terminal (macOS/Linux).\n• It will output **`<UDID>.mobiledevicepairing`** in the same folder. Send that file to your iPhone ➔ **Save to Files** ➔ tap **“Import Pairing File”** below.", "• 下载并解压 **jitterbugpair**（Windows / macOS / Linux）。\n• 解锁 iPhone 屏幕 ➔ 运行 **`jitterbugpair.exe`**（Windows）或在终端运行 **`./jitterbugpair`**（macOS/Linux）。\n• 工具会在同级目录输出 **`<UDID>.mobiledevicepairing`** 文件。将该文件发送到 iPhone ➔ 选择 **存储到“文件” (Save to Files)** ➔ 点击下方的 **“导入配对文件”** 按钮。"),
         ("Nhập tệp Pairing (Từ ứng dụng Tệp)", "Import Pairing File (From Files App)", "导入配对文件（从“文件”应用）"),
@@ -1058,13 +1059,24 @@ private enum LocalizationCatalog {
     ]
 
     private static let allTriples: [Triple] = {
-        part1_commonAndSettings +
-        part2_pairingAndGeneral +
-        part3_systemDoctorAndCustomizations +
-        part4_refreshSideJITNewsAndPipeline +
-        part5_installedAppsAndBrowse +
-        part6_anisetteCertsAndErrorLogs +
-        rawFragments
+        var result = [Triple]()
+        result.reserveCapacity(
+            part1_commonAndSettings.count +
+            part2_pairingAndGeneral.count +
+            part3_systemDoctorAndCustomizations.count +
+            part4_refreshSideJITNewsAndPipeline.count +
+            part5_installedAppsAndBrowse.count +
+            part6_anisetteCertsAndErrorLogs.count +
+            rawFragments.count
+        )
+        result.append(contentsOf: part1_commonAndSettings)
+        result.append(contentsOf: part2_pairingAndGeneral)
+        result.append(contentsOf: part3_systemDoctorAndCustomizations)
+        result.append(contentsOf: part4_refreshSideJITNewsAndPipeline)
+        result.append(contentsOf: part5_installedAppsAndBrowse)
+        result.append(contentsOf: part6_anisetteCertsAndErrorLogs)
+        result.append(contentsOf: rawFragments)
+        return result
     }()
 
     static let viToEnExact: [String: String] = {
@@ -1129,7 +1141,7 @@ private enum LocalizationCatalog {
     static let sortedEnFragments: [Triple] = {
         var seen = Set<String>()
         var list = [Triple]()
-        for item in rawFragments where !item.vi.isEmpty && !item.en.isEmpty && !$0.zh.isEmpty {
+        for item in rawFragments where !item.vi.isEmpty && !item.en.isEmpty && !item.zh.isEmpty {
             if seen.insert(item.en).inserted {
                 list.append(item)
             }
@@ -1493,7 +1505,7 @@ private enum SwiftUILocalizedKeyExtractor {
 
     static func createTranslatedMarkdownOrVerbatimText(_ rawString: String) -> Text {
         let translated = LocalizationManager.shared.translate(rawString)
-        if translated.contains("**") {
+        if #available(iOS 15.0, tvOS 15.0, *), translated.contains("**") {
             let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
             if let attributed = try? AttributedString(markdown: translated, options: options) {
                 return Text(attributed)
@@ -1513,7 +1525,7 @@ public struct ReactiveLocalizedTextView: SwiftUI.View {
 
     public var body: some SwiftUI.View {
         let _ = manager.currentLanguage
-        SwiftUILocalizedKeyExtractor.createTranslatedMarkdownOrVerbatimText(rawSource)
+        return SwiftUILocalizedKeyExtractor.createTranslatedMarkdownOrVerbatimText(rawSource)
     }
 }
 
@@ -1521,6 +1533,7 @@ private struct SwiftUILanguageObserverModifier: SwiftUI.ViewModifier {
     let recreateSubtree: Bool
     @ObservedObject private var manager = LocalizationManager.shared
 
+    @SwiftUI.ViewBuilder
     func body(content: Content) -> some SwiftUI.View {
         if recreateSubtree {
             content
@@ -1667,6 +1680,12 @@ final class AppAutoLocalizer: @unchecked Sendable {
         refreshAllOpenWindows(forceReloadDataLists: false)
     }
 
+    private func isSettingsViewController(_ responder: UIResponder?) -> Bool {
+        guard let responder = responder else { return false }
+        let clsName = NSStringFromClass(type(of: responder))
+        return clsName == "SettingsViewController" || clsName.hasSuffix(".SettingsViewController")
+    }
+
     fileprivate func isLocalizableLeafView(_ view: UIView) -> Bool {
         view is UILabel ||
         view is UIButton ||
@@ -1757,7 +1776,7 @@ final class AppAutoLocalizer: @unchecked Sendable {
             localizeAlertController(alert)
         }
 
-        if vc is SettingsViewController {
+        if isSettingsViewController(vc) {
             return
         }
 
@@ -1914,7 +1933,7 @@ final class AppAutoLocalizer: @unchecked Sendable {
         skipSettingsCustomTable: Bool,
         forceReloadDataLists: Bool
     ) {
-        if skipSettingsCustomTable, view.next is SettingsViewController {
+        if skipSettingsCustomTable, isSettingsViewController(view.next) {
             return
         }
         if shouldIgnoreView(view) {
@@ -1959,7 +1978,7 @@ final class AppAutoLocalizer: @unchecked Sendable {
     private func belongsToSettingsViewController(_ view: UIView) -> Bool {
         var responder: UIResponder? = view.next
         while let current = responder {
-            if current is SettingsViewController { return true }
+            if isSettingsViewController(current) { return true }
             responder = current.next
         }
         return false

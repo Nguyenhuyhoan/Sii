@@ -122,7 +122,6 @@ private enum LocalizationCatalog {
         ("Quản lý máy chủ Anisette, tệp Pairing & thiết bị ghép nối, cấu hình chứng chỉ, tùy chỉnh giao diện và dọn dẹp bộ nhớ đệm để tối ưu hóa hiệu suất hoạt động của SideStore.", "Manage Anisette servers, Pairing files & paired devices, certificates, UI customizations, and clear cache to optimize SideStore performance."),
 
         // --- Chân trang Tri ân & Phiên bản ---
-        ("❤️ LỜI CẢMƠN & TRI ÂN", "❤️ SPECIAL THANKS & CREDITS"),
         ("❤️ LỜI CẢM ƠN & TRI ÂN", "❤️ SPECIAL THANKS & CREDITS"),
         (
             """
@@ -1696,6 +1695,22 @@ private enum SwiftUILocalizedKeyExtractor {
     }
 }
 
+/// View trung gian tự động lắng nghe `LocalizationManager.shared.currentLanguage` để mọi nút/nhãn/ô nhập SwiftUI
+/// tự động đổi ngôn ngữ tức thì ngay cả khi màn hình cha không khai báo `@ObservedObject`.
+private struct ReactiveLocalizedTextView: View {
+    let rawSource: String
+    @ObservedObject private var manager = LocalizationManager.shared
+
+    init(_ rawSource: String) {
+        self.rawSource = rawSource
+    }
+
+    var body: some View {
+        let _ = manager.currentLanguage
+        SwiftUILocalizedKeyExtractor.createTranslatedMarkdownOrVerbatimText(rawSource)
+    }
+}
+
 public extension Text {
     /// Bắt 100% `Text("Chuỗi tĩnh")` hoặc `Text("Chuỗi có \(biến)")` trong mọi View SwiftUI
     init(
@@ -1704,7 +1719,6 @@ public extension Text {
         bundle: Bundle? = nil,
         comment: StaticString? = nil
     ) {
-        _ = LocalizationManager.shared
         let extracted = SwiftUILocalizedKeyExtractor.extractString(from: key)
         if !extracted.isEmpty {
             self = SwiftUILocalizedKeyExtractor.createTranslatedMarkdownOrVerbatimText(extracted)
@@ -1833,35 +1847,7 @@ public extension SecureField where Label == Text {
     }
 }
 
-public extension Picker where Label == Text {
-    /// Bắt `Picker("Tiêu đề", selection: $binding) { ... }`
-    init(_ titleKey: LocalizedStringKey, selection: Binding<SelectionValue>, @ViewBuilder content: () -> Content) {
-        let translated = SwiftUILocalizedKeyExtractor.translateKey(titleKey)
-        self.init(selection: selection, content: content) {
-            Text(verbatim: translated)
-        }
-    }
-
-    /// Bắt `Picker(biến_String, selection: $binding) { ... }`
-    init<S>(_ title: S, selection: Binding<SelectionValue>, @ViewBuilder content: () -> Content) where S: StringProtocol {
-        let translated = LocalizationManager.shared.translate(String(title))
-        self.init(selection: selection, content: content) {
-            Text(verbatim: translated)
-        }
-    }
-}
-
 // MARK: - 🔄 ĐỘNG CƠ TỰ ĐỘNG ĐỒNG BỘ TOÀN BỘ UIKIT (100% ZERO-TOUCH, BAO GỒM CẢ CÁC TAB ẨN)
-private final class NotificationTokenBox {
-    let token: NSObjectProtocol
-    init(_ token: NSObjectProtocol) {
-        self.token = token
-    }
-    deinit {
-        NotificationCenter.default.removeObserver(token)
-    }
-}
-
 final class AppAutoLocalizer: @unchecked Sendable {
     static let shared = AppAutoLocalizer()
 
@@ -2566,9 +2552,6 @@ private enum UIKitSwizzleEngine {
         swizzle(UILabel.self, #selector(setter: UILabel.attributedText), #selector(UILabel.sidestore_setAttributedText(_:)))
         swizzle(UIButton.self, #selector(UIButton.setTitle(_:for:)), #selector(UIButton.sidestore_setTitle(_:for:)))
         swizzle(UIButton.self, #selector(UIButton.setAttributedTitle(_:for:)), #selector(UIButton.sidestore_setAttributedTitle(_:for:)))
-        if #available(iOS 15.0, tvOS 15.0, *) {
-            swizzle(UIButton.self, #selector(setter: UIButton.configuration), #selector(UIButton.sidestore_setConfiguration(_:)))
-        }
         swizzle(UIView.self, #selector(UIView.didMoveToWindow), #selector(UIView.sidestore_loc_didMoveToWindow))
         swizzle(UIBarItem.self, #selector(setter: UIBarItem.title), #selector(UIBarItem.sidestore_setBarTitle(_:)))
         swizzle(UINavigationItem.self, #selector(setter: UINavigationItem.title), #selector(UINavigationItem.sidestore_setNavTitle(_:)))
@@ -2630,9 +2613,7 @@ private extension UILabel {
             incoming: raw
         )
         let translated = LocalizationManager.shared.translate(base)
-        AppAutoLocalizer.shared.performInternal {
-            self.sidestore_setText(translated)
-        }
+        self.sidestore_setText(translated)
     }
 
     @objc func sidestore_setAttributedText(_ newAttr: NSAttributedString?) {
@@ -2647,9 +2628,7 @@ private extension UILabel {
         if attr.string.contains("\u{FFFC}") {
             let baseAttr = AppAutoLocalizer.shared.captureOrResolveBaseAttributedText(for: self, incoming: attr)
             let translatedAttr = AppAutoLocalizer.shared.translateAttributedStringPreservingAttachments(baseAttr)
-            AppAutoLocalizer.shared.performInternal {
-                self.sidestore_setAttributedText(translatedAttr)
-            }
+            self.sidestore_setAttributedText(translatedAttr)
             return
         }
 
@@ -2659,9 +2638,7 @@ private extension UILabel {
             incoming: attr.string
         )
         let translatedAttr = AppAutoLocalizer.shared.translateAttributedStringPreservingStyle(attr, forcedBaseString: base)
-        AppAutoLocalizer.shared.performInternal {
-            self.sidestore_setAttributedText(translatedAttr)
-        }
+        self.sidestore_setAttributedText(translatedAttr)
     }
 }
 
@@ -2677,9 +2654,7 @@ private extension UIButton {
 
         let base = AppAutoLocalizer.shared.captureOrResolveButtonTitle(for: self, state: state, incoming: raw)
         let translated = LocalizationManager.shared.translate(base)
-        AppAutoLocalizer.shared.performInternal {
-            self.sidestore_setTitle(translated, for: state)
-        }
+        self.sidestore_setTitle(translated, for: state)
     }
 
     @objc func sidestore_setAttributedTitle(_ title: NSAttributedString?, for state: UIControl.State) {
@@ -2698,41 +2673,7 @@ private extension UIButton {
         } else {
             translatedAttr = AppAutoLocalizer.shared.translateAttributedStringPreservingStyle(baseAttr, forcedBaseString: baseAttr.string)
         }
-        AppAutoLocalizer.shared.performInternal {
-            self.sidestore_setAttributedTitle(translatedAttr, for: state)
-        }
-    }
-
-    @available(iOS 15.0, tvOS 15.0, *)
-    @objc func sidestore_setConfiguration(_ newConfig: UIButton.Configuration?) {
-        guard Thread.isMainThread,
-              !AppAutoLocalizer.shared.isPerformingInternalSetter,
-              var config = newConfig,
-              !AppAutoLocalizer.shared.shouldIgnoreView(self) else {
-            self.sidestore_setConfiguration(newConfig)
-            return
-        }
-
-        if let title = config.title, !title.isEmpty {
-            let baseTitle = AppAutoLocalizer.shared.captureOrResolveBaseText(
-                for: self,
-                key: &AppAutoLocalizer.originalButtonConfigTitleKey,
-                incoming: title
-            )
-            config.title = LocalizationManager.shared.translate(baseTitle)
-        }
-        if let subtitle = config.subtitle, !subtitle.isEmpty {
-            let baseSub = AppAutoLocalizer.shared.captureOrResolveBaseText(
-                for: self,
-                key: &AppAutoLocalizer.originalButtonConfigSubtitleKey,
-                incoming: subtitle
-            )
-            config.subtitle = LocalizationManager.shared.translate(baseSub)
-        }
-
-        AppAutoLocalizer.shared.performInternal {
-            self.sidestore_setConfiguration(config)
-        }
+        self.sidestore_setAttributedTitle(translatedAttr, for: state)
     }
 }
 
@@ -2751,9 +2692,7 @@ private extension UIBarItem {
             incoming: raw
         )
         let translated = LocalizationManager.shared.translate(base)
-        AppAutoLocalizer.shared.performInternal {
-            self.sidestore_setBarTitle(translated)
-        }
+        self.sidestore_setBarTitle(translated)
     }
 }
 
@@ -2772,9 +2711,7 @@ private extension UINavigationItem {
             incoming: raw
         )
         let translated = LocalizationManager.shared.translate(base)
-        AppAutoLocalizer.shared.performInternal {
-            self.sidestore_setNavTitle(translated)
-        }
+        self.sidestore_setNavTitle(translated)
     }
 }
 
@@ -2793,9 +2730,7 @@ private extension UITextField {
             incoming: raw
         )
         let translated = LocalizationManager.shared.translate(base)
-        AppAutoLocalizer.shared.performInternal {
-            self.sidestore_setPlaceholder(translated)
-        }
+        self.sidestore_setPlaceholder(translated)
     }
 }
 
@@ -2814,9 +2749,7 @@ private extension UISearchBar {
             incoming: raw
         )
         let translated = LocalizationManager.shared.translate(base)
-        AppAutoLocalizer.shared.performInternal {
-            self.sidestore_setSearchPlaceholder(translated)
-        }
+        self.sidestore_setSearchPlaceholder(translated)
     }
 }
 
@@ -2837,8 +2770,7 @@ private extension UIViewController {
                 guard let self = self else { return }
                 AppAutoLocalizer.shared.localizeViewController(self, forceReloadDataLists: true)
             }
-            let box = NotificationTokenBox(token)
-            objc_setAssociatedObject(self, &Self.languageObserverKey, box, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+            objc_setAssociatedObject(self, &Self.languageObserverKey, token, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
         }
 
         AppAutoLocalizer.shared.localizeViewController(self, forceReloadDataLists: false)

@@ -1,3 +1,4 @@
+
 //
 //  DatabaseManager.swift
 //  AltStore
@@ -225,26 +226,56 @@ public class DatabaseManager: @unchecked Sendable
                 installedApp.appExtensions = installedExtensions
             }
             
-            // Chỉ copy và băm bộ cài đúng 1 lần duy nhất nếu chưa từng có fingerprint hoặc vừa cập nhật phiên bản mới:
-            if installedApp.appBundleFingerprint == nil || installedApp.version != localAppBundle.version {
+            let targetAppBundleURL = installedApp.fileURL
+            let isMissingStagedBundle = !FileManager.default.fileExists(atPath: targetAppBundleURL.path)
+            let isVersionChanged = (installedApp.version != localAppBundle.version) || (installedApp.buildVersion != localAppBundle.buildVersion)
+            
+            // Đồng bộ gói .app chuẩn vào kho lưu trữ (installedApp.fileURL) và tính fingerprint ngay từ lần mở đầu tiên
+            // hoặc khi cập nhật phiên bản mới từ bên ngoài, giúp hiện Icon ngay lập tức và Refresh không bị lỗi targetAppBundle is nil:
+            if isMissingStagedBundle || installedApp.appBundleFingerprint == nil || isVersionChanged {
                 let bundleURL = Bundle.Info.activeBundleURL
                 let altstoreAppID = StoreApp.altstoreAppID
+                let localBundleID = localAppBundle.bundleIdentifier
                 let extensionBundleIDMap = installedExtensions.reduce(into: [String: String]()) { dict, ext in
                     dict[ext.resignedBundleIdentifier] = ext.bundleIdentifier
                 }
                 
-                FileManager.default.prepareTemporaryURL { temporaryFileURL in
-                    do {
-                        try FileManager.default.copyItem(at: bundleURL, to: temporaryFileURL)
-                        guard let tempAppBundle = ALTApplication(fileURL: temporaryFileURL) else { throw ALTError(.invalidApp) }
-                        try tempAppBundle.updateInfoPlist(with: [kCFBundleIdentifierKey as String: altstoreAppID])
-                        for appExtension in tempAppBundle.appExtensions {
-                            guard let originalBundleID = extensionBundleIDMap[appExtension.bundleIdentifier] else { throw ALTError(.invalidApp) }
-                            try appExtension.updateInfoPlist(with: [kCFBundleIdentifierKey as String: originalBundleID])
-                        }
-                        let (signature, _) = try CacheAppOperation.cachePayload(for: temporaryFileURL)
+                let tempDirectoryURL = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+                let tempAppBundleURL = tempDirectoryURL.appendingPathComponent("App.app", isDirectory: true)
+                defer {
+                    try? FileManager.default.removeItem(at: tempDirectoryURL)
+                }
+                
+                do {
+                    try FileManager.default.createDirectory(at: tempDirectoryURL, withIntermediateDirectories: true)
+                    try FileManager.default.copyItem(at: bundleURL, to: tempAppBundleURL)
+                    self.ensureOwnerWritePermissions(at: tempAppBundleURL)
+                    
+                    guard let tempAppBundle = ALTApplication(fileURL: tempAppBundleURL) else {
+                        throw ALTError(.invalidApp)
+                    }
+                    
+                    try tempAppBundle.updateInfoPlist(with: [kCFBundleIdentifierKey as String: altstoreAppID])
+                    for appExtension in tempAppBundle.appExtensions {
+                        let originalBundleID = extensionBundleIDMap[appExtension.bundleIdentifier]
+                            ?? appExtension.bundleIdentifier.replacingOccurrences(of: localBundleID, with: altstoreAppID)
+                        try appExtension.updateInfoPlist(with: [kCFBundleIdentifierKey as String: originalBundleID])
+                    }
+                    
+                    // Đặt gói .app đã khôi phục Bundle ID gốc vào đúng installedApp.fileURL cho loadIcon() và PipelineRunner (Refresh)
+                    let parentDirectoryURL = targetAppBundleURL.deletingLastPathComponent()
+                    try FileManager.default.createDirectory(at: parentDirectoryURL, withIntermediateDirectories: true)
+                    if FileManager.default.fileExists(atPath: targetAppBundleURL.path) {
+                        try FileManager.default.removeItem(at: targetAppBundleURL)
+                    }
+                    try FileManager.default.copyItem(at: tempAppBundleURL, to: targetAppBundleURL)
+                    
+                    // Tính fingerprint từ bản tạm (tách riêng try? để nếu cache lỗi cũng không làm mất installedApp.fileURL)
+                    if let (signature, _) = try? CacheAppOperation.cachePayload(for: tempAppBundleURL) {
                         installedApp.appBundleFingerprint = signature
-                    } catch {}
+                    }
+                } catch {
+                    print("[DatabaseManager] Failed to sync active app bundle to installedApp.fileURL: \(error)")
                 }
             }
                         
@@ -252,6 +283,31 @@ public class DatabaseManager: @unchecked Sendable
             
             if context.hasChanges {
                 try context.save()
+            }
+        }
+    }
+    
+    private func ensureOwnerWritePermissions(at rootURL: URL)
+    {
+        let fileManager = FileManager.default
+        if let attributes = try? fileManager.attributesOfItem(atPath: rootURL.path),
+           let permissions = attributes[.posixPermissions] as? NSNumber {
+            let mode = permissions.uint16Value
+            if (mode & 0o200) == 0 {
+                try? fileManager.setAttributes([.posixPermissions: NSNumber(value: mode | 0o200)], ofItemAtPath: rootURL.path)
+            }
+        }
+        
+        guard let enumerator = fileManager.enumerator(at: rootURL, includingPropertiesForKeys: nil, options: []) else { return }
+        for case let fileURL as URL in enumerator {
+            guard let attributes = try? fileManager.attributesOfItem(atPath: fileURL.path),
+                  let fileType = attributes[.type] as? FileAttributeType,
+                  fileType != .typeSymbolicLink,
+                  let permissions = attributes[.posixPermissions] as? NSNumber else { continue }
+            
+            let mode = permissions.uint16Value
+            if (mode & 0o200) == 0 {
+                try? fileManager.setAttributes([.posixPermissions: NSNumber(value: mode | 0o200)], ofItemAtPath: fileURL.path)
             }
         }
     }

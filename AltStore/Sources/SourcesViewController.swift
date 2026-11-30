@@ -444,7 +444,7 @@ private struct OverviewIPhone14VerticalVideoFrameView: SwiftUI.View {
                     HStack(spacing: 6) {
                         SwiftUI.Image(systemName: "hand.tap.fill")
                             .font(.system(size: 13, weight: .bold))
-                        SwiftUI.Text("Chạm để phát video hướng dẫn".loc)
+                        SwiftUI.Text(GuideParser.isVietnameseLanguage ? "Chạm để phát video hướng dẫn" : "Tap to play video guide")
                             .font(.system(size: 13.5, weight: .bold))
                     }
                     .foregroundColor(.white)
@@ -571,7 +571,7 @@ private struct OverviewVideoGuideSectionView: SwiftUI.View {
 
     var body: some SwiftUI.View {
         OverviewSkySectionCard(
-            title: "HƯỚNG DẪN VIDEO".loc,
+            title: GuideParser.isVietnameseLanguage ? "HƯỚNG DẪN VIDEO" : "VIDEO GUIDE",
             icon: "play.rectangle.fill",
             color: OverviewVideoCSSTheme.primary
         ) {
@@ -586,7 +586,9 @@ private struct OverviewVideoGuideSectionView: SwiftUI.View {
                             .foregroundColor(OverviewVideoCSSTheme.primary)
                     }
 
-                    SwiftUI.Text("Xem video hướng dẫn chi tiết bên dưới để thực hiện từng bước trực quan và chính xác nhất.".loc)
+                    SwiftUI.Text(GuideParser.isVietnameseLanguage
+                                 ? "Xem video hướng dẫn chi tiết bên dưới để thực hiện từng bước trực quan và chính xác nhất."
+                                 : "Watch the detailed video guide below to follow each step clearly and accurately.")
                         .font(.system(size: 14.5, weight: .semibold))
                         .foregroundColor(OverviewVideoCSSTheme.pureBlack)
                         .fixedSize(horizontal: false, vertical: true)
@@ -737,7 +739,7 @@ private final class SourcesFooterView: TextCollectionReusableView {
     @IBOutlet var textView: UITextView!
 }
 
-// MARK: - 📚 MÔ HÌNH DỮ LIỆU & BỘ PHÂN TÍCH HƯỚNG DẪN TỪ GITHUB (ĐA NGÔN NGỮ ANH - VIỆT)
+// MARK: - 📚 MÔ HÌNH DỮ LIỆU & BỘ PHÂN TÍCH HƯỚNG DẪN TỪ GITHUB (GIỮ NGUYÊN CHỨC NĂNG BẢN MỚI)
 private struct GuideContentBlock: Hashable {
     enum BlockType: Hashable {
         case text(String)
@@ -803,41 +805,49 @@ private struct GuideArticle: Hashable {
                 }
             }
         }
-        return "• " + "Nhấn để xem chi tiết hướng dẫn đầy đủ và hình ảnh minh họa...".loc
+        return GuideParser.isVietnameseLanguage
+            ? "• Nhấn để xem chi tiết hướng dẫn đầy đủ và hình ảnh minh họa..."
+            : "• Tap to view full detailed instructions and screenshots..."
     }
 }
 
 private enum GuideParser {
-    static let githubVietnameseGuideURL = "https://github.com/Nguyenhuyhoan/Config/blob/main/huongdan.txt"
-    static let githubEnglishGuideURL = "https://github.com/Nguyenhuyhoan/Config/blob/main/huongdanAnh.txt"
+    static let githubGuideURL_VI = "https://github.com/Nguyenhuyhoan/Config/blob/main/huongdan.txt"
+    static let githubGuideURL_EN = "https://github.com/Nguyenhuyhoan/Config/blob/main/huongdanAnh.txt"
 
-    /// Kiểm tra ngôn ngữ hiện tại của ứng dụng có phải là Tiếng Việt hay không
-    static var isAppUsingVietnamese: Bool {
-        let activeLang = LocalizationManager.shared.activeLanguage
-        let rawCode = String(describing: activeLang).lowercased()
-        let displayName = activeLang.displayName.lowercased()
-
-        if displayName.contains("việt")
-            || displayName.contains("vietnam")
-            || rawCode == "vi"
-            || rawCode.hasPrefix("vi_")
-            || rawCode.hasPrefix("vi-")
-            || rawCode.contains("vietnam") {
-            return true
+    /// Tự động phát hiện ứng dụng/thiết bị đang dùng Tiếng Việt hay Tiếng Anh
+    static var isVietnameseLanguage: Bool {
+        let customLangKeys = ["AppLanguage", "appLanguage", "selectedLanguage", "SelectedLanguage", "language", "Language", "AppleLanguage"]
+        for key in customLangKeys {
+            if let val = UserDefaults.standard.string(forKey: key)?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+               !val.isEmpty {
+                if val.hasPrefix("vi") || val.contains("viet") { return true }
+                if val.hasPrefix("en") || val.contains("eng") { return false }
+            }
         }
-        return false
+
+        if let appleLanguages = UserDefaults.standard.array(forKey: "AppleLanguages") as? [String],
+           let first = appleLanguages.first?.lowercased() {
+            return first.hasPrefix("vi")
+        }
+
+        if let preferred = Bundle.main.preferredLocalizations.first?.lowercased(), !preferred.isEmpty {
+            if preferred.hasPrefix("vi") { return true }
+            if preferred.hasPrefix("en") { return false }
+        }
+
+        let sysLang = (Locale.preferredLanguages.first ?? Locale.current.identifier).lowercased()
+        return sysLang.hasPrefix("vi")
     }
 
-    /// Trả về đường dẫn tệp hướng dẫn theo đúng ngôn ngữ ứng dụng đang dùng:
-    /// - Tiếng Việt: https://github.com/Nguyenhuyhoan/Config/blob/main/huongdan.txt
-    /// - Tất cả ngôn ngữ khác: https://github.com/Nguyenhuyhoan/Config/blob/main/huongdanAnh.txt
+    /// Trả về đúng link GitHub theo ngôn ngữ hiện tại
     static var githubGuideURL: String {
-        return isAppUsingVietnamese ? githubVietnameseGuideURL : githubEnglishGuideURL
+        return isVietnameseLanguage ? githubGuideURL_VI : githubGuideURL_EN
     }
 
-    /// Khóa lưu Cache riêng cho Tiếng Việt và các ngôn ngữ khác để chuyển ngôn ngữ hiển thị tức thì không bị lẫn dữ liệu
-    static var cacheKeyForCurrentLanguage: String {
-        return isAppUsingVietnamese ? "CachedGitHubGuidesText_vi" : "CachedGitHubGuidesText_other"
+    /// Khoá lưu Cache riêng biệt cho Tiếng Việt và Tiếng Anh để không bị lẫn nội dung
+    static var cacheKey: String {
+        return isVietnameseLanguage ? "CachedGitHubGuidesText_VI" : "CachedGitHubGuidesText_EN"
     }
 
     private enum DetectedLinkType {
@@ -1023,7 +1033,7 @@ private enum GuideParser {
         return nil
     }
 
-    /// Phân tích toàn bộ nội dung file hướng dẫn và sắp xếp số trước `TTT` từ lớn nhất đến nhỏ nhất
+    /// Phân tích toàn bộ nội dung file `huongdan.txt` / `huongdanAnh.txt` và sắp xếp số trước `TTT` từ lớn nhất đến nhỏ nhất
     static func parse(_ rawText: String) -> [GuideArticle] {
         let normalized = rawText
             .replacingOccurrences(of: "\r\n", with: "\n")
@@ -1171,8 +1181,8 @@ private final class GuidesHeroHeaderView: UIView {
     private let heroIconBadge = UIView()
     private let heroIconGradient = CAGradientLayer()
     private let heroIconView = UIImageView()
-    private let heroTitleLabel = UILabel()
-    private let heroSubtitleLabel = UILabel()
+    private let titleLabel = UILabel()
+    private let subLabel = UILabel()
 
     private let sectionIconBox = UIView()
     private let sectionIconView = UIImageView()
@@ -1180,8 +1190,7 @@ private final class GuidesHeroHeaderView: UIView {
     private let underlineView = SourcesAccentUnderlineView()
     private let countBadgeButton = UIButton(type: .system)
     private let countBadgeGradient = CAGradientLayer()
-
-    private var lastCount: Int = 0
+    private var currentCount: Int = 0
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -1254,30 +1263,30 @@ private final class GuidesHeroHeaderView: UIView {
         heroIconView.tintColor = .white
         heroIconBadge.addSubview(heroIconView)
 
-        heroTitleLabel.translatesAutoresizingMaskIntoConstraints = false
+        titleLabel.translatesAutoresizingMaskIntoConstraints = false
         if let roundedDesc = UIFont.systemFont(ofSize: 23, weight: .heavy).fontDescriptor.withDesign(.rounded) {
-            heroTitleLabel.font = UIFont(descriptor: roundedDesc, size: 23)
+            titleLabel.font = UIFont(descriptor: roundedDesc, size: 23)
         } else {
-            heroTitleLabel.font = UIFont.systemFont(ofSize: 23, weight: .heavy)
+            titleLabel.font = UIFont.systemFont(ofSize: 23, weight: .heavy)
         }
-        heroTitleLabel.textColor = SourcesCSSTheme.white
-        heroTitleLabel.textAlignment = .center
-        heroTitleLabel.layer.shadowColor = UIColor.black.cgColor
-        heroTitleLabel.layer.shadowOffset = CGSize(width: 0, height: 2)
-        heroTitleLabel.layer.shadowRadius = 4
-        heroTitleLabel.layer.shadowOpacity = 0.28
+        titleLabel.textColor = SourcesCSSTheme.white
+        titleLabel.textAlignment = .center
+        titleLabel.layer.shadowColor = UIColor.black.cgColor
+        titleLabel.layer.shadowOffset = CGSize(width: 0, height: 2)
+        titleLabel.layer.shadowRadius = 4
+        titleLabel.layer.shadowOpacity = 0.28
 
         titleStack.addArrangedSubview(heroIconBadge)
-        titleStack.addArrangedSubview(heroTitleLabel)
+        titleStack.addArrangedSubview(titleLabel)
 
-        heroSubtitleLabel.translatesAutoresizingMaskIntoConstraints = false
-        heroSubtitleLabel.font = UIFont.systemFont(ofSize: 13.5, weight: .semibold)
-        heroSubtitleLabel.textColor = SourcesCSSTheme.white.withAlphaComponent(0.96)
-        heroSubtitleLabel.textAlignment = .center
-        heroSubtitleLabel.numberOfLines = 2
+        subLabel.translatesAutoresizingMaskIntoConstraints = false
+        subLabel.font = UIFont.systemFont(ofSize: 13.5, weight: .semibold)
+        subLabel.textColor = SourcesCSSTheme.white.withAlphaComponent(0.96)
+        subLabel.textAlignment = .center
+        subLabel.numberOfLines = 2
 
         heroClipView.addSubview(titleStack)
-        heroClipView.addSubview(heroSubtitleLabel)
+        heroClipView.addSubview(subLabel)
         heroCard.addSubview(heroClipView)
 
         // 2. Tiêu đề Section + Hộp Icon + Gạch chân Gradient Xanh-Tím 38x3.5pt đồng bộ bản cũ
@@ -1346,9 +1355,9 @@ private final class GuidesHeroHeaderView: UIView {
             titleStack.centerXAnchor.constraint(equalTo: heroClipView.centerXAnchor),
             titleStack.topAnchor.constraint(equalTo: heroClipView.topAnchor, constant: 16),
 
-            heroSubtitleLabel.topAnchor.constraint(equalTo: titleStack.bottomAnchor, constant: 6),
-            heroSubtitleLabel.leadingAnchor.constraint(equalTo: heroClipView.leadingAnchor, constant: 14),
-            heroSubtitleLabel.trailingAnchor.constraint(equalTo: heroClipView.trailingAnchor, constant: -14),
+            subLabel.topAnchor.constraint(equalTo: titleStack.bottomAnchor, constant: 6),
+            subLabel.leadingAnchor.constraint(equalTo: heroClipView.leadingAnchor, constant: 14),
+            subLabel.trailingAnchor.constraint(equalTo: heroClipView.trailingAnchor, constant: -14),
 
             sectionIconBox.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 20),
             sectionIconBox.topAnchor.constraint(equalTo: heroCard.bottomAnchor, constant: 18),
@@ -1372,25 +1381,28 @@ private final class GuidesHeroHeaderView: UIView {
             countBadgeButton.heightAnchor.constraint(equalToConstant: 22)
         ])
 
-        refreshLocalization()
+        refreshLanguageTexts()
     }
 
-    func refreshLocalization() {
-        heroTitleLabel.text = "Tin tức & Sửa lỗi".loc
-        heroSubtitleLabel.text = "Cẩm nang khắc phục sự cố do cộng đồng mạng chia sẻ".loc
-        sectionTitleLabel.text = "TỔNG HỢP CÁC DANH MỤC".loc
-        updateCount(lastCount)
+    func refreshLanguageTexts() {
+        let isVI = GuideParser.isVietnameseLanguage
+        titleLabel.text = isVI ? "Tin tức & Sửa lỗi" : "News & Fixes"
+        subLabel.text = isVI ? "Cẩm nang khắc phục sự cố do cộng đồng mạng chia sẻ" : "Community-shared troubleshooting & fix handbook"
+        sectionTitleLabel.text = isVI ? "TỔNG HỢP CÁC DANH MỤC" : "ALL CATEGORIES"
+        updateCount(currentCount)
     }
 
     func updateCount(_ count: Int) {
-        lastCount = count
+        currentCount = count
+        let isVI = GuideParser.isVietnameseLanguage
         if count > 0 {
-            let text = GuideParser.isAppUsingVietnamese ? "  \(count) bài viết  " : "  \(count) articles  "
-            countBadgeButton.setTitle(text, for: .normal)
+            let title = isVI ? "  \(count) bài viết  " : "  \(count) articles  "
+            countBadgeButton.setTitle(title, for: .normal)
             countBadgeButton.isHidden = false
             setNeedsLayout()
             layoutIfNeeded()
         } else {
+            countBadgeButton.setTitle(isVI ? "  Mới nhất ▲  " : "  Latest ▲  ", for: .normal)
             countBadgeButton.isHidden = true
         }
     }
@@ -1578,7 +1590,7 @@ private final class GuideTopicRowCell: UITableViewCell {
     }
 
     func configure(with article: GuideArticle, isTopPriority: Bool) {
-        let isVI = GuideParser.isAppUsingVietnamese
+        let isVI = GuideParser.isVietnameseLanguage
         badgeNumberLabel.text = "#\(article.orderNumber)"
         titleLabel.text = article.title
         subtitleLabel.text = article.previewSubtitle
@@ -1693,7 +1705,7 @@ private final class GuideStyledImageView: UIView {
         shimmerActivity.color = SourcesCSSTheme.blue
         shimmerActivity.hidesWhenStopped = true
 
-        let isVI = GuideParser.isAppUsingVietnamese
+        let isVI = GuideParser.isVietnameseLanguage
         errorLabel.translatesAutoresizingMaskIntoConstraints = false
         errorLabel.text = isVI ? "Không thể tải hình ảnh minh họa" : "Unable to load illustration image"
         errorLabel.font = UIFont.systemFont(ofSize: 13.5, weight: .semibold)
@@ -1900,7 +1912,7 @@ private final class ProminentGradientDownloadButton: UIControl {
         spinner.color = .white
         spinner.hidesWhenStopped = true
 
-        titleLabel.text = GuideParser.isAppUsingVietnamese ? "Nhấn Vào Đây Để Tải Về" : "Tap Here To Download"
+        titleLabel.text = GuideParser.isVietnameseLanguage ? "Nhấn Vào Đây Để Tải Về" : "Tap Here To Download"
         if let roundedDesc = UIFont.systemFont(ofSize: 17, weight: .heavy).fontDescriptor.withDesign(.rounded) {
             titleLabel.font = UIFont(descriptor: roundedDesc, size: 17)
         } else {
@@ -1940,7 +1952,7 @@ private final class ProminentGradientDownloadButton: UIControl {
     }
 
     func setLoadingState(_ isLoading: Bool) {
-        let isVI = GuideParser.isAppUsingVietnamese
+        let isVI = GuideParser.isVietnameseLanguage
         if isLoading {
             iconImageView.isHidden = true
             spinner.startAnimating()
@@ -2022,7 +2034,7 @@ private final class GuideDownloadActionCardView: UIView {
         mainStack.axis = .vertical
         mainStack.spacing = 12
 
-        // 1. Dòng chữ cố định phía trên nút tải
+        // 1. Dòng chữ cố định phía trên nút tải: "Chờ tải xong bạn chọn Lưu Vào Tệp để lưu file"
         noticeBannerView.translatesAutoresizingMaskIntoConstraints = false
         noticeBannerView.backgroundColor = SourcesCSSTheme.light
         noticeBannerView.layer.cornerRadius = SourcesCSSTheme.innerCornerRadius
@@ -2082,10 +2094,10 @@ private final class GuideDownloadActionCardView: UIView {
     }
 
     private func makeNoticeAttributedText() -> NSAttributedString {
-        let isVI = GuideParser.isAppUsingVietnamese
+        let isVI = GuideParser.isVietnameseLanguage
         let mainText = isVI
             ? "Chờ tải xong bạn chọn Lưu Vào Tệp để lưu file"
-            : "Wait for download to finish, then select Save to Files"
+            : "Once downloaded, select Save to Files to save the file"
         let highlightWord = isVI ? "Lưu Vào Tệp" : "Save to Files"
 
         let paragraph = NSMutableParagraphStyle()
@@ -2413,7 +2425,7 @@ private final class GuideArticleDetailViewController: UIViewController {
 
     // Hero Banner của bài viết đồng bộ với bản cũ
     private func setupHeroHeader() {
-        let isVI = GuideParser.isAppUsingVietnamese
+        let isVI = GuideParser.isVietnameseLanguage
 
         heroCard.translatesAutoresizingMaskIntoConstraints = false
         heroCard.layer.cornerRadius = SourcesCSSTheme.cornerRadius
@@ -2476,7 +2488,7 @@ private final class GuideArticleDetailViewController: UIViewController {
         subLabel.translatesAutoresizingMaskIntoConstraints = false
         subLabel.text = isVI
             ? "Mọi cách khắc phục không đảm bảo thành công 100%, bạn cần kiên nhẫn và thực hiện lại nhiều lần."
-            : "Every troubleshooting method is not guaranteed 100%, please be patient and try multiple times if needed."
+            : "Fixes are not guaranteed to work 100% of the time; please be patient and try multiple times if needed."
         subLabel.font = UIFont.systemFont(ofSize: 13, weight: .semibold)
         subLabel.textColor = SourcesCSSTheme.white.withAlphaComponent(0.95)
         subLabel.textAlignment = .center
@@ -2516,8 +2528,6 @@ private final class GuideArticleDetailViewController: UIViewController {
     }
 
     private func setupSectionHeader() {
-        let isVI = GuideParser.isAppUsingVietnamese
-
         let headerContainer = UIView()
         headerContainer.translatesAutoresizingMaskIntoConstraints = false
 
@@ -2538,7 +2548,7 @@ private final class GuideArticleDetailViewController: UIViewController {
 
         let primaryLabel = UILabel()
         primaryLabel.translatesAutoresizingMaskIntoConstraints = false
-        primaryLabel.text = isVI ? "HƯỚNG DẪN & KHẮC PHỤC SỰ CỐ" : "GUIDE & TROUBLESHOOTING"
+        primaryLabel.text = GuideParser.isVietnameseLanguage ? "HƯỚNG DẪN & KHẮC PHỤC SỰ CỐ" : "INSTRUCTIONS & TROUBLESHOOTING"
         primaryLabel.textColor = SourcesCSSTheme.blue
         if let roundedDesc = UIFont.systemFont(ofSize: 15, weight: .heavy).fontDescriptor.withDesign(.rounded) {
             primaryLabel.font = UIFont(descriptor: roundedDesc, size: 15)
@@ -2577,7 +2587,7 @@ private final class GuideArticleDetailViewController: UIViewController {
 
     private func buildArticleContent() {
         if article.blocks.isEmpty {
-            let emptyText = GuideParser.isAppUsingVietnamese
+            let emptyText = GuideParser.isVietnameseLanguage
                 ? "Nội dung hướng dẫn đang được cập nhật."
                 : "Guide content is currently being updated."
             let emptyCard = makeTextCardView(for: emptyText)
@@ -2727,13 +2737,12 @@ private final class GuideArticleDetailViewController: UIViewController {
 
     // Nút Quay lại cố định góc trên bên trái chuẩn bản cũ
     private func setupFloatingBackButton() {
-        let isVI = GuideParser.isAppUsingVietnamese
         let btn = UIButton(type: .system)
         btn.translatesAutoresizingMaskIntoConstraints = false
 
         let config = UIImage.SymbolConfiguration(pointSize: 14, weight: .bold)
         btn.setImage(UIImage(systemName: "chevron.left", withConfiguration: config), for: .normal)
-        btn.setTitle(isVI ? "  Quay lại  " : "  Back  ", for: .normal)
+        btn.setTitle(GuideParser.isVietnameseLanguage ? "  Quay lại  " : "  Back  ", for: .normal)
         btn.titleLabel?.font = UIFont.systemFont(ofSize: 14, weight: .bold)
         btn.tintColor = SourcesCSSTheme.blue
         btn.setTitleColor(SourcesCSSTheme.blue, for: .normal)
@@ -2754,7 +2763,7 @@ private final class GuideArticleDetailViewController: UIViewController {
             btn.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 16),
             btn.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 6),
             btn.heightAnchor.constraint(equalToConstant: 34),
-            btn.widthAnchor.constraint(greaterThanOrEqualToConstant: isVI ? 102 : 84)
+            btn.widthAnchor.constraint(greaterThanOrEqualToConstant: 102)
         ])
 
         self.floatingBackButton = btn
@@ -2769,7 +2778,7 @@ private final class GuideArticleDetailViewController: UIViewController {
     }
 }
 
-// MARK: - 🚀 CONTROLLER CHÍNH: SOURCESVIEWCONTROLLER (GIAO DIỆN BẢN CŨ + CHỨC NĂNG ĐA NGÔN NGỮ BẢN MỚI)
+// MARK: - 🚀 CONTROLLER CHÍNH: SOURCESVIEWCONTROLLER (GIAO DIỆN BẢN CŨ + CHỨC NĂNG BẢN MỚI)
 final class SourcesViewController: UICollectionViewController {
     // Giữ nguyên biến này để tương thích 100% với AppDelegate / SceneDelegate khi build IPA
     var deepLinkSourceURL: URL? {
@@ -2781,11 +2790,11 @@ final class SourcesViewController: UICollectionViewController {
     private var articles: [GuideArticle] = []
     private var isLoadingGuides = false
     private var fetchTask: Task<Void, Never>?
-    private var lastLoadedGuideURL: String?
+    private var loadedGuideURLString: String?
 
     private let guidesTableView = UITableView(frame: .zero, style: .plain)
     private let heroHeaderView = GuidesHeroHeaderView(frame: CGRect(x: 0, y: 0, width: 375, height: 158))
-    private weak var footerInfoLabel: UILabel?
+    private let footerInfoLabel = UILabel()
     #if !os(tvOS)
     private let refreshControl = UIRefreshControl()
     #endif
@@ -2803,31 +2812,8 @@ final class SourcesViewController: UICollectionViewController {
     }
     #endif
 
-    required init?(coder: NSCoder) {
-        super.init(coder: coder)
-        _ = LocalizationManager.shared
-        NotificationCenter.default.addObserver(
-            self,
-            selector: #selector(handleAppLanguageChanged(_:)),
-            name: LocalizationManager.languageDidChangeNotification,
-            object: nil
-        )
-    }
-
-    override init(collectionViewLayout layout: UICollectionViewLayout) {
-        super.init(collectionViewLayout: layout)
-        _ = LocalizationManager.shared
-        NotificationCenter.default.addObserver(
-            self,
-            selector: #selector(handleAppLanguageChanged(_:)),
-            name: LocalizationManager.languageDidChangeNotification,
-            object: nil
-        )
-    }
-
     deinit {
         fetchTask?.cancel()
-        NotificationCenter.default.removeObserver(self)
     }
 
     override func viewDidLoad() {
@@ -2853,19 +2839,23 @@ final class SourcesViewController: UICollectionViewController {
         setupGuidesTableViewInterface()
         setupStateOverlayCard()
         setupTableFooterInfo()
-        refreshLocalizedStaticTexts()
 
-        // 3. Hiển thị tức thì từ Cache theo đúng ngôn ngữ đang chọn và kiểm tra ngầm từ GitHub
+        // 3. Hiển thị tức thì từ Cache (nếu có) và kiểm tra ngầm từ GitHub đúng theo ngôn ngữ hiện tại
         fetchGuidesFromGitHub(showLoadingCard: true)
     }
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
         self.navigationController?.setNavigationBarHidden(true, animated: animated)
+        refreshStaticLanguageTexts()
 
-        // Tự động nạp lại đúng tệp hướng dẫn nếu ngôn ngữ app vừa thay đổi khi đang ở tab khác
-        if lastLoadedGuideURL != GuideParser.githubGuideURL {
-            reloadGuidesForCurrentLanguage()
+        // Nếu người dùng vừa chuyển đổi ngôn ngữ Việt <-> Anh ở Cài đặt, tự động nạp đúng link mới ngay lập tức
+        if loadedGuideURLString != GuideParser.githubGuideURL {
+            fetchTask?.cancel()
+            isLoadingGuides = false
+            articles.removeAll()
+            guidesTableView.reloadData()
+            fetchGuidesFromGitHub(showLoadingCard: true)
         }
     }
 
@@ -2892,37 +2882,14 @@ final class SourcesViewController: UICollectionViewController {
     }
 }
 
-// MARK: - 🎨 THIẾT LẬP GIAO DIỆN BẢN CŨ & TẢI DỮ LIỆU GITHUB THEO NGÔN NGỮ
+// MARK: - 🎨 THIẾT LẬP GIAO DIỆN BẢN CŨ & TẢI DỮ LIỆU GITHUB
 private extension SourcesViewController {
-    @objc func handleAppLanguageChanged(_ notification: Notification) {
-        guard isViewLoaded else { return }
-        reloadGuidesForCurrentLanguage()
-    }
-
-    func reloadGuidesForCurrentLanguage() {
-        fetchTask?.cancel()
-        isLoadingGuides = false
-        articles.removeAll()
-        heroHeaderView.refreshLocalization()
-        refreshLocalizedStaticTexts()
-        guidesTableView.reloadData()
-
-        // Nếu đang đứng trong trang chi tiết của ngôn ngữ cũ thì pop ra danh sách mới tương ứng
-        if let nav = navigationController, nav.viewControllers.count > 1, nav.viewControllers.first === self {
-            nav.popToRootViewController(animated: false)
-        }
-
-        fetchGuidesFromGitHub(showLoadingCard: true)
-    }
-
-    func refreshLocalizedStaticTexts() {
-        let isVI = GuideParser.isAppUsingVietnamese
-        heroHeaderView.refreshLocalization()
-
-        footerInfoLabel?.text = isVI
+    func refreshStaticLanguageTexts() {
+        let isVI = GuideParser.isVietnameseLanguage
+        heroHeaderView.refreshLanguageTexts()
+        footerInfoLabel.text = isVI
             ? "Dữ liệu hướng dẫn được đồng bộ trực tiếp từ hệ thống máy chủ\nKéo xuống để cập nhật các hướng dẫn mới nhất"
-            : "Guide data is synced directly from the server\nPull down to update the latest guides"
-
+            : "Guide data is synced directly from the server\nPull down to refresh the latest guides"
         stateRetryButton.setTitle(isVI ? "  Tải Lại Hướng Dẫn  " : "  Reload Guides  ", for: .normal)
     }
 
@@ -2982,22 +2949,21 @@ private extension SourcesViewController {
         let footer = UIView(frame: CGRect(x: 0, y: 0, width: view.bounds.width, height: 58))
         footer.backgroundColor = .clear
 
-        let infoLabel = UILabel()
-        infoLabel.translatesAutoresizingMaskIntoConstraints = false
-        infoLabel.font = UIFont.systemFont(ofSize: 12.5, weight: .semibold)
-        infoLabel.textColor = SourcesCSSTheme.pureBlack
-        infoLabel.numberOfLines = 2
-        infoLabel.textAlignment = .center
-        self.footerInfoLabel = infoLabel
+        footerInfoLabel.translatesAutoresizingMaskIntoConstraints = false
+        footerInfoLabel.font = UIFont.systemFont(ofSize: 12.5, weight: .semibold)
+        footerInfoLabel.textColor = SourcesCSSTheme.pureBlack
+        footerInfoLabel.numberOfLines = 2
+        footerInfoLabel.textAlignment = .center
 
-        footer.addSubview(infoLabel)
+        footer.addSubview(footerInfoLabel)
         NSLayoutConstraint.activate([
-            infoLabel.centerXAnchor.constraint(equalTo: footer.centerXAnchor),
-            infoLabel.centerYAnchor.constraint(equalTo: footer.centerYAnchor),
-            infoLabel.leadingAnchor.constraint(equalTo: footer.leadingAnchor, constant: 16),
-            infoLabel.trailingAnchor.constraint(equalTo: footer.trailingAnchor, constant: -16)
+            footerInfoLabel.centerXAnchor.constraint(equalTo: footer.centerXAnchor),
+            footerInfoLabel.centerYAnchor.constraint(equalTo: footer.centerYAnchor),
+            footerInfoLabel.leadingAnchor.constraint(equalTo: footer.leadingAnchor, constant: 16),
+            footerInfoLabel.trailingAnchor.constraint(equalTo: footer.trailingAnchor, constant: -16)
         ])
 
+        refreshStaticLanguageTexts()
         guidesTableView.tableFooterView = footer
     }
 
@@ -3022,6 +2988,7 @@ private extension SourcesViewController {
         stateSubtitleLabel.numberOfLines = 0
 
         stateRetryButton.translatesAutoresizingMaskIntoConstraints = false
+        stateRetryButton.setTitle(GuideParser.isVietnameseLanguage ? "  Tải Lại Hướng Dẫn  " : "  Reload Guides  ", for: .normal)
         stateRetryButton.setTitleColor(SourcesCSSTheme.white, for: .normal)
         stateRetryButton.titleLabel?.font = UIFont.systemFont(ofSize: 14, weight: .bold)
         stateRetryButton.backgroundColor = SourcesCSSTheme.blue
@@ -3072,17 +3039,17 @@ private extension SourcesViewController {
     func fetchGuidesFromGitHub(showLoadingCard: Bool) {
         guard !isLoadingGuides else { return }
 
-        let isVI = GuideParser.isAppUsingVietnamese
-        let targetGuideURLString = GuideParser.githubGuideURL
-        let cacheKey = GuideParser.cacheKeyForCurrentLanguage
-        self.lastLoadedGuideURL = targetGuideURLString
+        let isVI = GuideParser.isVietnameseLanguage
+        let targetURLString = GuideParser.githubGuideURL
+        let cacheKey = GuideParser.cacheKey
+        loadedGuideURLString = targetURLString
 
-        // Hỗ trợ đọc lại cache cũ cho bản Tiếng Việt nếu máy đã từng lưu trước đó
-        let cachedString = UserDefaults.standard.string(forKey: cacheKey)
+        // Hỗ trợ đọc lại cache cũ nếu đang dùng Tiếng Việt lần đầu cập nhật
+        let cachedText = UserDefaults.standard.string(forKey: cacheKey)
             ?? (isVI ? UserDefaults.standard.string(forKey: "CachedGitHubGuidesText") : nil)
 
         // 1. ⚡ HIỂN THỊ NGAY LẬP TỨC TỪ BỘ NHỚ MÁY (NẾU CÓ)
-        if articles.isEmpty, let cachedText = cachedString {
+        if articles.isEmpty, let cachedText = cachedText {
             let cachedArticles = GuideParser.parse(cachedText)
             if !cachedArticles.isEmpty {
                 self.articles = cachedArticles
@@ -3096,12 +3063,10 @@ private extension SourcesViewController {
         if showLoadingCard && articles.isEmpty {
             stateCardView.isHidden = false
             stateActivityIndicator.startAnimating()
-            stateTitleLabel.text = isVI
-                ? "Đang tải danh sách hướng dẫn..."
-                : "Loading guides list..."
+            stateTitleLabel.text = isVI ? "Đang tải danh sách hướng dẫn..." : "Loading guides list..."
             stateSubtitleLabel.text = isVI
                 ? "Vui lòng chờ trong giây lát khi hệ thống đồng bộ nội dung mới nhất."
-                : "Please wait a moment while syncing the latest guide content."
+                : "Please wait a moment while syncing the latest content."
             stateRetryButton.isHidden = true
         }
 
@@ -3116,12 +3081,11 @@ private extension SourcesViewController {
                 #endif
             }
 
-            guard let rawURL = GuideParser.convertToRawGitHubURL(targetGuideURLString) else {
+            guard let rawURL = GuideParser.convertToRawGitHubURL(targetURLString) else {
                 if self.articles.isEmpty {
-                    let msg = isVI
+                    self.showErrorState(message: isVI
                         ? "Đường dẫn cấu hình hướng dẫn không hợp lệ."
-                        : "Invalid guide configuration URL."
-                    self.showErrorState(message: msg)
+                        : "Invalid guide configuration URL.")
                 }
                 return
             }
@@ -3132,11 +3096,11 @@ private extension SourcesViewController {
                 request.timeoutInterval = 20
 
                 let (data, response) = try await URLSession.shared.data(for: request)
-                guard !Task.isCancelled else { return }
-
                 if let httpResponse = response as? HTTPURLResponse, !(200...299).contains(httpResponse.statusCode) {
                     throw URLError(.badServerResponse)
                 }
+
+                guard !Task.isCancelled else { return }
 
                 let rawText = String(decoding: data, as: UTF8.self)
 
@@ -3149,9 +3113,6 @@ private extension SourcesViewController {
                 let parsedArticles = GuideParser.parse(rawText)
                 if !parsedArticles.isEmpty {
                     UserDefaults.standard.set(rawText, forKey: cacheKey)
-                    if isVI {
-                        UserDefaults.standard.set(rawText, forKey: "CachedGitHubGuidesText")
-                    }
                     self.articles = parsedArticles
                     self.heroHeaderView.updateCount(parsedArticles.count)
                     self.guidesTableView.reloadData()
@@ -3159,29 +3120,26 @@ private extension SourcesViewController {
                     self.stateActivityIndicator.stopAnimating()
                     self.prefetchAllArticleVideoThumbnails(parsedArticles)
                 } else if self.articles.isEmpty {
-                    let msg = isVI
+                    self.showErrorState(message: isVI
                         ? "Hiện chưa có bài viết hướng dẫn nào trong tệp cấu hình."
-                        : "No guide articles found in the configuration file."
-                    self.showErrorState(message: msg)
+                        : "There are currently no guide articles in the configuration file.")
                 }
-            } catch is CancellationError {
-                return
             } catch {
+                guard !Task.isCancelled else { return }
                 if self.articles.isEmpty {
-                    let msg = isVI
+                    self.showErrorState(message: isVI
                         ? "Không thể kết nối tới máy chủ GitHub. Vui lòng kiểm tra kết nối mạng và thử lại."
-                        : "Unable to connect to GitHub server. Please check your internet connection and try again."
-                    self.showErrorState(message: msg)
+                        : "Unable to connect to GitHub server. Please check your internet connection and try again.")
                 }
             }
         }
     }
 
     func showErrorState(message: String) {
-        let isVI = GuideParser.isAppUsingVietnamese
+        let isVI = GuideParser.isVietnameseLanguage
         stateCardView.isHidden = false
         stateActivityIndicator.stopAnimating()
-        stateTitleLabel.text = isVI ? "Chưa tải được dữ liệu" : "Failed to load data"
+        stateTitleLabel.text = isVI ? "Chưa tải được dữ liệu" : "Unable to load data"
         stateSubtitleLabel.text = message
         stateRetryButton.isHidden = false
     }

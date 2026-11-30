@@ -1366,13 +1366,18 @@ public final class LocalizationManager: ObservableObject, @unchecked Sendable {
 
         let applyOnMain = { [weak self] in
             guard let self = self else { return }
+            self.objectWillChange.send()
             if self.currentLanguage != language {
                 self.currentLanguage = language
             }
             AppAutoLocalizer.shared.activateIfNeeded()
-            AppAutoLocalizer.shared.refreshAllOpenWindows()
+            AppAutoLocalizer.shared.refreshAllOpenWindows(forceReloadDataLists: true)
             if changed {
                 NotificationCenter.default.post(name: Self.languageDidChangeNotification, object: language)
+            }
+            // Quét bồi lần 2 ở chu kỳ RunLoop kế tiếp để bắt mọi cell / subview vừa được reloadData() hoặc SwiftUI vừa re-render
+            DispatchQueue.main.async {
+                AppAutoLocalizer.shared.refreshAllOpenWindows(forceReloadDataLists: false)
             }
         }
 
@@ -1393,17 +1398,17 @@ public final class LocalizationManager: ObservableObject, @unchecked Sendable {
             return directExact
         }
 
-        // 2. Bảo toàn khoảng trắng ở đầu/cuối chuỗi (ví dụ "  ĐĂNG XUẤT  ", "Đã sao chép phiên bản! ")
-        let leadingCount = input.prefix(while: { $0 == " " }).count
-        let trailingCount = input.reversed().prefix(while: { $0 == " " }).count
+        // 2. Bảo toàn khoảng trắng/xuống dòng ở đầu/cuối chuỗi (ví dụ "  ĐĂNG XUẤT  ", "Đã sao chép phiên bản! ")
+        let leadingCount = input.prefix(while: { $0 == " " || $0 == "\n" || $0 == "\t" }).count
+        let trailingCount = input.reversed().prefix(while: { $0 == " " || $0 == "\n" || $0 == "\t" }).count
         if leadingCount > 0 || trailingCount > 0, leadingCount + trailingCount < input.count {
             let startIdx = input.index(input.startIndex, offsetBy: leadingCount)
             let endIdx = input.index(input.endIndex, offsetBy: -trailingCount)
             let core = String(input[startIdx..<endIdx])
 
             if let exactCore = resolveExact(core, to: lang) {
-                let lead = String(repeating: " ", count: leadingCount)
-                let trail = String(repeating: " ", count: trailingCount)
+                let lead = String(input.prefix(leadingCount))
+                let trail = String(input.suffix(trailingCount))
                 return lead + exactCore + trail
             }
         }
@@ -1690,6 +1695,22 @@ private enum SwiftUILocalizedKeyExtractor {
     }
 }
 
+/// View trung gian tự động lắng nghe `LocalizationManager.shared.currentLanguage` để mọi nút/nhãn/ô nhập SwiftUI
+/// tự động đổi ngôn ngữ tức thì ngay cả khi màn hình cha không khai báo `@ObservedObject`.
+private struct ReactiveLocalizedTextView: View {
+    let rawSource: String
+    @ObservedObject private var manager = LocalizationManager.shared
+
+    init(_ rawSource: String) {
+        self.rawSource = rawSource
+    }
+
+    var body: some View {
+        let _ = manager.currentLanguage
+        SwiftUILocalizedKeyExtractor.createTranslatedMarkdownOrVerbatimText(rawSource)
+    }
+}
+
 public extension Text {
     /// Bắt 100% `Text("Chuỗi tĩnh")` hoặc `Text("Chuỗi có \(biến)")` trong mọi View SwiftUI
     init(
@@ -1826,7 +1847,7 @@ public extension SecureField where Label == Text {
     }
 }
 
-// MARK: - 🔄 ĐỘNG CƠ TỰ ĐỘNG ĐỒNG BỘ TOÀN BỘ UIKIT (100% ZERO-TOUCH, GIỮ NGUYÊN LAYOUT)
+// MARK: - 🔄 ĐỘNG CƠ TỰ ĐỘNG ĐỒNG BỘ TOÀN BỘ UIKIT (100% ZERO-TOUCH, BAO GỒM CẢ CÁC TAB ẨN)
 final class AppAutoLocalizer: @unchecked Sendable {
     static let shared = AppAutoLocalizer()
 
@@ -1838,8 +1859,10 @@ final class AppAutoLocalizer: @unchecked Sendable {
     fileprivate static var originalPlaceholderKey: UInt8 = 0
     fileprivate static var originalNavTitleKey: UInt8 = 0
     fileprivate static var originalButtonTitlesKey: UInt8 = 0
+    fileprivate static var originalButtonAttrTitlesKey: UInt8 = 0
     fileprivate static var originalButtonConfigTitleKey: UInt8 = 0
     fileprivate static var originalButtonConfigSubtitleKey: UInt8 = 0
+    fileprivate static var originalSegmentTitlesKey: UInt8 = 0
     fileprivate static var originalAlertTitleKey: UInt8 = 0
     fileprivate static var originalAlertMessageKey: UInt8 = 0
     fileprivate static var originalAlertActionTitleKey: UInt8 = 0
@@ -1864,10 +1887,10 @@ final class AppAutoLocalizer: @unchecked Sendable {
             object: nil,
             queue: .main
         ) { [weak self] _ in
-            self?.refreshAllOpenWindows()
+            self?.refreshAllOpenWindows(forceReloadDataLists: false)
         }
 
-        refreshAllOpenWindows()
+        refreshAllOpenWindows(forceReloadDataLists: false)
     }
 
     /// Kiểm tra an toàn: Bỏ qua bàn phím hệ thống và vùng văn bản người dùng đang nhập trong TextField/TextView
@@ -1884,13 +1907,10 @@ final class AppAutoLocalizer: @unchecked Sendable {
             return true
         }
 
-        // Nếu là UILabel con nằm bên trong UITextField hoặc UITextView -> chỉ cho phép dịch Placeholder, tuyệt đối không dịch nội dung người dùng gõ
+        // Nếu là UILabel con nằm bên trong UITextField -> chỉ cho phép dịch Placeholder, tuyệt đối không dịch nội dung người dùng gõ
         if view is UILabel {
             var parent = view.superview
             while let current = parent {
-                if current is UITextView {
-                    return true
-                }
                 if current is UITextField {
                     if selfClass.contains("Placeholder") {
                         return false
@@ -1904,7 +1924,7 @@ final class AppAutoLocalizer: @unchecked Sendable {
         return false
     }
 
-    func refreshAllOpenWindows() {
+    func refreshAllOpenWindows(forceReloadDataLists: Bool = false) {
         guard Thread.isMainThread else { return }
 
         let windows: [UIWindow]
@@ -1916,25 +1936,41 @@ final class AppAutoLocalizer: @unchecked Sendable {
             windows = UIApplication.shared.windows
         }
 
+        var visitedVCs = Set<ObjectIdentifier>()
+
         for window in windows {
             let winClass = NSStringFromClass(type(of: window))
             if winClass.contains("Keyboard") || winClass.contains("TextEffects") {
                 continue
             }
             if let rootVC = window.rootViewController {
-                localizeViewControllerHierarchy(rootVC)
+                localizeViewControllerHierarchy(
+                    rootVC,
+                    visited: &visitedVCs,
+                    forceReloadDataLists: forceReloadDataLists
+                )
             }
-            localizeViewHierarchy(window, skipSettingsCustomTable: true)
+            localizeViewHierarchy(
+                window,
+                skipSettingsCustomTable: true,
+                forceReloadDataLists: forceReloadDataLists
+            )
         }
     }
 
-    func localizeViewController(_ vc: UIViewController) {
+    func localizeViewController(_ vc: UIViewController, forceReloadDataLists: Bool = false) {
         guard Thread.isMainThread else { return }
 
+        // Dịch TabBarItem của chính VC đó và toàn bộ TabBarItems trong UITabBarController
         if let tabBarItem = vc.tabBarItem {
             localizeBarItem(tabBarItem)
         }
         if let tabBarController = vc.tabBarController, let items = tabBarController.tabBar.items {
+            for item in items {
+                localizeBarItem(item)
+            }
+        }
+        if let asTabBar = vc as? UITabBarController, let items = asTabBar.tabBar.items {
             for item in items {
                 localizeBarItem(item)
             }
@@ -1953,22 +1989,87 @@ final class AppAutoLocalizer: @unchecked Sendable {
         }
 
         if vc.isViewLoaded {
-            localizeViewHierarchy(vc.view, skipSettingsCustomTable: true)
-            // Hỗ trợ làm mới layout cho các UIHostingController (SwiftUI) đang mở
-            if NSStringFromClass(type(of: vc)).contains("UIHostingController") {
-                vc.view.setNeedsLayout()
+            localizeViewHierarchy(
+                vc.view,
+                skipSettingsCustomTable: true,
+                forceReloadDataLists: forceReloadDataLists
+            )
+            // Hỗ trợ làm mới layout cho các UIHostingController (SwiftUI) hoặc NewsViewController / SourcesViewController đang mở
+            vc.view.setNeedsLayout()
+            if vc.view.window != nil {
                 vc.view.layoutIfNeeded()
             }
         }
     }
 
-    private func localizeViewControllerHierarchy(_ vc: UIViewController) {
-        localizeViewController(vc)
+    /// Quét đệ quy TẤT CẢ các ViewController trong bộ nhớ, bao gồm cả các Tab chưa đang mở (`tabBar.viewControllers`)
+    /// và toàn bộ stack của `UINavigationController` (`nav.viewControllers`), giúp tab "Tổng quan & Tính năng" đổi ngôn ngữ tức thì!
+    private func localizeViewControllerHierarchy(
+        _ vc: UIViewController,
+        visited: inout Set<ObjectIdentifier>,
+        forceReloadDataLists: Bool
+    ) {
+        let id = ObjectIdentifier(vc)
+        guard !visited.contains(id) else { return }
+        visited.insert(id)
+
+        localizeViewController(vc, forceReloadDataLists: forceReloadDataLists)
+
+        // 1. Duyệt qua toàn bộ children trực tiếp
         for child in vc.children {
-            localizeViewControllerHierarchy(child)
+            localizeViewControllerHierarchy(
+                child,
+                visited: &visited,
+                forceReloadDataLists: forceReloadDataLists
+            )
         }
+
+        // 2. QUAN TRỌNG: Duyệt qua TẤT CẢ các tab trong UITabBarController (kể cả tab đang không chọn như Tổng quan & Tính năng)
+        if let tabBarController = vc as? UITabBarController,
+           let allTabVCs = tabBarController.viewControllers {
+            for tabVC in allTabVCs {
+                localizeViewControllerHierarchy(
+                    tabVC,
+                    visited: &visited,
+                    forceReloadDataLists: forceReloadDataLists
+                )
+            }
+        }
+
+        // 3. QUAN TRỌNG: Duyệt qua TẤT CẢ các màn hình trong UINavigationController stack
+        if let navController = vc as? UINavigationController {
+            localizeViewHierarchy(
+                navController.navigationBar,
+                skipSettingsCustomTable: true,
+                forceReloadDataLists: false
+            )
+            for stackedVC in navController.viewControllers {
+                localizeViewControllerHierarchy(
+                    stackedVC,
+                    visited: &visited,
+                    forceReloadDataLists: forceReloadDataLists
+                )
+            }
+        }
+
+        // 4. Duyệt qua UISplitViewController / UIPageViewController nếu có
+        if let splitVC = vc as? UISplitViewController {
+            for subVC in splitVC.viewControllers {
+                localizeViewControllerHierarchy(
+                    subVC,
+                    visited: &visited,
+                    forceReloadDataLists: forceReloadDataLists
+                )
+            }
+        }
+
+        // 5. Duyệt qua các modal/sheet đang được present
         if let presented = vc.presentedViewController {
-            localizeViewControllerHierarchy(presented)
+            localizeViewControllerHierarchy(
+                presented,
+                visited: &visited,
+                forceReloadDataLists: forceReloadDataLists
+            )
         }
     }
 
@@ -1997,7 +2098,7 @@ final class AppAutoLocalizer: @unchecked Sendable {
             }
         }
         if alert.isViewLoaded {
-            localizeViewHierarchy(alert.view, skipSettingsCustomTable: false)
+            localizeViewHierarchy(alert.view, skipSettingsCustomTable: false, forceReloadDataLists: false)
         }
     }
 
@@ -2018,9 +2119,22 @@ final class AppAutoLocalizer: @unchecked Sendable {
                 performInternal { navItem.title = translated }
             }
         }
+        if let titleView = navItem.titleView {
+            localizeViewHierarchy(titleView, skipSettingsCustomTable: false, forceReloadDataLists: false)
+        }
         navItem.backBarButtonItem.map { localizeBarItem($0) }
-        navItem.leftBarButtonItems?.forEach { localizeBarItem($0) }
-        navItem.rightBarButtonItems?.forEach { localizeBarItem($0) }
+        navItem.leftBarButtonItems?.forEach {
+            localizeBarItem($0)
+            if let customView = $0.customView {
+                localizeViewHierarchy(customView, skipSettingsCustomTable: false, forceReloadDataLists: false)
+            }
+        }
+        navItem.rightBarButtonItems?.forEach {
+            localizeBarItem($0)
+            if let customView = $0.customView {
+                localizeViewHierarchy(customView, skipSettingsCustomTable: false, forceReloadDataLists: false)
+            }
+        }
         if let searchController = navItem.searchController {
             localizeSearchBar(searchController.searchBar)
         }
@@ -2051,6 +2165,8 @@ final class AppAutoLocalizer: @unchecked Sendable {
             localizeButtonSafely(button)
         } else if let textField = view as? UITextField {
             localizeTextFieldPlaceholder(textField)
+        } else if let textView = view as? UITextView {
+            localizeReadOnlyTextViewSafely(textView)
         } else if let searchBar = view as? UISearchBar {
             localizeSearchBar(searchBar)
         } else if let segmented = view as? UISegmentedControl {
@@ -2062,7 +2178,11 @@ final class AppAutoLocalizer: @unchecked Sendable {
         }
     }
 
-    private func localizeViewHierarchy(_ view: UIView, skipSettingsCustomTable: Bool) {
+    private func localizeViewHierarchy(
+        _ view: UIView,
+        skipSettingsCustomTable: Bool,
+        forceReloadDataLists: Bool
+    ) {
         if skipSettingsCustomTable,
            let nextResponder = view.next,
            nextResponder is SettingsViewController {
@@ -2076,21 +2196,62 @@ final class AppAutoLocalizer: @unchecked Sendable {
         localizeSingleView(view)
 
         if let tableView = view as? UITableView {
+            if let header = tableView.tableHeaderView {
+                localizeViewHierarchy(header, skipSettingsCustomTable: skipSettingsCustomTable, forceReloadDataLists: false)
+            }
+            if let footer = tableView.tableFooterView {
+                localizeViewHierarchy(footer, skipSettingsCustomTable: skipSettingsCustomTable, forceReloadDataLists: false)
+            }
+            if forceReloadDataLists && !belongsToSettingsViewController(tableView) {
+                tableView.reloadData()
+            }
+            for cell in tableView.visibleCells {
+                localizeViewHierarchy(cell, skipSettingsCustomTable: skipSettingsCustomTable, forceReloadDataLists: false)
+            }
             tableView.setNeedsLayout()
         } else if let collectionView = view as? UICollectionView {
+            if forceReloadDataLists && !belongsToSettingsViewController(collectionView) {
+                collectionView.reloadData()
+            }
+            for cell in collectionView.visibleCells {
+                localizeViewHierarchy(cell, skipSettingsCustomTable: skipSettingsCustomTable, forceReloadDataLists: false)
+            }
             collectionView.setNeedsLayout()
         }
 
         for subview in view.subviews {
-            localizeViewHierarchy(subview, skipSettingsCustomTable: skipSettingsCustomTable)
+            localizeViewHierarchy(
+                subview,
+                skipSettingsCustomTable: skipSettingsCustomTable,
+                forceReloadDataLists: forceReloadDataLists
+            )
         }
+    }
+
+    private func belongsToSettingsViewController(_ view: UIView) -> Bool {
+        var responder: UIResponder? = view.next
+        while let current = responder {
+            if current is SettingsViewController {
+                return true
+            }
+            responder = current.next
+        }
+        return false
     }
 
     fileprivate func localizeLabelSafely(_ label: UILabel) {
         guard !shouldIgnoreView(label) else { return }
 
-        // Bảo vệ tuyệt đối các Label có gắn NSTextAttachment (icon inline \u{FFFC})
-        if let attr = label.attributedText, attr.string.contains("\u{FFFC}") {
+        // Trường hợp Label dùng NSAttributedString có đính kèm NSTextAttachment (\u{FFFC})
+        // -> Dịch từng run văn bản bên cạnh icon, giữ nguyên icon đính kèm 100%!
+        if let attr = label.attributedText, attr.length > 0, attr.string.contains("\u{FFFC}") {
+            let baseAttr = captureOrResolveBaseAttributedText(for: label, incoming: attr)
+            let updatedAttr = translateAttributedStringPreservingAttachments(baseAttr)
+            if updatedAttr.string != attr.string {
+                performInternal {
+                    label.attributedText = updatedAttr
+                }
+            }
             return
         }
 
@@ -2105,6 +2266,24 @@ final class AppAutoLocalizer: @unchecked Sendable {
                 label.attributedText = updatedAttr
             } else {
                 label.text = translated
+            }
+        }
+    }
+
+    fileprivate func localizeReadOnlyTextViewSafely(_ textView: UITextView) {
+        // Chỉ dịch UITextView tĩnh (không cho người dùng sửa, ví dụ khung mô tả / hướng dẫn trong Tổng quan & Tính năng)
+        guard !textView.isEditable, !shouldIgnoreView(textView) else { return }
+        guard let current = textView.text, !current.isEmpty else { return }
+
+        let base = captureOrResolveBaseText(for: textView, key: &Self.originalTextKey, incoming: current)
+        let translated = LocalizationManager.shared.translate(base)
+        guard translated != current else { return }
+
+        performInternal {
+            if let attr = textView.attributedText, attr.length > 0 {
+                textView.attributedText = translateAttributedStringPreservingStyle(attr, forcedBaseString: base)
+            } else {
+                textView.text = translated
             }
         }
     }
@@ -2142,17 +2321,41 @@ final class AppAutoLocalizer: @unchecked Sendable {
 
         let states: [UIControl.State] = [.normal, .highlighted, .selected, .disabled]
         for state in states {
-            guard let current = button.title(for: state), !current.isEmpty else { continue }
-            let base = captureOrResolveButtonTitle(for: button, state: state, incoming: current)
-            let translated = LocalizationManager.shared.translate(base)
-            if translated != current {
-                performInternal {
-                    UIView.performWithoutAnimation {
-                        button.setTitle(translated, for: state)
-                        button.layoutIfNeeded()
+            if let attrTitle = button.attributedTitle(for: state), attrTitle.length > 0 {
+                let baseAttr = captureOrResolveButtonAttributedTitle(for: button, state: state, incoming: attrTitle)
+                let translatedAttr: NSAttributedString
+                if baseAttr.string.contains("\u{FFFC}") {
+                    translatedAttr = translateAttributedStringPreservingAttachments(baseAttr)
+                } else {
+                    translatedAttr = translateAttributedStringPreservingStyle(baseAttr, forcedBaseString: baseAttr.string)
+                }
+                if translatedAttr.string != attrTitle.string {
+                    performInternal {
+                        UIView.performWithoutAnimation {
+                            button.setAttributedTitle(translatedAttr, for: state)
+                            button.layoutIfNeeded()
+                        }
                     }
                 }
             }
+
+            if let current = button.title(for: state), !current.isEmpty {
+                let base = captureOrResolveButtonTitle(for: button, state: state, incoming: current)
+                let translated = LocalizationManager.shared.translate(base)
+                if translated != current {
+                    performInternal {
+                        UIView.performWithoutAnimation {
+                            button.setTitle(translated, for: state)
+                            button.layoutIfNeeded()
+                        }
+                    }
+                }
+            }
+        }
+
+        // Dịch cả các UILabel tùy chỉnh được addSubview trực tiếp vào trong UIButton (rất phổ biến ở các nút Card trong Tổng quan & Tính năng)
+        if let titleLabel = button.titleLabel {
+            localizeLabelSafely(titleLabel)
         }
     }
 
@@ -2168,21 +2371,71 @@ final class AppAutoLocalizer: @unchecked Sendable {
     }
 
     private func localizeSegmentedControl(_ segmented: UISegmentedControl) {
+        var dict = (objc_getAssociatedObject(segmented, &Self.originalSegmentTitlesKey) as? [Int: String]) ?? [:]
+        var didUpdateDict = false
+
         for idx in 0..<segmented.numberOfSegments {
-            if let segTitle = segmented.titleForSegment(at: idx), !segTitle.isEmpty {
-                let translated = LocalizationManager.shared.translate(segTitle)
-                if translated != segTitle {
-                    performInternal {
-                        segmented.setTitle(translated, forSegmentAt: idx)
-                    }
+            guard let segTitle = segmented.titleForSegment(at: idx), !segTitle.isEmpty else { continue }
+            let base: String
+            if let saved = dict[idx] {
+                let savedVi = LocalizationManager.shared.translate(saved, to: .vi)
+                let savedEn = LocalizationManager.shared.translate(saved, to: .en)
+                if segTitle == saved || segTitle == savedVi || segTitle == savedEn {
+                    base = saved
+                } else {
+                    base = segTitle
+                    dict[idx] = segTitle
+                    didUpdateDict = true
+                }
+            } else {
+                base = segTitle
+                dict[idx] = segTitle
+                didUpdateDict = true
+            }
+
+            let translated = LocalizationManager.shared.translate(base)
+            if translated != segTitle {
+                performInternal {
+                    segmented.setTitle(translated, forSegmentAt: idx)
                 }
             }
         }
+
+        if didUpdateDict {
+            objc_setAssociatedObject(segmented, &Self.originalSegmentTitlesKey, dict, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+        }
+    }
+
+    /// Dịch NSAttributedString có chứa icon NSTextAttachment (\u{FFFC}) mà không làm mất icon
+    fileprivate func translateAttributedStringPreservingAttachments(_ attr: NSAttributedString) -> NSAttributedString {
+        guard attr.length > 0 else { return attr }
+        let mutable = NSMutableAttributedString()
+        attr.enumerateAttributes(in: NSRange(location: 0, length: attr.length), options: []) { attrs, range, _ in
+            if attrs[.attachment] != nil {
+                mutable.append(attr.attributedSubstring(from: range))
+            } else {
+                let rawSub = (attr.string as NSString).substring(with: range)
+                if rawSub.contains("\u{FFFC}") {
+                    let parts = rawSub.components(separatedBy: "\u{FFFC}")
+                    let translatedParts = parts.map { LocalizationManager.shared.translate($0) }
+                    let joined = translatedParts.joined(separator: "\u{FFFC}")
+                    mutable.append(NSAttributedString(string: joined, attributes: attrs))
+                } else {
+                    let translatedSub = LocalizationManager.shared.translate(rawSub)
+                    mutable.append(NSAttributedString(string: translatedSub, attributes: attrs))
+                }
+            }
+        }
+        return mutable
     }
 
     fileprivate func translateAttributedStringPreservingStyle(_ attr: NSAttributedString, forcedBaseString: String? = nil) -> NSAttributedString {
-        guard attr.length > 0, !attr.string.contains("\u{FFFC}") else {
+        guard attr.length > 0 else {
             return attr
+        }
+
+        if attr.string.contains("\u{FFFC}") {
+            return translateAttributedStringPreservingAttachments(attr)
         }
 
         // Nếu toàn bộ chuỗi có cùng 1 định dạng hoặc khớp nguyên câu, giữ trọn bộ attributes ở ký tự đầu
@@ -2209,7 +2462,17 @@ final class AppAutoLocalizer: @unchecked Sendable {
             mutable.append(NSAttributedString(string: subTranslated, attributes: attrs))
         }
 
-        return didChangeAnyRun ? mutable : attr
+        if didChangeAnyRun {
+            return mutable
+        }
+
+        // Nếu ghép nhiều run mà cả câu khớp từ điển (ví dụ in đậm 1 từ giữa câu)
+        if fullTranslated != attr.string {
+            let baseAttrs = attr.attributes(at: 0, effectiveRange: nil)
+            return NSAttributedString(string: fullTranslated, attributes: baseAttrs)
+        }
+
+        return attr
     }
 
     fileprivate func captureOrResolveBaseText(for object: AnyObject, key: UnsafeRawPointer, incoming: String) -> String {
@@ -2224,6 +2487,18 @@ final class AppAutoLocalizer: @unchecked Sendable {
         return incoming
     }
 
+    fileprivate func captureOrResolveBaseAttributedText(for object: AnyObject, incoming: NSAttributedString) -> NSAttributedString {
+        if let saved = objc_getAssociatedObject(object, &Self.originalAttrTextKey) as? NSAttributedString {
+            let savedVi = translateAttributedStringPreservingAttachments(saved).string
+            if incoming.string == saved.string || incoming.string == savedVi {
+                return saved
+            }
+        }
+        let copy = NSAttributedString(attributedString: incoming)
+        objc_setAssociatedObject(object, &Self.originalAttrTextKey, copy, .OBJC_ASSOCIATION_COPY_NONATOMIC)
+        return copy
+    }
+
     fileprivate func captureOrResolveButtonTitle(for button: UIButton, state: UIControl.State, incoming: String) -> String {
         var dict = (objc_getAssociatedObject(button, &Self.originalButtonTitlesKey) as? [UInt: String]) ?? [:]
         if let saved = dict[state.rawValue] {
@@ -2236,6 +2511,25 @@ final class AppAutoLocalizer: @unchecked Sendable {
         dict[state.rawValue] = incoming
         objc_setAssociatedObject(button, &Self.originalButtonTitlesKey, dict, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
         return incoming
+    }
+
+    fileprivate func captureOrResolveButtonAttributedTitle(
+        for button: UIButton,
+        state: UIControl.State,
+        incoming: NSAttributedString
+    ) -> NSAttributedString {
+        var dict = (objc_getAssociatedObject(button, &Self.originalButtonAttrTitlesKey) as? [UInt: NSAttributedString]) ?? [:]
+        if let saved = dict[state.rawValue] {
+            let savedVi = LocalizationManager.shared.translate(saved.string, to: .vi)
+            let savedEn = LocalizationManager.shared.translate(saved.string, to: .en)
+            if incoming.string == saved.string || incoming.string == savedVi || incoming.string == savedEn {
+                return saved
+            }
+        }
+        let copy = NSAttributedString(attributedString: incoming)
+        dict[state.rawValue] = copy
+        objc_setAssociatedObject(button, &Self.originalButtonAttrTitlesKey, dict, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+        return copy
     }
 
     fileprivate func performInternal(_ block: () -> Void) {
@@ -2257,12 +2551,14 @@ private enum UIKitSwizzleEngine {
         swizzle(UILabel.self, #selector(setter: UILabel.text), #selector(UILabel.sidestore_setText(_:)))
         swizzle(UILabel.self, #selector(setter: UILabel.attributedText), #selector(UILabel.sidestore_setAttributedText(_:)))
         swizzle(UIButton.self, #selector(UIButton.setTitle(_:for:)), #selector(UIButton.sidestore_setTitle(_:for:)))
+        swizzle(UIButton.self, #selector(UIButton.setAttributedTitle(_:for:)), #selector(UIButton.sidestore_setAttributedTitle(_:for:)))
         swizzle(UIView.self, #selector(UIView.didMoveToWindow), #selector(UIView.sidestore_loc_didMoveToWindow))
         swizzle(UIBarItem.self, #selector(setter: UIBarItem.title), #selector(UIBarItem.sidestore_setBarTitle(_:)))
         swizzle(UINavigationItem.self, #selector(setter: UINavigationItem.title), #selector(UINavigationItem.sidestore_setNavTitle(_:)))
         swizzle(UITextField.self, #selector(setter: UITextField.placeholder), #selector(UITextField.sidestore_setPlaceholder(_:)))
         swizzle(UISearchBar.self, #selector(setter: UISearchBar.placeholder), #selector(UISearchBar.sidestore_setSearchPlaceholder(_:)))
         swizzle(UIViewController.self, #selector(UIViewController.viewWillAppear(_:)), #selector(UIViewController.sidestore_loc_viewWillAppear(_:)))
+        swizzle(UIViewController.self, #selector(UIViewController.viewDidLoad), #selector(UIViewController.sidestore_loc_viewDidLoad))
     }
 
     private static func swizzle(_ cls: AnyClass, _ original: Selector, _ replacement: Selector) {
@@ -2324,9 +2620,15 @@ private extension UILabel {
         guard Thread.isMainThread,
               !AppAutoLocalizer.shared.isPerformingInternalSetter,
               let attr = newAttr, attr.length > 0,
-              !attr.string.contains("\u{FFFC}"),
               !AppAutoLocalizer.shared.shouldIgnoreView(self) else {
             self.sidestore_setAttributedText(newAttr)
+            return
+        }
+
+        if attr.string.contains("\u{FFFC}") {
+            let baseAttr = AppAutoLocalizer.shared.captureOrResolveBaseAttributedText(for: self, incoming: attr)
+            let translatedAttr = AppAutoLocalizer.shared.translateAttributedStringPreservingAttachments(baseAttr)
+            self.sidestore_setAttributedText(translatedAttr)
             return
         }
 
@@ -2353,6 +2655,25 @@ private extension UIButton {
         let base = AppAutoLocalizer.shared.captureOrResolveButtonTitle(for: self, state: state, incoming: raw)
         let translated = LocalizationManager.shared.translate(base)
         self.sidestore_setTitle(translated, for: state)
+    }
+
+    @objc func sidestore_setAttributedTitle(_ title: NSAttributedString?, for state: UIControl.State) {
+        guard Thread.isMainThread,
+              !AppAutoLocalizer.shared.isPerformingInternalSetter,
+              let attr = title, attr.length > 0,
+              !AppAutoLocalizer.shared.shouldIgnoreView(self) else {
+            self.sidestore_setAttributedTitle(title, for: state)
+            return
+        }
+
+        let baseAttr = AppAutoLocalizer.shared.captureOrResolveButtonAttributedTitle(for: self, state: state, incoming: attr)
+        let translatedAttr: NSAttributedString
+        if baseAttr.string.contains("\u{FFFC}") {
+            translatedAttr = AppAutoLocalizer.shared.translateAttributedStringPreservingAttachments(baseAttr)
+        } else {
+            translatedAttr = AppAutoLocalizer.shared.translateAttributedStringPreservingStyle(baseAttr, forcedBaseString: baseAttr.string)
+        }
+        self.sidestore_setAttributedTitle(translatedAttr, for: state)
     }
 }
 
@@ -2433,10 +2754,32 @@ private extension UISearchBar {
 }
 
 private extension UIViewController {
+    private static var languageObserverKey: UInt8 = 0
+
+    @objc func sidestore_loc_viewDidLoad() {
+        self.sidestore_loc_viewDidLoad()
+        guard Thread.isMainThread else { return }
+
+        // Tự động đăng ký lắng nghe sự kiện đổi ngôn ngữ cho MỌI UIViewController (bao gồm cả NewsViewController - Tổng quan & Tính năng)
+        if objc_getAssociatedObject(self, &Self.languageObserverKey) == nil {
+            let token = NotificationCenter.default.addObserver(
+                forName: LocalizationManager.languageDidChangeNotification,
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in
+                guard let self = self else { return }
+                AppAutoLocalizer.shared.localizeViewController(self, forceReloadDataLists: true)
+            }
+            objc_setAssociatedObject(self, &Self.languageObserverKey, token, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+        }
+
+        AppAutoLocalizer.shared.localizeViewController(self, forceReloadDataLists: false)
+    }
+
     @objc func sidestore_loc_viewWillAppear(_ animated: Bool) {
         self.sidestore_loc_viewWillAppear(animated)
         guard Thread.isMainThread else { return }
-        AppAutoLocalizer.shared.localizeViewController(self)
+        AppAutoLocalizer.shared.localizeViewController(self, forceReloadDataLists: false)
     }
 }
 

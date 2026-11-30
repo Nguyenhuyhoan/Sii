@@ -1157,7 +1157,7 @@ AltStore Platform: Riley Testut & Community
         ("Tệp ghép đôi (Pairing file) không hợp lệ hoặc đã hết hạn", [.en: "Invalid pairing file"]),
         ("Không tìm thấy tệp ghép đôi (Pairing file)", [.en: "No pairing file found"]),
         ("Phiên đăng nhập ID Apple đã hết hạn. Vui lòng đăng nhập lại.", [.en: "Your session has expired. Please sign in again."]),
-        "Đã đạt giới hạn tối đa 10 App ID của tài khoản Apple miễn phí": [.en: "Maximum number of App IDs reached"],
+        ("Đã đạt giới hạn tối đa 10 App ID của tài khoản Apple miễn phí", [.en: "Maximum number of App IDs reached"]),
         ("Tài khoản miễn phí không thể kích hoạt quá 3 ứng dụng cùng lúc", [.en: "You cannot activate more than 3 apps"]),
         ("Tệp ứng dụng (.ipa) không hợp lệ hoặc bị hỏng.", [.en: "The app is invalid."]),
         ("Xác thực chữ ký số (Code Signature) thất bại", [.en: "Failed to verify code signature"]),

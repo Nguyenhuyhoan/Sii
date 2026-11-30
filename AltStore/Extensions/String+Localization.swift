@@ -329,7 +329,23 @@ private enum LocalizationCatalog {
         "SideJITServer": "Cấu hình máy chủ SideJITServer",
         "Certificate Management": "Quản lý chứng chỉ (Certificate)",
         "Certificates Management": "Quản lý chứng chỉ (Certificate)",
-        "User Customizations": "Tùy chỉnh giao diện & người dùng"
+        "User Customizations": "Tùy chỉnh giao diện & người dùng",
+
+        // Hộp thoại Đăng xuất & Các Tab toàn ứng dụng
+        "Keep Signing Certificate": "Giữ chứng chỉ đăng ký (Signing Certificate)",
+        "Keep Anisette Data": "Giữ dữ liệu Anisette",
+        "Keep Anisette Headers": "Giữ tiêu đề Anisette (Anisette Headers)",
+        "Keep SideSign Headers": "Giữ tiêu đề SideSign (SideSign Headers)",
+        "Active": "Đang hoạt động",
+        "Inactive": "Không hoạt động",
+        "Expired": "Đã hết hạn",
+        "Expiring Soon": "Sắp hết hạn",
+        "App IDs": "ID Ứng dụng",
+        "No Updates Available": "Không có bản cập nhật",
+        "Updates Available": "Bản cập nhật khả dụng",
+        "Installed Apps": "Ứng dụng đã cài đặt",
+        "Featured Apps": "Ứng dụng nổi bật",
+        "All Apps": "Tất cả ứng dụng"
     ]
 
     // Tự động sinh bảng tra ngược Anh -> Việt O(1) từ exactDictionary
@@ -766,6 +782,11 @@ final class AppAutoLocalizer: @unchecked Sendable {
 
         if vc.isViewLoaded {
             localizeViewHierarchy(vc.view, skipSettingsCustomTable: true)
+            // Hỗ trợ làm mới layout cho các UIHostingController (SwiftUI) đang mở
+            if NSStringFromClass(type(of: vc)).contains("UIHostingController") {
+                vc.view.setNeedsLayout()
+                vc.view.layoutIfNeeded()
+            }
         }
     }
 
@@ -865,6 +886,10 @@ final class AppAutoLocalizer: @unchecked Sendable {
             navBar.items?.forEach { localizeNavigationItem($0) }
         } else if let tabBar = view as? UITabBar {
             tabBar.items?.forEach { localizeBarItem($0) }
+        } else if let tableView = view as? UITableView {
+            tableView.setNeedsLayout()
+        } else if let collectionView = view as? UICollectionView {
+            collectionView.setNeedsLayout()
         }
 
         for subview in view.subviews {

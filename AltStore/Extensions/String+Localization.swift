@@ -212,6 +212,7 @@ AltStore Platform: Riley Testut & Community
         "Xoá tệp Pairing hiện tại": [.en: "Delete Current Pairing File"],
 
         // Phần 2 Pairing (Qua máy tính dưới iOS 27)
+        "PHẦN 2: GHÉP NỐI QUA MÁY TÍNH DỚI IOS 27": [.en: "PART 2: COMPUTER PAIRING BELOW IOS 27"],
         "PHẦN 2: GHÉP NỐI QUA MÁY TÍNH DƯỚI IOS 27": [.en: "PART 2: COMPUTER PAIRING BELOW IOS 27"],
         "Tạo hoặc nạp tệp Pairing chuẩn từ Windows / macOS / Linux": [.en: "Generate or install a standard Pairing file from Windows / macOS / Linux"],
         "**Chuẩn bị bắt buộc:**\n• **Trên Windows:** Cài đặt **iTunes** & **iCloud** bản tải trực tiếp từ trang chủ Apple (**không** dùng bản Microsoft Store).\n• **Kết nối cáp:** Cắm cáp iPhone vào máy tính, **luôn mở khóa màn hình iPhone**, nhấn **Tin cậy (Trust)** và nhập mật khẩu màn hình khi được hỏi.\n• **Lưu ý quan trọng:** Mỗi khi đổi mật khẩu màn hình hoặc đặt lại cài đặt, tệp Pairing cũ sẽ hết hạn và cần tạo lại.": [.en: "**Required Preparation:**\n• **On Windows:** Install **iTunes** & **iCloud** downloaded directly from Apple's website (**do not** use Microsoft Store versions).\n• **USB Connection:** Connect your iPhone to the computer via cable, **keep the iPhone screen unlocked**, tap **Trust**, and enter your passcode when prompted.\n• **Important Note:** Changing your device passcode or resetting settings invalidates old Pairing files and requires generating a new one."],
@@ -960,6 +961,10 @@ AltStore Platform: Riley Testut & Community
         ("Cập nhật lên ", [.en: "Update to "]),
         ("Đã cập nhật ", [.en: "Updated "]),
 
+        // --- Cụm từ động trong UserCustomizationsView.swift ---
+        ("Đã đặt lại adi.pb (giữ tiêu đề Anisette: ", [.en: "Reset adi.pb (keep Anisette headers: "]),
+        (") và đăng xuất", [.en: ") and signed out"]),
+
         // --- Bước 3: Kết quả kiểm tra Máy chủ Anisette động ---
         ("Cảnh báo Anisette: ", [.en: "Anisette Warning: "]),
         ("❌ Địa chỉ Máy chủ Anisette không hợp lệ: ", [.en: "❌ Invalid Anisette Server URL: "]),
@@ -1012,6 +1017,8 @@ AltStore Platform: Riley Testut & Community
         // --- Cụm từ động trong SideJITServerConfigView.swift ---
         ("Sẵn sàng (", [.en: "Ready ("]),
         (" ms)", [.en: " ms)"]),
+        (" ms", [.en: " ms"]),
+        ("HTTP ", [.en: "HTTP "]),
         ("Lỗi: ", [.en: "Error: "]),
 
         // --- Cụm từ động trong SourcesViewController.swift ---
@@ -1116,6 +1123,7 @@ AltStore Platform: Riley Testut & Community
         ("Kho App Tweaked & Mod (Burrito)", [.en: "Tweaked & Modded Apps (Burrito)"]),
 
         // --- Cụm từ động trong CertificatesView & AnisetteDataView ---
+        ("Máy chủ: Đang hoạt động", [.en: "Server: Active"]),
         ("Máy chủ: ", [.en: "Server: "]),
         ("Vui lòng nhập mật khẩu để giải mã tệp chứng chỉ.\n\nTệp: ", [.en: "Please enter the password to decrypt the certificate file.\n\nFile: "]),
         ("Thao tác này sẽ xóa khóa riêng tư (Private Key) đang lưu trên máy của chứng chỉ này.\n\nTên: ", [.en: "This will remove the locally stored Private Key for this certificate.\n\nName: "]),
@@ -1149,7 +1157,7 @@ AltStore Platform: Riley Testut & Community
         ("Tệp ghép đôi (Pairing file) không hợp lệ hoặc đã hết hạn", [.en: "Invalid pairing file"]),
         ("Không tìm thấy tệp ghép đôi (Pairing file)", [.en: "No pairing file found"]),
         ("Phiên đăng nhập ID Apple đã hết hạn. Vui lòng đăng nhập lại.", [.en: "Your session has expired. Please sign in again."]),
-        ("Đã đạt giới hạn tối đa 10 App ID của tài khoản Apple miễn phí", [.en: "Maximum number of App IDs reached"]),
+        "Đã đạt giới hạn tối đa 10 App ID của tài khoản Apple miễn phí": [.en: "Maximum number of App IDs reached"],
         ("Tài khoản miễn phí không thể kích hoạt quá 3 ứng dụng cùng lúc", [.en: "You cannot activate more than 3 apps"]),
         ("Tệp ứng dụng (.ipa) không hợp lệ hoặc bị hỏng.", [.en: "The app is invalid."]),
         ("Xác thực chữ ký số (Code Signature) thất bại", [.en: "Failed to verify code signature"]),
@@ -1524,11 +1532,42 @@ private extension Bundle {
             return translatedFromKey
         }
 
+        if let val = value, !val.isEmpty, val != "com.sidestore.SystemLocalizedStringNotFound" {
+            let translatedFromVal = LocalizationManager.shared.translate(val)
+            if translatedFromVal != val {
+                return translatedFromVal
+            }
+        }
+
         if systemResult != "com.sidestore.SystemLocalizedStringNotFound" {
             return LocalizationManager.shared.translate(systemResult)
         }
 
         return systemResult
+    }
+}
+
+// MARK: - 🧩 CHỐT CHẶN SWIFTUI TEXT / LABEL / BUTTON (BẮT 100% BIẾN STRING & INTERPOLATION)
+public extension Text {
+    /// Tự động dịch mọi biến `String` hoặc `Substring` truyền vào `Text(variable)` trong SwiftUI
+    /// (Bao gồm `UserCustomizationsView`, `CertificatesView`, `SideJITServerConfigView`, `AnisetteDataView`)
+    @_disfavoredOverload
+    init<S>(_ content: S) where S: StringProtocol {
+        _ = LocalizationManager.shared
+        let raw = String(content)
+        let translated = LocalizationManager.shared.translate(raw)
+        self.init(LocalizedStringKey(translated), tableName: nil, bundle: .main, comment: nil)
+    }
+}
+
+public extension Label where Title == Text, Icon == Image {
+    /// Tự động dịch mọi biến `String` truyền vào `Label(title, systemImage: ...)` trong SwiftUI
+    @_disfavoredOverload
+    init<S>(_ title: S, systemImage name: String) where S: StringProtocol {
+        _ = LocalizationManager.shared
+        let raw = String(title)
+        let translated = LocalizationManager.shared.translate(raw)
+        self.init(LocalizedStringKey(translated), systemImage: name)
     }
 }
 
@@ -1540,9 +1579,12 @@ final class AppAutoLocalizer: @unchecked Sendable {
     fileprivate var isPerformingInternalSetter = false
 
     fileprivate static var originalTextKey: UInt8 = 0
+    fileprivate static var originalAttrTextKey: UInt8 = 0
     fileprivate static var originalPlaceholderKey: UInt8 = 0
     fileprivate static var originalNavTitleKey: UInt8 = 0
     fileprivate static var originalButtonTitlesKey: UInt8 = 0
+    fileprivate static var originalButtonConfigTitleKey: UInt8 = 0
+    fileprivate static var originalButtonConfigSubtitleKey: UInt8 = 0
     fileprivate static var originalAlertTitleKey: UInt8 = 0
     fileprivate static var originalAlertMessageKey: UInt8 = 0
 
@@ -1735,16 +1777,8 @@ final class AppAutoLocalizer: @unchecked Sendable {
         }
     }
 
-    private func localizeViewHierarchy(_ view: UIView, skipSettingsCustomTable: Bool) {
-        if skipSettingsCustomTable,
-           let nextResponder = view.next,
-           nextResponder is SettingsViewController {
-            return
-        }
-
-        if shouldIgnoreView(view) {
-            return
-        }
+    fileprivate func localizeSingleView(_ view: UIView) {
+        guard !shouldIgnoreView(view) else { return }
 
         if let label = view as? UILabel {
             localizeLabelSafely(label)
@@ -1760,7 +1794,23 @@ final class AppAutoLocalizer: @unchecked Sendable {
             navBar.items?.forEach { localizeNavigationItem($0) }
         } else if let tabBar = view as? UITabBar {
             tabBar.items?.forEach { localizeBarItem($0) }
-        } else if let tableView = view as? UITableView {
+        }
+    }
+
+    private func localizeViewHierarchy(_ view: UIView, skipSettingsCustomTable: Bool) {
+        if skipSettingsCustomTable,
+           let nextResponder = view.next,
+           nextResponder is SettingsViewController {
+            return
+        }
+
+        if shouldIgnoreView(view) {
+            return
+        }
+
+        localizeSingleView(view)
+
+        if let tableView = view as? UITableView {
             tableView.setNeedsLayout()
         } else if let collectionView = view as? UICollectionView {
             collectionView.setNeedsLayout()
@@ -1785,7 +1835,12 @@ final class AppAutoLocalizer: @unchecked Sendable {
         guard translated != current else { return }
 
         performInternal {
-            label.text = translated
+            if let currentAttr = label.attributedText, currentAttr.length > 0 {
+                let updatedAttr = translateAttributedStringPreservingStyle(currentAttr, forcedBaseString: base)
+                label.attributedText = updatedAttr
+            } else {
+                label.text = translated
+            }
         }
     }
 
@@ -1795,14 +1850,16 @@ final class AppAutoLocalizer: @unchecked Sendable {
         if #available(iOS 15.0, tvOS 15.0, *), var config = button.configuration {
             var didModifyConfig = false
             if let title = config.title, !title.isEmpty {
-                let translated = LocalizationManager.shared.translate(title)
+                let baseTitle = captureOrResolveBaseText(for: button, key: &Self.originalButtonConfigTitleKey, incoming: title)
+                let translated = LocalizationManager.shared.translate(baseTitle)
                 if translated != title {
                     config.title = translated
                     didModifyConfig = true
                 }
             }
             if let subtitle = config.subtitle, !subtitle.isEmpty {
-                let translatedSub = LocalizationManager.shared.translate(subtitle)
+                let baseSub = captureOrResolveBaseText(for: button, key: &Self.originalButtonConfigSubtitleKey, incoming: subtitle)
+                let translatedSub = LocalizationManager.shared.translate(baseSub)
                 if translatedSub != subtitle {
                     config.subtitle = translatedSub
                     didModifyConfig = true
@@ -1858,19 +1915,19 @@ final class AppAutoLocalizer: @unchecked Sendable {
         }
     }
 
-    fileprivate func translateAttributedStringPreservingStyle(_ attr: NSAttributedString) -> NSAttributedString {
+    fileprivate func translateAttributedStringPreservingStyle(_ attr: NSAttributedString, forcedBaseString: String? = nil) -> NSAttributedString {
         guard attr.length > 0, !attr.string.contains("\u{FFFC}") else {
             return attr
         }
 
         // Nếu toàn bộ chuỗi có cùng 1 định dạng hoặc khớp nguyên câu, giữ trọn bộ attributes ở ký tự đầu
-        let fullRaw = attr.string
+        let fullRaw = forcedBaseString ?? attr.string
         let fullTranslated = LocalizationManager.shared.translate(fullRaw)
 
         var rangeCheck = NSRange(location: 0, length: 0)
         _ = attr.attributes(at: 0, effectiveRange: &rangeCheck)
         if rangeCheck.length == attr.length {
-            guard fullTranslated != fullRaw else { return attr }
+            guard fullTranslated != attr.string else { return attr }
             let baseAttrs = attr.attributes(at: 0, effectiveRange: nil)
             return NSAttributedString(string: fullTranslated, attributes: baseAttrs)
         }
@@ -1935,6 +1992,7 @@ private enum UIKitSwizzleEngine {
         swizzle(UILabel.self, #selector(setter: UILabel.text), #selector(UILabel.sidestore_setText(_:)))
         swizzle(UILabel.self, #selector(setter: UILabel.attributedText), #selector(UILabel.sidestore_setAttributedText(_:)))
         swizzle(UIButton.self, #selector(UIButton.setTitle(_:for:)), #selector(UIButton.sidestore_setTitle(_:for:)))
+        swizzle(UIView.self, #selector(UIView.didMoveToWindow), #selector(UIView.sidestore_loc_didMoveToWindow))
         swizzle(UIBarItem.self, #selector(setter: UIBarItem.title), #selector(UIBarItem.sidestore_setBarTitle(_:)))
         swizzle(UINavigationItem.self, #selector(setter: UINavigationItem.title), #selector(UINavigationItem.sidestore_setNavTitle(_:)))
         swizzle(UITextField.self, #selector(setter: UITextField.placeholder), #selector(UITextField.sidestore_setPlaceholder(_:)))
@@ -1963,6 +2021,18 @@ private enum UIKitSwizzleEngine {
         } else {
             method_exchangeImplementations(origMethod, replMethod)
         }
+    }
+}
+
+private extension UIView {
+    @objc func sidestore_loc_didMoveToWindow() {
+        self.sidestore_loc_didMoveToWindow()
+        guard Thread.isMainThread,
+              self.window != nil,
+              !AppAutoLocalizer.shared.isPerformingInternalSetter else {
+            return
+        }
+        AppAutoLocalizer.shared.localizeSingleView(self)
     }
 }
 
@@ -1995,7 +2065,12 @@ private extension UILabel {
             return
         }
 
-        let translatedAttr = AppAutoLocalizer.shared.translateAttributedStringPreservingStyle(attr)
+        let base = AppAutoLocalizer.shared.captureOrResolveBaseText(
+            for: self,
+            key: &AppAutoLocalizer.originalTextKey,
+            incoming: attr.string
+        )
+        let translatedAttr = AppAutoLocalizer.shared.translateAttributedStringPreservingStyle(attr, forcedBaseString: base)
         self.sidestore_setAttributedText(translatedAttr)
     }
 }

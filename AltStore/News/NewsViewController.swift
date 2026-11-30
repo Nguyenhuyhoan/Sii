@@ -133,9 +133,11 @@ private struct CSSBounceButtonStyle: ButtonStyle {
 private struct CSSHeroBannerView: SwiftUI.View {
     let title: String
     let subtitle: String
+    @ObservedObject private var localization = LocalizationManager.shared
     @State private var isAppeared = false
 
     var body: some SwiftUI.View {
+        let lang = localization.currentLanguage
         VStack(spacing: 6) {
             HStack(spacing: 9) {
                 ZStack {
@@ -161,7 +163,7 @@ private struct CSSHeroBannerView: SwiftUI.View {
                         .foregroundColor(.white)
                 }
 
-                SwiftUI.Text(title)
+                SwiftUI.Text(verbatim: localization.translate(title, to: lang))
                     .font(.system(size: 23, weight: .heavy, design: .rounded))
                     .foregroundColor(.white)
                     .lineLimit(1)
@@ -170,7 +172,7 @@ private struct CSSHeroBannerView: SwiftUI.View {
                     .shadow(color: .black.opacity(0.28), radius: 4, x: 0, y: 2)
             }
 
-            SwiftUI.Text(subtitle)
+            SwiftUI.Text(verbatim: localization.translate(subtitle, to: lang))
                 .font(.system(size: 13.5, weight: .semibold))
                 .foregroundColor(.white.opacity(0.96))
                 .multilineTextAlignment(.center)
@@ -336,6 +338,8 @@ private enum CellularRefreshDefaultBootstrapper {
 class NewsViewController: UICollectionViewController {
     var source: Source?
     private var floatingBackButton: UIButton?
+    private var dashboardHostingController: UIHostingController<SystemCheckDashboardView>?
+    private var languageObserver: NSObjectProtocol?
 
     #if !os(tvOS)
     override var preferredStatusBarStyle: UIStatusBarStyle {
@@ -352,6 +356,12 @@ class NewsViewController: UICollectionViewController {
     required init?(coder: NSCoder) {
         CellularRefreshDefaultBootstrapper.applyDefaultTrueIfNeeded()
         super.init(coder: coder)
+    }
+
+    deinit {
+        if let observer = languageObserver {
+            NotificationCenter.default.removeObserver(observer)
+        }
     }
 
     override func viewDidLoad() {
@@ -409,11 +419,26 @@ class NewsViewController: UICollectionViewController {
             hostingController.view.trailingAnchor.constraint(equalTo: view.trailingAnchor)
         ])
         hostingController.didMove(toParent: self)
+        self.dashboardHostingController = hostingController
+
+        // 4. Đồng bộ layout cho UIHostingController ngay khi ngôn ngữ thay đổi (kể cả lúc tab đang ẩn)
+        languageObserver = NotificationCenter.default.addObserver(
+            forName: LocalizationManager.languageDidChangeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            guard let self = self else { return }
+            self.dashboardHostingController?.view.setNeedsLayout()
+            if self.isViewLoaded && self.view.window != nil {
+                self.dashboardHostingController?.view.layoutIfNeeded()
+            }
+        }
     }
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
         self.navigationController?.setNavigationBarHidden(true, animated: animated)
+        self.dashboardHostingController?.view.setNeedsLayout()
     }
 }
 
@@ -524,8 +549,10 @@ final class SystemCheckViewModel: ObservableObject {
 
 struct SystemCheckDashboardView: SwiftUI.View {
     @StateObject private var vm = SystemCheckViewModel()
+    @ObservedObject private var localization = LocalizationManager.shared
 
     var body: some SwiftUI.View {
+        let lang = localization.currentLanguage
         ScrollView(showsIndicators: false) {
             // Dùng VStack cố định chiều cao kết hợp với Poster Video tĩnh giúp lướt từ đầu tới cuối mượt 120fps tuyệt đối không bao giờ khựng
             VStack(spacing: 20) {
@@ -538,13 +565,14 @@ struct SystemCheckDashboardView: SwiftUI.View {
 
                 shortcutsSection
                 automationGuideSection
-                shortcutVideoGuideSection
+                shortcutVideoGuideSection(lang: lang)
             }
             .padding(.horizontal, 16)
             .padding(.bottom, 50)
         }
         .background(SwiftUI.Color.clear)
         .preferredColorScheme(.light)
+        .observeAppLanguage()
         .onAppear {
             vm.syncCellularRefreshStatus()
         }
@@ -627,7 +655,7 @@ struct SystemCheckDashboardView: SwiftUI.View {
         }
     }
 
-    private var shortcutVideoGuideSection: some SwiftUI.View {
+    private func shortcutVideoGuideSection(lang: AppLanguage) -> some SwiftUI.View {
         SkySectionCard(
             title: "HƯỚNG DẪN VIDEO PHÍM TẮT",
             icon: "play.rectangle.fill",
@@ -644,10 +672,15 @@ struct SystemCheckDashboardView: SwiftUI.View {
                             .foregroundColor(CSSTheme.primary)
                     }
 
-                    SwiftUI.Text("Nếu phím tắt tải về không tương thích với phiên bản iOS trên máy của bạn, bạn có thể xem video bên dưới để tự tạo phím tắt.")
-                        .font(.system(size: 14.5, weight: .semibold))
-                        .foregroundColor(CSSTheme.pureBlack)
-                        .fixedSize(horizontal: false, vertical: true)
+                    SwiftUI.Text(
+                        verbatim: localization.translate(
+                            "Nếu phím tắt tải về không tương thích với phiên bản iOS trên máy của bạn, bạn có thể xem video bên dưới để tự tạo phím tắt.",
+                            to: lang
+                        )
+                    )
+                    .font(.system(size: 14.5, weight: .semibold))
+                    .foregroundColor(CSSTheme.pureBlack)
+                    .fixedSize(horizontal: false, vertical: true)
                 }
                 .padding(13)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -671,6 +704,7 @@ struct SystemCheckDashboardView: SwiftUI.View {
 /// Khi người dùng chạm vào xem: Lập tức bung trình phát YouTube hoặc mở trực tiếp nếu muốn.
 struct IPhone14VerticalVideoFrameView: SwiftUI.View {
     let videoID: String
+    @ObservedObject private var localization = LocalizationManager.shared
     @State private var isPlayerActive: Bool = false
     @State private var isVisibleOnScreen: Bool = false
     @State private var posterImage: UIImage? = nil
@@ -734,7 +768,8 @@ struct IPhone14VerticalVideoFrameView: SwiftUI.View {
     }
 
     private var posterPreviewLayer: some SwiftUI.View {
-        SwiftUI.Button {
+        let lang = localization.currentLanguage
+        return SwiftUI.Button {
             withAnimation(.easeInOut(duration: 0.2)) {
                 isPlayerActive = true
             }
@@ -796,7 +831,7 @@ struct IPhone14VerticalVideoFrameView: SwiftUI.View {
                     HStack(spacing: 6) {
                         SwiftUI.Image(systemName: "hand.tap.fill")
                             .font(.system(size: 13, weight: .bold))
-                        SwiftUI.Text("Chạm để phát video hướng dẫn")
+                        SwiftUI.Text(verbatim: localization.translate("Chạm để phát video hướng dẫn", to: lang))
                             .font(.system(size: 13.5, weight: .bold))
                     }
                     .foregroundColor(.white)
@@ -926,8 +961,10 @@ struct SkySectionCard<Content: SwiftUI.View>: SwiftUI.View {
     var trailingView: AnyView? = nil
     var footerText: String? = nil
     @ViewBuilder let content: Content
+    @ObservedObject private var localization = LocalizationManager.shared
 
     var body: some SwiftUI.View {
+        let lang = localization.currentLanguage
         VStack(alignment: .leading, spacing: 9) {
             // Tiêu đề Section bên ngoài Card + Gạch chân Gradient Xanh-Tím 38x3.5pt đồng bộ
             SectionHeaderView(
@@ -956,7 +993,7 @@ struct SkySectionCard<Content: SwiftUI.View>: SwiftUI.View {
 
             // Chú thích chân trang (Footer) màu đen tuyền sắc nét, dễ đọc
             if let footerText = footerText {
-                SwiftUI.Text(footerText)
+                SwiftUI.Text(verbatim: localization.translate(footerText, to: lang))
                     .font(.system(size: 13, weight: .medium))
                     .foregroundColor(CSSTheme.pureBlack)
                     .padding(.horizontal, 6)
@@ -972,8 +1009,12 @@ struct SectionHeaderView: SwiftUI.View {
     let color: SwiftUI.Color
     var statusOK: Bool? = nil
     var trailingView: AnyView? = nil
+    @ObservedObject private var localization = LocalizationManager.shared
 
     var body: some SwiftUI.View {
+        let lang = localization.currentLanguage
+        let translatedHeading = localization.translate(title, to: lang).uppercased(with: lang.locale)
+
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 8) {
                 ZStack {
@@ -985,7 +1026,7 @@ struct SectionHeaderView: SwiftUI.View {
                         .foregroundColor(color)
                 }
 
-                SwiftUI.Text(title.uppercased())
+                SwiftUI.Text(verbatim: translatedHeading)
                     .font(.system(size: 15, weight: .heavy, design: .rounded))
                     .foregroundColor(CSSTheme.primary)
                     .lineLimit(1)
@@ -1019,8 +1060,10 @@ struct CellularRefreshToggleRow: SwiftUI.View {
     let onText: String
     let offText: String
     @Binding var isOn: Bool
+    @ObservedObject private var localization = LocalizationManager.shared
 
     var body: some SwiftUI.View {
+        let lang = localization.currentLanguage
         HStack(spacing: 13) {
             ZStack {
                 RoundedRectangle(cornerRadius: 12, style: .continuous)
@@ -1032,10 +1075,10 @@ struct CellularRefreshToggleRow: SwiftUI.View {
             }
 
             VStack(alignment: .leading, spacing: 3) {
-                SwiftUI.Text(title)
+                SwiftUI.Text(verbatim: localization.translate(title, to: lang))
                     .font(.system(size: 16, weight: .bold))
                     .foregroundColor(CSSTheme.pureBlack)
-                SwiftUI.Text(isOn ? onText : offText)
+                SwiftUI.Text(verbatim: localization.translate(isOn ? onText : offText, to: lang))
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundColor(isOn ? CSSTheme.primary : CSSTheme.pureBlack)
                     .lineLimit(1)
@@ -1065,8 +1108,10 @@ struct ShortcutLinkRow: SwiftUI.View {
     let icon: String
     let color: SwiftUI.Color
     let urlString: String
+    @ObservedObject private var localization = LocalizationManager.shared
 
     var body: some SwiftUI.View {
+        let lang = localization.currentLanguage
         SwiftUI.Button(action: {
             if let url = URL(string: urlString) {
                 UIApplication.shared.open(url)
@@ -1082,7 +1127,7 @@ struct ShortcutLinkRow: SwiftUI.View {
                         .foregroundColor(color)
                 }
 
-                SwiftUI.Text(title)
+                SwiftUI.Text(verbatim: localization.translate(title, to: lang))
                     .font(.system(size: 15.5, weight: .bold))
                     .foregroundColor(CSSTheme.pureBlack)
                     .multilineTextAlignment(.leading)
@@ -1091,7 +1136,7 @@ struct ShortcutLinkRow: SwiftUI.View {
 
                 // Nút viên thuốc có icon mũi tên tinh tế đồng bộ với các nút hành động trong App
                 HStack(spacing: 4) {
-                    SwiftUI.Text(buttonTitle)
+                    SwiftUI.Text(verbatim: localization.translate(buttonTitle, to: lang))
                         .font(.system(size: 13, weight: .heavy))
                     SwiftUI.Image(systemName: "arrow.up.right")
                         .font(.system(size: 11, weight: .heavy))
@@ -1129,12 +1174,14 @@ struct RemoteGuideImageView: SwiftUI.View {
     let loadingText: String
     let errorText: String
 
+    @ObservedObject private var localization = LocalizationManager.shared
     @State private var uiImage: UIImage? = nil
     @State private var didFail: Bool = false
 
     private let frameCornerRadius: CGFloat = CSSTheme.mediaFrameCornerRadius
 
     var body: some SwiftUI.View {
+        let lang = localization.currentLanguage
         VStack(alignment: .leading, spacing: 14) {
             // Thanh tiêu đề Bước 1 / Bước 2 đồng bộ kích thước với hộp chú thích của mục Video
             VStack(spacing: 6) {
@@ -1142,7 +1189,7 @@ struct RemoteGuideImageView: SwiftUI.View {
                     HStack(spacing: 6) {
                         SwiftUI.Image(systemName: "sparkles")
                             .font(.system(size: 11, weight: .heavy))
-                        SwiftUI.Text(badge)
+                        SwiftUI.Text(verbatim: localization.translate(badge, to: lang))
                             .font(.system(size: 12, weight: .heavy))
                     }
                     .foregroundColor(.white)
@@ -1159,7 +1206,7 @@ struct RemoteGuideImageView: SwiftUI.View {
                     .shadow(color: CSSTheme.primary.opacity(0.25), radius: 4, x: 0, y: 2)
                 }
 
-                SwiftUI.Text(caption)
+                SwiftUI.Text(verbatim: localization.translate(caption, to: lang))
                     .font(.system(size: 14.5, weight: .bold))
                     .foregroundColor(CSSTheme.pureBlack)
                     .multilineTextAlignment(.center)
@@ -1197,7 +1244,7 @@ struct RemoteGuideImageView: SwiftUI.View {
                     SwiftUI.Image(systemName: "wifi.exclamationmark")
                         .font(.title2)
                         .foregroundColor(CSSTheme.primary)
-                    SwiftUI.Text(errorText)
+                    SwiftUI.Text(verbatim: localization.translate(errorText, to: lang))
                         .font(.system(size: 13.5, weight: .semibold))
                         .foregroundColor(CSSTheme.pureBlack)
                         .multilineTextAlignment(.center)
@@ -1218,7 +1265,7 @@ struct RemoteGuideImageView: SwiftUI.View {
                 HStack(spacing: 10) {
                     ProgressView()
                         .tint(CSSTheme.primary)
-                    SwiftUI.Text(loadingText)
+                    SwiftUI.Text(verbatim: localization.translate(loadingText, to: lang))
                         .font(.system(size: 13.5, weight: .semibold))
                         .foregroundColor(CSSTheme.pureBlack)
                 }

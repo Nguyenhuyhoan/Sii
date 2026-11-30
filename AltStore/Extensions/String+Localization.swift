@@ -1083,7 +1083,7 @@ private enum LocalizationCatalog {
         ]
         var dict = [String: String](minimumCapacity: 680)
         for group in allGroups {
-            for (vi, en) where !vi.isEmpty && !en.isEmpty {
+            for (vi, en) in group where !vi.isEmpty && !en.isEmpty {
                 dict[vi] = en
             }
         }

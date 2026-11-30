@@ -2716,7 +2716,7 @@ private extension SettingsViewController
         let currentLang = LocalizationManager.shared.activeLanguage
         let alertController = UIAlertController(
             title: "Chọn ngôn ngữ".loc,
-          
+          message: nil,
             preferredStyle: .actionSheet
         )
         alertController.overrideUserInterfaceStyle = .light

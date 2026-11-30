@@ -545,6 +545,7 @@ private enum LocalizationCatalog {
 
         // --- NewsViewController (Tổng quan & Tính năng 4G) ---
         ("Tổng quan & Tính năng", "Overview & Features"),
+        ("TỔNG QUAN & TÍNH NĂNG", "OVERVIEW & FEATURES"),
         ("Tự động làm mới ứng dụng qua 4G/5G & Hướng dẫn Phím tắt", "Auto-refresh apps over 4G/5G & Shortcuts Guide"),
         ("PHÍM TẮT & LÀM MỚI 4G", "SHORTCUTS & 4G REFRESH"),
         ("Bật 'Cellular Refresh' và thêm các phím tắt để tự động gia hạn ứng dụng trực tiếp qua mạng 4G/5G.", "Enable 'Cellular Refresh' and add shortcuts to automatically refresh apps directly over 4G/5G."),
@@ -1697,17 +1698,41 @@ private enum SwiftUILocalizedKeyExtractor {
 
 /// View trung gian tự động lắng nghe `LocalizationManager.shared.currentLanguage` để mọi nút/nhãn/ô nhập SwiftUI
 /// tự động đổi ngôn ngữ tức thì ngay cả khi màn hình cha không khai báo `@ObservedObject`.
-private struct ReactiveLocalizedTextView: View {
-    let rawSource: String
+public struct ReactiveLocalizedTextView: SwiftUI.View {
+    private let rawSource: String
     @ObservedObject private var manager = LocalizationManager.shared
 
-    init(_ rawSource: String) {
+    public init(_ rawSource: String) {
         self.rawSource = rawSource
     }
 
-    var body: some View {
+    public var body: some SwiftUI.View {
         let _ = manager.currentLanguage
         SwiftUILocalizedKeyExtractor.createTranslatedMarkdownOrVerbatimText(rawSource)
+    }
+}
+
+/// ViewModifier giúp bất kỳ cây giao diện SwiftUI nào tự động đồng bộ `Locale` và lắng nghe sự kiện chuyển ngôn ngữ tức thì.
+private struct SwiftUILanguageObserverModifier: SwiftUI.ViewModifier {
+    let recreateSubtree: Bool
+    @ObservedObject private var manager = LocalizationManager.shared
+
+    func body(content: Content) -> some SwiftUI.View {
+        if recreateSubtree {
+            content
+                .environment(\.locale, manager.currentLanguage.locale)
+                .id(manager.currentLanguage.rawValue)
+        } else {
+            content
+                .environment(\.locale, manager.currentLanguage.locale)
+        }
+    }
+}
+
+public extension SwiftUI.View {
+    /// Gắn vào View gốc SwiftUI để tự động đồng bộ `Locale` và cập nhật ngôn ngữ tức thì không cần khởi động lại ứng dụng.
+    func observeAppLanguage(recreateSubtree: Bool = false) -> some SwiftUI.View {
+        self.modifier(SwiftUILanguageObserverModifier(recreateSubtree: recreateSubtree))
     }
 }
 
@@ -2407,7 +2432,10 @@ final class AppAutoLocalizer: @unchecked Sendable {
     }
 
     /// Dịch NSAttributedString có chứa icon NSTextAttachment (\u{FFFC}) mà không làm mất icon
-    fileprivate func translateAttributedStringPreservingAttachments(_ attr: NSAttributedString) -> NSAttributedString {
+    fileprivate func translateAttributedStringPreservingAttachments(
+        _ attr: NSAttributedString,
+        to targetLanguage: AppLanguage? = nil
+    ) -> NSAttributedString {
         guard attr.length > 0 else { return attr }
         let mutable = NSMutableAttributedString()
         attr.enumerateAttributes(in: NSRange(location: 0, length: attr.length), options: []) { attrs, range, _ in
@@ -2417,11 +2445,11 @@ final class AppAutoLocalizer: @unchecked Sendable {
                 let rawSub = (attr.string as NSString).substring(with: range)
                 if rawSub.contains("\u{FFFC}") {
                     let parts = rawSub.components(separatedBy: "\u{FFFC}")
-                    let translatedParts = parts.map { LocalizationManager.shared.translate($0) }
+                    let translatedParts = parts.map { LocalizationManager.shared.translate($0, to: targetLanguage) }
                     let joined = translatedParts.joined(separator: "\u{FFFC}")
                     mutable.append(NSAttributedString(string: joined, attributes: attrs))
                 } else {
-                    let translatedSub = LocalizationManager.shared.translate(rawSub)
+                    let translatedSub = LocalizationManager.shared.translate(rawSub, to: targetLanguage)
                     mutable.append(NSAttributedString(string: translatedSub, attributes: attrs))
                 }
             }
@@ -2429,18 +2457,22 @@ final class AppAutoLocalizer: @unchecked Sendable {
         return mutable
     }
 
-    fileprivate func translateAttributedStringPreservingStyle(_ attr: NSAttributedString, forcedBaseString: String? = nil) -> NSAttributedString {
+    fileprivate func translateAttributedStringPreservingStyle(
+        _ attr: NSAttributedString,
+        forcedBaseString: String? = nil,
+        to targetLanguage: AppLanguage? = nil
+    ) -> NSAttributedString {
         guard attr.length > 0 else {
             return attr
         }
 
         if attr.string.contains("\u{FFFC}") {
-            return translateAttributedStringPreservingAttachments(attr)
+            return translateAttributedStringPreservingAttachments(attr, to: targetLanguage)
         }
 
         // Nếu toàn bộ chuỗi có cùng 1 định dạng hoặc khớp nguyên câu, giữ trọn bộ attributes ở ký tự đầu
         let fullRaw = forcedBaseString ?? attr.string
-        let fullTranslated = LocalizationManager.shared.translate(fullRaw)
+        let fullTranslated = LocalizationManager.shared.translate(fullRaw, to: targetLanguage)
 
         var rangeCheck = NSRange(location: 0, length: 0)
         _ = attr.attributes(at: 0, effectiveRange: &rangeCheck)
@@ -2455,7 +2487,7 @@ final class AppAutoLocalizer: @unchecked Sendable {
         var didChangeAnyRun = false
         attr.enumerateAttributes(in: NSRange(location: 0, length: attr.length), options: []) { attrs, range, _ in
             let subRaw = (attr.string as NSString).substring(with: range)
-            let subTranslated = LocalizationManager.shared.translate(subRaw)
+            let subTranslated = LocalizationManager.shared.translate(subRaw, to: targetLanguage)
             if subTranslated != subRaw {
                 didChangeAnyRun = true
             }
@@ -2489,8 +2521,9 @@ final class AppAutoLocalizer: @unchecked Sendable {
 
     fileprivate func captureOrResolveBaseAttributedText(for object: AnyObject, incoming: NSAttributedString) -> NSAttributedString {
         if let saved = objc_getAssociatedObject(object, &Self.originalAttrTextKey) as? NSAttributedString {
-            let savedVi = translateAttributedStringPreservingAttachments(saved).string
-            if incoming.string == saved.string || incoming.string == savedVi {
+            let savedVi = translateAttributedStringPreservingAttachments(saved, to: .vi).string
+            let savedEn = translateAttributedStringPreservingAttachments(saved, to: .en).string
+            if incoming.string == saved.string || incoming.string == savedVi || incoming.string == savedEn {
                 return saved
             }
         }
@@ -2520,8 +2553,15 @@ final class AppAutoLocalizer: @unchecked Sendable {
     ) -> NSAttributedString {
         var dict = (objc_getAssociatedObject(button, &Self.originalButtonAttrTitlesKey) as? [UInt: NSAttributedString]) ?? [:]
         if let saved = dict[state.rawValue] {
-            let savedVi = LocalizationManager.shared.translate(saved.string, to: .vi)
-            let savedEn = LocalizationManager.shared.translate(saved.string, to: .en)
+            let savedVi: String
+            let savedEn: String
+            if saved.string.contains("\u{FFFC}") {
+                savedVi = translateAttributedStringPreservingAttachments(saved, to: .vi).string
+                savedEn = translateAttributedStringPreservingAttachments(saved, to: .en).string
+            } else {
+                savedVi = LocalizationManager.shared.translate(saved.string, to: .vi)
+                savedEn = LocalizationManager.shared.translate(saved.string, to: .en)
+            }
             if incoming.string == saved.string || incoming.string == savedVi || incoming.string == savedEn {
                 return saved
             }
@@ -2753,6 +2793,19 @@ private extension UISearchBar {
     }
 }
 
+/// Tự động gỡ bỏ đăng ký NotificationCenter ngay khi UIViewController được giải phóng khỏi bộ nhớ
+private final class LocalizationObserverToken {
+    private let token: NSObjectProtocol
+
+    init(_ token: NSObjectProtocol) {
+        self.token = token
+    }
+
+    deinit {
+        NotificationCenter.default.removeObserver(token)
+    }
+}
+
 private extension UIViewController {
     private static var languageObserverKey: UInt8 = 0
 
@@ -2762,7 +2815,7 @@ private extension UIViewController {
 
         // Tự động đăng ký lắng nghe sự kiện đổi ngôn ngữ cho MỌI UIViewController (bao gồm cả NewsViewController - Tổng quan & Tính năng)
         if objc_getAssociatedObject(self, &Self.languageObserverKey) == nil {
-            let token = NotificationCenter.default.addObserver(
+            let rawToken = NotificationCenter.default.addObserver(
                 forName: LocalizationManager.languageDidChangeNotification,
                 object: nil,
                 queue: .main
@@ -2770,7 +2823,8 @@ private extension UIViewController {
                 guard let self = self else { return }
                 AppAutoLocalizer.shared.localizeViewController(self, forceReloadDataLists: true)
             }
-            objc_setAssociatedObject(self, &Self.languageObserverKey, token, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+            let wrapper = LocalizationObserverToken(rawToken)
+            objc_setAssociatedObject(self, &Self.languageObserverKey, wrapper, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
         }
 
         AppAutoLocalizer.shared.localizeViewController(self, forceReloadDataLists: false)

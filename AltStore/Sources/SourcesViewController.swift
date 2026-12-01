@@ -3,9 +3,6 @@
 //  SourcesViewController.swift
 //  AltStore
 //
-//  Created by Riley Testut on 3/17/20.
-//  Copyright © 2020 Riley Testut. All rights reserved.
-//
 
 @preconcurrency import UIKit
 import SwiftUI
@@ -14,28 +11,24 @@ import CoreData
 import ImageIO
 import Nuke
 
-// MARK: - 🎨 BỘ GIAO DIỆN CHUẨN CSS THEME (BẢN CŨ XANH - TÍM + ICON HERO BANNER BẢN MỚI)
 private struct SourcesCSSTheme {
     static let white = UIColor.white
-    static let pureBlack = UIColor.black                                                      // #000000 (Chữ đen tuyền độ tương phản tuyệt đối)
-    static let light = UIColor(red: 245/255, green: 248/255, blue: 255/255, alpha: 1.0)       // #f5f8ff (Đồng bộ innerRowBackground)
-    static let border = UIColor(red: 220/255, green: 226/255, blue: 236/255, alpha: 1.0)      // #dce2ec (Viền chuẩn toàn hệ thống)
-    static let innerBorder = UIColor(red: 222/255, green: 229/255, blue: 240/255, alpha: 1.0) // #dee5f0
-    static let blue = UIColor(red: 0/255, green: 123/255, blue: 255/255, alpha: 1.0)          // #007bff (--primary-blue)
-    static let purple = UIColor(red: 111/255, green: 66/255, blue: 193/255, alpha: 1.0)       // #6f42c1 (--primary-purple)
-    static let green = UIColor(red: 40/255, green: 167/255, blue: 69/255, alpha: 1.0)         // #28a745 (--primary-green)
-    static let magenta = UIColor(red: 255/255, green: 0/255, blue: 255/255, alpha: 1.0)       // #ff00ff
-    static let dark = UIColor.black                                                           // #000000
+    static let pureBlack = UIColor.black
+    static let light = UIColor(red: 245/255, green: 248/255, blue: 255/255, alpha: 1.0)
+    static let border = UIColor(red: 220/255, green: 226/255, blue: 236/255, alpha: 1.0)
+    static let innerBorder = UIColor(red: 222/255, green: 229/255, blue: 240/255, alpha: 1.0)
+    static let blue = UIColor(red: 0/255, green: 123/255, blue: 255/255, alpha: 1.0)
+    static let purple = UIColor(red: 111/255, green: 66/255, blue: 193/255, alpha: 1.0)
+    static let green = UIColor(red: 40/255, green: 167/255, blue: 69/255, alpha: 1.0)
+    static let magenta = UIColor(red: 255/255, green: 0/255, blue: 255/255, alpha: 1.0)
+    static let dark = UIColor.black
 
-    // Gradient Background (#f3e0ff -> #e0f7ff)
     static let bgGradientStart = UIColor(red: 243/255, green: 224/255, blue: 255/255, alpha: 1.0).cgColor
     static let bgGradientEnd = UIColor(red: 224/255, green: 247/255, blue: 255/255, alpha: 1.0).cgColor
 
-    // Hero Gradient (rgba(0,123,255,.95) -> rgba(111,66,193,.92))
     static let heroStart = UIColor(red: 0/255, green: 123/255, blue: 255/255, alpha: 0.95).cgColor
     static let heroEnd = UIColor(red: 111/255, green: 66/255, blue: 193/255, alpha: 0.92).cgColor
 
-    // Chỉ giữ lại Gradient cho Icon trên cùng "Tin Tức Và Sửa Lỗi" ở bản mới
     static let pinkGradientStart = UIColor(red: 255/255, green: 90/255, blue: 165/255, alpha: 1.0).cgColor
     static let pinkGradientEnd = UIColor(red: 236/255, green: 38/255, blue: 143/255, alpha: 1.0).cgColor
 
@@ -43,7 +36,6 @@ private struct SourcesCSSTheme {
     static let innerCornerRadius: CGFloat = 14.0
     static let iPhoneImageCornerRadius: CGFloat = 22.0
 
-    /// Áp dụng đổ bóng kép (Ambient + Tinted Blue Glow) chuẩn đồng bộ với các màn hình trước
     static func applyCardStyle(to view: UIView, cornerRadius: CGFloat = SourcesCSSTheme.cornerRadius) {
         view.backgroundColor = SourcesCSSTheme.white
         view.layer.cornerRadius = cornerRadius
@@ -59,13 +51,12 @@ private struct SourcesCSSTheme {
     }
 }
 
-// MARK: - 🎬 CÁC THÀNH PHẦN VIDEO ĐỒNG BỘ 100% VỚI TAB TỔNG QUAN (NEWSVIEWCONTROLLER)
 private enum OverviewVideoCSSTheme {
-    static let primary = SwiftUI.Color(red: 0/255, green: 123/255, blue: 255/255)      // #007bff (--primary-blue)
-    static let secondary = SwiftUI.Color(red: 111/255, green: 66/255, blue: 193/255)   // #6f42c1 (--primary-purple)
-    static let green = SwiftUI.Color(red: 40/255, green: 167/255, blue: 69/255)        // #28a745 (--primary-green)
-    static let red = SwiftUI.Color(red: 220/255, green: 53/255, blue: 69/255)          // #dc3545 (--primary-red)
-    static let pureBlack = SwiftUI.Color(red: 0/255, green: 0/255, blue: 0/255)        // #000000
+    static let primary = SwiftUI.Color(red: 0/255, green: 123/255, blue: 255/255)
+    static let secondary = SwiftUI.Color(red: 111/255, green: 66/255, blue: 193/255)
+    static let green = SwiftUI.Color(red: 40/255, green: 167/255, blue: 69/255)
+    static let red = SwiftUI.Color(red: 220/255, green: 53/255, blue: 69/255)
+    static let pureBlack = SwiftUI.Color(red: 0/255, green: 0/255, blue: 0/255)
 
     static let heroStart = SwiftUI.Color(red: 0/255, green: 123/255, blue: 255/255).opacity(0.95)
     static let heroEnd = SwiftUI.Color(red: 111/255, green: 66/255, blue: 193/255).opacity(0.92)
@@ -117,7 +108,6 @@ private struct OverviewBounceButtonStyle: ButtonStyle {
     }
 }
 
-/// Bộ tải và giải mã Thumbnail Video YouTube trên Background Thread + Cache RAM + Chống tải trùng lặp (Giống hệt NewsViewController)
 private final class OverviewVideoPosterCacheManager: @unchecked Sendable {
     static let shared = OverviewVideoPosterCacheManager()
     private let cache = NSCache<NSString, UIImage>()
@@ -214,7 +204,6 @@ private final class OverviewVideoPosterCacheManager: @unchecked Sendable {
     }
 }
 
-/// Bộ quản lý dùng chung WKProcessPool giúp khi người dùng nhấn Play thì WebView mở tức thì mà không làm giật lúc cuộn
 @MainActor
 private final class OverviewWebKitWarmupPool {
     static let shared = OverviewWebKitWarmupPool()
@@ -314,9 +303,6 @@ private struct OverviewSkySectionCard<Content: SwiftUI.View>: SwiftUI.View {
     }
 }
 
-// MARK: - 🎬 KHUNG VIDEO DỌC 9:19.5 SIÊU MƯỢT (CHỐNG ĐƠ/GIẬT 100% KHI LƯỚT CUỘN - GIỐNG HỆT NEWSVIEWCONTROLLER)
-/// Khi người dùng lướt cuộn: Hiển thị ảnh Poster tĩnh đã giải mã sẵn trên RAM (nhẹ như 1 bức ảnh thường, không khởi tạo WKWebView lúc đang cuộn).
-/// Khi người dùng chạm vào xem: Lập tức bung trình phát YouTube.
 private struct OverviewIPhone14VerticalVideoFrameView: SwiftUI.View {
     let videoID: String
     @State private var isPlayerActive: Bool = false
@@ -388,7 +374,6 @@ private struct OverviewIPhone14VerticalVideoFrameView: SwiftUI.View {
             }
         } label: {
             ZStack {
-                // Lớp nền Poster Video đã giải mã sẵn
                 GeometryReader { geo in
                     if let poster = posterImage {
                         SwiftUI.Image(uiImage: poster)
@@ -408,7 +393,6 @@ private struct OverviewIPhone14VerticalVideoFrameView: SwiftUI.View {
                     }
                 }
 
-                // Lớp phủ tối nhẹ làm nổi bật nút Play
                 LinearGradient(
                     colors: [
                         SwiftUI.Color.black.opacity(0.25),
@@ -419,7 +403,6 @@ private struct OverviewIPhone14VerticalVideoFrameView: SwiftUI.View {
                     endPoint: .bottom
                 )
 
-                // Nút Play trung tâm + Nhãn hướng dẫn
                 VStack(spacing: 14) {
                     ZStack {
                         Circle()
@@ -464,7 +447,6 @@ private struct OverviewIPhone14VerticalVideoFrameView: SwiftUI.View {
     }
 }
 
-/// WebView nhúng trình phát YouTube tối ưu cho khung dọc 9:19.5 (Chỉ nạp khi người dùng bấm Play - Giống hệt NewsViewController)
 private struct OverviewYouTubeVerticalPlayerWebView: UIViewRepresentable {
     let videoID: String
     let isVisibleOnScreen: Bool
@@ -565,7 +547,6 @@ private struct OverviewYouTubeVerticalPlayerWebView: UIViewRepresentable {
     }
 }
 
-/// Mục Video hướng dẫn lấy nguyên bản từ `shortcutVideoGuideSection` của tab Tổng quan
 private struct OverviewVideoGuideSectionView: SwiftUI.View {
     let videoID: String
 
@@ -608,7 +589,6 @@ private struct OverviewVideoGuideSectionView: SwiftUI.View {
     }
 }
 
-/// UIKit Wrapper nhúng hoàn chỉnh phần Video của tab Tổng quan vào StackView của trang chi tiết
 private final class OverviewHostedVideoSectionView: UIView {
     private let hostingController: UIHostingController<OverviewVideoGuideSectionView>
 
@@ -651,7 +631,6 @@ private final class OverviewHostedVideoSectionView: UIView {
     }
 }
 
-// MARK: - 🌈 LỚP NỀN GRADIENT CỐ ĐỊNH (KHÔNG BỊ TRẮNG KHI CUỘN XUỐNG DƯỚI)
 private final class SourcesGradientBackgroundView: UIView {
     override class var layerClass: AnyClass {
         return CAGradientLayer.self
@@ -675,7 +654,6 @@ private final class SourcesGradientBackgroundView: UIView {
     }
 }
 
-// MARK: - ➖ THANH GẠCH CHÂN GRADIENT XANH - TÍM (38x3.5pt ĐỒNG BỘ BẢN CŨ)
 private final class SourcesAccentUnderlineView: UIView {
     override class var layerClass: AnyClass {
         return CAGradientLayer.self
@@ -701,7 +679,6 @@ private final class SourcesAccentUnderlineView: UIView {
     }
 }
 
-// MARK: - 🖼️ LỚP KHUNG VIỀN GRADIENT TỰ ĐỘNG CO GIÃN 100% THEO KÍCH THƯỚC ẢNH (BẢN CŨ XANH - TÍM)
 private final class GradientBorderContainerView: UIView {
     override class var layerClass: AnyClass {
         return CAGradientLayer.self
@@ -730,14 +707,12 @@ private final class GradientBorderContainerView: UIView {
     }
 }
 
-// Giữ nguyên class này để Storyboard không bao giờ báo lỗi thiếu class khi load Nib
 @objc(SourcesFooterView)
 private final class SourcesFooterView: TextCollectionReusableView {
     @IBOutlet var activityIndicatorView: UIActivityIndicatorView!
     @IBOutlet var textView: UITextView!
 }
 
-// MARK: - 📚 MÔ HÌNH DỮ LIỆU & BỘ PHÂN TÍCH HƯỚNG DẪN TỪ GITHUB (GIỮ NGUYÊN CHỨC NĂNG BẢN MỚI)
 private struct GuideContentBlock: Hashable {
     enum BlockType: Hashable {
         case text(String)
@@ -816,7 +791,6 @@ private enum GuideParser {
         case downloadLink(URL)
     }
 
-    /// Xóa bỏ con số đầu dòng (ví dụ: "1.", "2)", "Bước 1:") hoặc ký tự gạch đầu dòng để chuẩn hóa sang dấu chấm đầu dòng
     static func stripLeadingNumberOrBullet(from line: String) -> String {
         var cleaned = line.trimmingCharacters(in: .whitespacesAndNewlines)
         let pattern = #"^(?:(?:\d+[\.\)\:\-]?)|(?:[•\-\*\+]))\s*"#
@@ -826,7 +800,6 @@ private enum GuideParser {
         return cleaned.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    /// Làm sạch các dấu câu dính ở cuối hoặc đầu URL khi tách từ văn bản
     static func cleanCandidateURLString(_ raw: String) -> String {
         var cleaned = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         let leadingChars = CharacterSet(charactersIn: "<>\"'()[]{}")
@@ -838,12 +811,10 @@ private enum GuideParser {
         return cleaned.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    /// Tự động chuẩn hóa mọi dạng link GitHub (`github.com/.../blob/...`, `github.com/.../raw/...`, `raw.githubusercontent.com/...`) để tải trực tiếp
     static func convertToRawGitHubURL(_ urlString: String) -> URL? {
         var cleaned = cleanCandidateURLString(urlString)
         guard !cleaned.isEmpty else { return nil }
 
-        // 1. Chuyển https://github.com/user/repo/blob/branch/path -> https://raw.githubusercontent.com/user/repo/branch/path
         if cleaned.contains("github.com") {
             cleaned = cleaned
                 .replacingOccurrences(of: "http://github.com/", with: "https://github.com/")
@@ -862,7 +833,6 @@ private enum GuideParser {
             }
         }
 
-        // 2. Chuẩn hóa link raw.githubusercontent.com nếu có chứa /refs/heads/ hoặc ?raw=true
         if cleaned.contains("raw.githubusercontent.com") {
             cleaned = cleaned.replacingOccurrences(of: "/refs/heads/", with: "/")
         }
@@ -885,7 +855,6 @@ private enum GuideParser {
         return nil
     }
 
-    /// Tách mã Video ID chuẩn từ mọi định dạng link YouTube (watch?v=, youtu.be/, shorts/, embed/, live/)
     static func extractYouTubeVideoID(from urlString: String) -> String? {
         let cleaned = cleanCandidateURLString(urlString)
         guard let url = URL(string: cleaned),
@@ -933,7 +902,6 @@ private enum GuideParser {
         return nil
     }
 
-    /// Kiểm tra xem link có phải là link ảnh trên GitHub hay không
     static func extractGitHubImageURL(from urlString: String) -> URL? {
         let cleaned = cleanCandidateURLString(urlString)
         guard cleaned.lowercased().hasPrefix("http://") || cleaned.lowercased().hasPrefix("https://"),
@@ -958,7 +926,6 @@ private enum GuideParser {
         return nil
     }
 
-    /// Phân loại bất kỳ đường dẫn http/https nào thành: Ảnh GitHub, Video YouTube, hoặc Nút Tải Về
     private static func classifyURL(from rawCandidate: String) -> DetectedLinkType? {
         let cleaned = cleanCandidateURLString(rawCandidate)
         guard cleaned.lowercased().hasPrefix("http://") || cleaned.lowercased().hasPrefix("https://"),
@@ -966,17 +933,14 @@ private enum GuideParser {
             return nil
         }
 
-        // 1. Ưu tiên kiểm tra link Video YouTube trước
         if let ytID = extractYouTubeVideoID(from: cleaned) {
             return .youtubeVideo(ytID)
         }
 
-        // 2. Kiểm tra link ảnh GitHub
         if let ghImageURL = extractGitHubImageURL(from: cleaned) {
             return .githubImage(ghImageURL)
         }
 
-        // 3. Mọi link khác: Nếu là link file trên GitHub (không phải ảnh) thì tự chuyển sang raw URL để tải thẳng file, còn lại giữ nguyên URL
         let lower = cleaned.lowercased()
         if (lower.contains("github.com") || lower.contains("githubusercontent.com")),
            (lower.contains("/blob/") || lower.contains("/raw/")),
@@ -993,14 +957,12 @@ private enum GuideParser {
         return nil
     }
 
-    /// Phân tích toàn bộ nội dung file `huongdan.txt` và sắp xếp số trước `TTT` từ lớn nhất đến nhỏ nhất
     static func parse(_ rawText: String) -> [GuideArticle] {
         let normalized = rawText
             .replacingOccurrences(of: "\r\n", with: "\n")
             .replacingOccurrences(of: "\r", with: "\n")
         let lines = normalized.components(separatedBy: "\n")
 
-        // Regex nhận diện tiêu đề dạng: "1TTT: Hướng Dẫn..." hoặc "25TTT: ..."
         let headerPattern = #"^\s*(\d+)\s*TTT\s*:\s*(.+)$"#
         let headerRegex = try? NSRegularExpression(pattern: headerPattern, options: [.caseInsensitive])
 
@@ -1034,7 +996,6 @@ private enum GuideParser {
                 currentLines = []
             } else {
                 let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
-                // Bỏ qua các dòng ký tự kết thúc rác như "….,,,"
                 if !trimmed.isEmpty && trimmed.range(of: #"^[.,…\s]+$"#, options: .regularExpression) != nil {
                     continue
                 }
@@ -1046,11 +1007,9 @@ private enum GuideParser {
 
         finalizeCurrentArticle()
 
-        // Sắp xếp giảm dần: Tiêu đề nào có số trước TTT lớn nhất đứng đầu tiên, tiếp tục lớn thứ 2...
         return articles.sorted { $0.orderNumber > $1.orderNumber }
     }
 
-    /// Tách văn bản, link ảnh GitHub, link YouTube và link tải về thành các khối riêng biệt
     private static func parseContentBlocks(from lines: [String]) -> [GuideContentBlock] {
         var blocks: [GuideContentBlock] = []
         var currentTextBuffer: [String] = []
@@ -3050,7 +3009,6 @@ private extension SourcesViewController {
     }
 }
 
-// MARK: - 📋 UITABLEVIEW DATASOURCE & DELEGATE
 extension SourcesViewController: UITableViewDataSource, UITableViewDelegate {
     func numberOfSections(in tableView: UITableView) -> Int {
         return 1
@@ -3093,7 +3051,6 @@ extension SourcesViewController: UITableViewDataSource, UITableViewDelegate {
     }
 }
 
-// MARK: - 👆 HỖ TRỢ VUỐT TỪ CẠNH TRÁI MÀN HÌNH ĐỂ QUAY LẠI
 extension SourcesViewController: UIGestureRecognizerDelegate {
     func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
         #if !os(tvOS)

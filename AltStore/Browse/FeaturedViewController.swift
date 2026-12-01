@@ -3,35 +3,30 @@
 //  FeaturedViewController.swift
 //  AltStore
 //
-//  Created by Riley Testut on 11/8/23.
-//  Copyright © 2023 Riley Testut. All rights reserved.
-//
 
 @preconcurrency import UIKit
 import CoreData
 @preconcurrency import Nuke
 
-// MARK: - 🎨 BỘ GIAO DIỆN CHUẨN CSS THEME (ĐỒNG BỘ 100% VỚI NEWS, SETTINGS & MY APPS)
 private struct FeaturedCSSTheme {
-    static let primary = UIColor(red: 44/255, green: 62/255, blue: 80/255, alpha: 1.0)      // #2c3e50
-    static let secondary = UIColor(red: 52/255, green: 73/255, blue: 94/255, alpha: 1.0)    // #34495e
-    static let white = UIColor.white                                                        // #ffffff
-    static let pureBlack = UIColor.black                                                    // #000000
-    static let darkGray = UIColor(red: 55/255, green: 65/255, blue: 81/255, alpha: 1.0)     // #374151
-    static let light = UIColor(red: 245/255, green: 248/255, blue: 255/255, alpha: 1.0)     // #f5f8ff
-    static let border = UIColor(red: 220/255, green: 226/255, blue: 236/255, alpha: 1.0)    // #dce2ec
-    static let cardBorder = UIColor(red: 230/255, green: 235/255, blue: 242/255, alpha: 1.0)// #e6ebf2
-    static let innerBorder = UIColor(red: 222/255, green: 229/255, blue: 240/255, alpha: 1.0)// #dee5f0
-    static let blue = UIColor(red: 0/255, green: 123/255, blue: 255/255, alpha: 1.0)        // #007bff
-    static let purple = UIColor(red: 111/255, green: 66/255, blue: 193/255, alpha: 1.0)     // #6f42c1
-    static let green = UIColor(red: 40/255, green: 167/255, blue: 69/255, alpha: 1.0)       // #28a745
-    static let red = UIColor(red: 220/255, green: 53/255, blue: 69/255, alpha: 1.0)         // #dc3545
-    static let infoBg = UIColor(red: 238/255, green: 245/255, blue: 255/255, alpha: 1.0)    // #eef5ff
+    static let primary = UIColor(red: 44/255, green: 62/255, blue: 80/255, alpha: 1.0)
+    static let secondary = UIColor(red: 52/255, green: 73/255, blue: 94/255, alpha: 1.0)
+    static let white = UIColor.white
+    static let pureBlack = UIColor.black
+    static let darkGray = UIColor(red: 55/255, green: 65/255, blue: 81/255, alpha: 1.0)
+    static let light = UIColor(red: 245/255, green: 248/255, blue: 255/255, alpha: 1.0)
+    static let border = UIColor(red: 220/255, green: 226/255, blue: 236/255, alpha: 1.0)
+    static let cardBorder = UIColor(red: 230/255, green: 235/255, blue: 242/255, alpha: 1.0)
+    static let innerBorder = UIColor(red: 222/255, green: 229/255, blue: 240/255, alpha: 1.0)
+    static let blue = UIColor(red: 0/255, green: 123/255, blue: 255/255, alpha: 1.0)
+    static let purple = UIColor(red: 111/255, green: 66/255, blue: 193/255, alpha: 1.0)
+    static let green = UIColor(red: 40/255, green: 167/255, blue: 69/255, alpha: 1.0)
+    static let red = UIColor(red: 220/255, green: 53/255, blue: 69/255, alpha: 1.0)
+    static let infoBg = UIColor(red: 238/255, green: 245/255, blue: 255/255, alpha: 1.0)
     static let purplePillBg = UIColor(red: 243/255, green: 232/255, blue: 255/255, alpha: 1.0)
 
-    /// Màu Gradient Hồng cho Icon tiêu đề (Giống hệt 100% với NewsViewController & SourcesViewController)
-    static let pinkGradientStart = UIColor(red: 255/255, green: 90/255, blue: 165/255, alpha: 1.0).cgColor // #ff5aa5
-    static let pinkGradientEnd = UIColor(red: 236/255, green: 38/255, blue: 143/255, alpha: 1.0).cgColor   // #ec268f
+    static let pinkGradientStart = UIColor(red: 255/255, green: 90/255, blue: 165/255, alpha: 1.0).cgColor
+    static let pinkGradientEnd = UIColor(red: 236/255, green: 38/255, blue: 143/255, alpha: 1.0).cgColor
 
     static let bgGradientStart = UIColor(red: 243/255, green: 224/255, blue: 255/255, alpha: 1.0).cgColor
     static let bgGradientEnd = UIColor(red: 224/255, green: 247/255, blue: 255/255, alpha: 1.0).cgColor
@@ -40,7 +35,6 @@ private struct FeaturedCSSTheme {
     static let heroEnd = UIColor(red: 111/255, green: 66/255, blue: 193/255, alpha: 0.90).cgColor
 }
 
-// MARK: - 🌸 HUY HIỆU ICON TIÊU ĐỀ TRÒN GRADIENT HỒNG (GIỐNG HỆT NEWSVIEWCONTROLLER)
 private final class FeaturedPinkGradientIconBadgeView: UIView {
     private let gradientLayer = CAGradientLayer()
     private let iconImageView = UIImageView()
@@ -62,20 +56,17 @@ private final class FeaturedPinkGradientIconBadgeView: UIView {
         translatesAutoresizingMaskIntoConstraints = false
         backgroundColor = .clear
 
-        // Lớp nền Circle Gradient Hồng (#ff5aa5 -> #ec268f) từ góc trên trái xuống góc dưới phải
         gradientLayer.colors = [FeaturedCSSTheme.pinkGradientStart, FeaturedCSSTheme.pinkGradientEnd]
         gradientLayer.startPoint = CGPoint(x: 0.0, y: 0.0)
         gradientLayer.endPoint = CGPoint(x: 1.0, y: 1.0)
         gradientLayer.cornerRadius = badgeSize / 2.0
         layer.insertSublayer(gradientLayer, at: 0)
 
-        // Viền trắng mờ 0.65, độ dày 1.2pt giống hệt NewsViewController
         layer.cornerRadius = badgeSize / 2.0
         layer.borderWidth = 1.2
         layer.borderColor = UIColor.white.withAlphaComponent(0.65).cgColor
         layer.masksToBounds = true
 
-        // Icon SF Symbol màu trắng độ đậm .bold ở chính giữa
         iconImageView.translatesAutoresizingMaskIntoConstraints = false
         let config = UIImage.SymbolConfiguration(pointSize: symbolSize, weight: .bold)
         iconImageView.image = UIImage(systemName: symbolName, withConfiguration: config)
@@ -102,7 +93,6 @@ private final class FeaturedPinkGradientIconBadgeView: UIView {
     }
 }
 
-// MARK: - 🌈 LỚP NỀN GRADIENT CỐ ĐỊNH CHUẨN CSS
 private final class FeaturedGradientBackgroundView: UIView {
     override class var layerClass: AnyClass { CAGradientLayer.self }
 
@@ -124,7 +114,6 @@ private final class FeaturedGradientBackgroundView: UIView {
     }
 }
 
-// MARK: - 📦 CẤU TRÚC DỮ LIỆU NGUỒN & ỨNG DỤNG ĐA NĂNG (CODABLE LƯU SẴN Ổ CỨNG & SENDABLE)
 private struct FeaturedRepoSource: Codable, Equatable, Sendable {
     let urlString: String
     var displayName: String
@@ -197,7 +186,6 @@ private struct FeaturedDownloadedIPAEntry: Codable, Equatable, Sendable {
     }
 }
 
-// MARK: - 🧠 BỘ GIẢI MÃ ĐA NĂNG (UNIVERSAL JSON PARSER CHO MỌI CHUẨN REPO JSON)
 private enum FeaturedUniversalRepoParser {
     static func parse(data: Data, fallbackSource: FeaturedRepoSource) -> (repoName: String, repoIcon: String?, apps: [FeaturedAppItem]) {
         guard !Task.isCancelled else {
@@ -350,7 +338,6 @@ private enum FeaturedUniversalRepoParser {
     }
 }
 
-// MARK: - 📥 TRÌNH QUẢN LÝ TẢI IPA (% REALTIME) & KHO LƯU TRỮ FILE ĐÃ TẢI
 @MainActor
 private final class FeaturedIPADownloadCenter: NSObject, URLSessionDownloadDelegate {
     static let shared = FeaturedIPADownloadCenter()
@@ -614,7 +601,6 @@ private final class FeaturedIPADownloadCenter: NSObject, URLSessionDownloadDeleg
     }
 }
 
-// MARK: - 🗂️ TRÌNH QUẢN LÝ NGUỒN (LƯU SẴN TRÊN Ổ CỨNG - MỞ LÀ HIỆN NGAY + ĐỒNG BỘ TRONG NỀN)
 @MainActor
 private final class FeaturedSmartRepoStoreManager {
     static let shared = FeaturedSmartRepoStoreManager()
@@ -747,7 +733,6 @@ private final class FeaturedSmartRepoStoreManager {
         )
     ]
 
-    // Dữ liệu mồi (Preloaded Seed) giúp mở app lần đầu tiên cũng hiển thị danh sách ngay tức thì (0 giây)
     private static let instantBootstrapApps: [FeaturedAppItem] = [
         FeaturedAppItem(
             uniqueKey: "seed|com.rileytestut.Delta|1.6",
@@ -1066,7 +1051,6 @@ private final class FeaturedSmartRepoStoreManager {
     }
 }
 
-// MARK: - 🏷️ HEADER BANNER ĐỘC LẬP (.hero + ICON HỒNG ĐỒNG BỘ NEWSVIEWCONTROLLER + THANH TÌM KIẾM)
 private final class FeaturedWebScrollHeaderView: UIView, UITextFieldDelegate {
     private let heroCard = UIView()
     private let heroGradient = CAGradientLayer()
@@ -1075,7 +1059,6 @@ private final class FeaturedWebScrollHeaderView: UIView, UITextFieldDelegate {
     private let sourcesPillButton = UIButton(type: .system)
 
     private let centerTitleStack = UIStackView()
-    /// Huy hiệu Icon tròn Gradient Hồng + Icon tay cầm chơi game màu trắng giống hệt phong cách NewsViewController
     private let heroIconBadgeView = FeaturedPinkGradientIconBadgeView(
         symbolName: "gamecontroller.fill",
         badgeSize: 30,
@@ -1086,7 +1069,6 @@ private final class FeaturedWebScrollHeaderView: UIView, UITextFieldDelegate {
 
     private let filterStatusPillButton = UIButton(type: .system)
 
-    // Khung tìm kiếm chính (36pt)
     private let searchBoxView = UIView()
     private let searchIconView = UIImageView()
     let searchTextField = UITextField()
@@ -1124,7 +1106,6 @@ private final class FeaturedWebScrollHeaderView: UIView, UITextFieldDelegate {
     private func setupViews() {
         backgroundColor = .clear
 
-        // 1. Thẻ .hero Gradient
         heroCard.translatesAutoresizingMaskIntoConstraints = false
         heroCard.layer.cornerRadius = 16
         heroCard.layer.shadowColor = FeaturedCSSTheme.blue.cgColor
@@ -1139,7 +1120,6 @@ private final class FeaturedWebScrollHeaderView: UIView, UITextFieldDelegate {
         heroCard.layer.insertSublayer(heroGradient, at: 0)
         addSubview(heroCard)
 
-        // Nút Đã tải (Nền trắng, chữ xanh)
         downloadedPillButton.translatesAutoresizingMaskIntoConstraints = false
         downloadedPillButton.setTitle("📥 Đã tải", for: .normal)
         downloadedPillButton.setTitleColor(FeaturedCSSTheme.blue, for: .normal)
@@ -1153,7 +1133,6 @@ private final class FeaturedWebScrollHeaderView: UIView, UITextFieldDelegate {
         downloadedPillButton.addTarget(self, action: #selector(handleDownloadsTap), for: .touchUpInside)
         heroCard.addSubview(downloadedPillButton)
 
-        // Nút Nguồn (Nền trắng đồng bộ 100% với nút Đã tải)
         sourcesPillButton.translatesAutoresizingMaskIntoConstraints = false
         sourcesPillButton.setTitle("➕ Nguồn", for: .normal)
         sourcesPillButton.setTitleColor(FeaturedCSSTheme.blue, for: .normal)
@@ -1173,7 +1152,6 @@ private final class FeaturedWebScrollHeaderView: UIView, UITextFieldDelegate {
         centerTitleStack.spacing = 8
         heroCard.addSubview(centerTitleStack)
 
-        // Icon tròn nền Gradient Hồng (#ff5aa5 -> #ec268f) giống hệt NewsViewController
         centerTitleStack.addArrangedSubview(heroIconBadgeView)
 
         heroTitleLabel.text = "Kho App Game"
@@ -1204,7 +1182,6 @@ private final class FeaturedWebScrollHeaderView: UIView, UITextFieldDelegate {
         filterStatusPillButton.addTarget(self, action: #selector(handleFilterPillTap), for: .touchUpInside)
         heroCard.addSubview(filterStatusPillButton)
 
-        // 2. Thanh tìm kiếm đơn gọn (Cao 36pt)
         searchBoxView.translatesAutoresizingMaskIntoConstraints = false
         searchBoxView.backgroundColor = FeaturedCSSTheme.white
         searchBoxView.layer.cornerRadius = 11
@@ -1240,7 +1217,6 @@ private final class FeaturedWebScrollHeaderView: UIView, UITextFieldDelegate {
         searchTextField.addTarget(self, action: #selector(handleTextFieldEditingChanged(_:)), for: .editingChanged)
         searchBoxView.addSubview(searchTextField)
 
-        // 3. Hàng tiêu đề danh sách (Có ô Icon 24x24 bo góc 7pt nền xanh mờ 14% giống SectionHeaderView của NewsViewController)
         sectionRowStack.translatesAutoresizingMaskIntoConstraints = false
         sectionRowStack.axis = .horizontal
         sectionRowStack.alignment = .center
@@ -1378,18 +1354,15 @@ private final class FeaturedWebScrollHeaderView: UIView, UITextFieldDelegate {
     }
 }
 
-// MARK: - 📌 THANH NỔI THÔNG MINH KHI LƯỚT (MẶC ĐỊNH: ICON ĐÃ TẢI TRÁI + ICON TÌM KIẾM PHẢI ĐỒNG ĐIỆU; NHẤN ICON TÌM KIẾM -> MỞ KHUNG NHẬP; LƯỚT -> THU VỀ ICON)
 private final class FeaturedCompactFloatingBarView: UIView, UITextFieldDelegate {
     private let downloadButtonContainer = UIView()
     private let downloadIconButton = UIButton(type: .system)
     private let badgeLabel = UILabel()
 
-    // Nút Icon Tìm kiếm bên phải (đồng điệu 100% với nút Icon Đã tải bên trái)
     private let searchButtonContainer = UIView()
     private let searchIconButton = UIButton(type: .system)
     private let activeQueryDot = UIView()
 
-    // Khung nhập tìm kiếm mở rộng khi nhấn vào Icon Tìm kiếm
     private let searchContainer = UIView()
     private let searchIconView = UIImageView()
     let searchTextField = UITextField()
@@ -1411,7 +1384,6 @@ private final class FeaturedCompactFloatingBarView: UIView, UITextFieldDelegate 
         setupViews()
     }
 
-    // Cho phép chạm xuyên qua khoảng trống ở giữa 2 icon để người dùng cuộn/bấm vào danh sách app bên dưới bình thường
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
         guard !isHidden, alpha > 0.01 else { return nil }
 
@@ -1438,7 +1410,6 @@ private final class FeaturedCompactFloatingBarView: UIView, UITextFieldDelegate 
     private func setupViews() {
         backgroundColor = .clear
 
-        // 1. Nút nổi Icon Đã tải bên trái (Tròn 38x38pt, nền trắng tinh tế, có bóng nổi)
         downloadButtonContainer.translatesAutoresizingMaskIntoConstraints = false
         downloadButtonContainer.backgroundColor = FeaturedCSSTheme.white.withAlphaComponent(0.96)
         downloadButtonContainer.layer.cornerRadius = 19
@@ -1469,7 +1440,6 @@ private final class FeaturedCompactFloatingBarView: UIView, UITextFieldDelegate 
         badgeLabel.isHidden = true
         downloadButtonContainer.addSubview(badgeLabel)
 
-        // 2. Nút nổi Icon Tìm kiếm bên phải (Đồng điệu 100% với nút Icon Đã tải: Tròn 38x38pt, nền trắng 0.96, viền & bóng giống hệt)
         searchButtonContainer.translatesAutoresizingMaskIntoConstraints = false
         searchButtonContainer.backgroundColor = FeaturedCSSTheme.white.withAlphaComponent(0.96)
         searchButtonContainer.layer.cornerRadius = 19
@@ -1487,7 +1457,6 @@ private final class FeaturedCompactFloatingBarView: UIView, UITextFieldDelegate 
         searchIconButton.addTarget(self, action: #selector(handleSearchIconTap), for: .touchUpInside)
         searchButtonContainer.addSubview(searchIconButton)
 
-        // Chấm tròn nhỏ góc trên phải báo hiệu đang có từ khóa lọc (ví dụ đang lọc "Youtube")
         activeQueryDot.translatesAutoresizingMaskIntoConstraints = false
         activeQueryDot.backgroundColor = FeaturedCSSTheme.blue
         activeQueryDot.layer.cornerRadius = 5
@@ -1497,7 +1466,6 @@ private final class FeaturedCompactFloatingBarView: UIView, UITextFieldDelegate 
         activeQueryDot.isUserInteractionEnabled = false
         searchButtonContainer.addSubview(activeQueryDot)
 
-        // 3. Khung tìm kiếm mở rộng (chỉ hiện khi bấm vào Icon Tìm kiếm, thu gọn lại thành Icon khi lướt)
         searchContainer.translatesAutoresizingMaskIntoConstraints = false
         searchContainer.backgroundColor = FeaturedCSSTheme.white.withAlphaComponent(0.96)
         searchContainer.layer.cornerRadius = 19
@@ -1540,7 +1508,6 @@ private final class FeaturedCompactFloatingBarView: UIView, UITextFieldDelegate 
         searchCollapsedWidthConstraint = searchContainer.widthAnchor.constraint(equalToConstant: 38)
 
         NSLayoutConstraint.activate([
-            // Nút Đã tải bên trái
             downloadButtonContainer.leadingAnchor.constraint(equalTo: leadingAnchor),
             downloadButtonContainer.centerYAnchor.constraint(equalTo: centerYAnchor),
             downloadButtonContainer.widthAnchor.constraint(equalToConstant: 38),
@@ -1556,7 +1523,6 @@ private final class FeaturedCompactFloatingBarView: UIView, UITextFieldDelegate 
             badgeLabel.heightAnchor.constraint(equalToConstant: 17),
             badgeLabel.widthAnchor.constraint(greaterThanOrEqualToConstant: 17),
 
-            // Nút Icon Tìm kiếm bên phải
             searchButtonContainer.trailingAnchor.constraint(equalTo: trailingAnchor),
             searchButtonContainer.centerYAnchor.constraint(equalTo: centerYAnchor),
             searchButtonContainer.widthAnchor.constraint(equalToConstant: 38),
@@ -1572,7 +1538,6 @@ private final class FeaturedCompactFloatingBarView: UIView, UITextFieldDelegate 
             activeQueryDot.widthAnchor.constraint(equalToConstant: 10),
             activeQueryDot.heightAnchor.constraint(equalToConstant: 10),
 
-            // Khung nhập tìm kiếm (mặc định thu gọn ở bên phải)
             searchContainer.trailingAnchor.constraint(equalTo: trailingAnchor),
             searchContainer.centerYAnchor.constraint(equalTo: centerYAnchor),
             searchContainer.heightAnchor.constraint(equalToConstant: 38),
@@ -1604,7 +1569,6 @@ private final class FeaturedCompactFloatingBarView: UIView, UITextFieldDelegate 
         activeQueryDot.isHidden = !hasQuery
     }
 
-    /// Mở rộng khung nhập tìm kiếm khi nhấn vào Icon Tìm kiếm bên phải
     func expandSearchBox(animated: Bool = true, focusKeyboard: Bool = true) {
         guard !isSearchExpanded else {
             if focusKeyboard && !searchTextField.isFirstResponder {
@@ -1641,7 +1605,6 @@ private final class FeaturedCompactFloatingBarView: UIView, UITextFieldDelegate 
         }
     }
 
-    /// Thu gọn khung nhập tìm kiếm trở về lại Icon Tìm kiếm bên phải (khi người dùng lướt lên/xuống)
     func collapseToIconsOnly(animated: Bool = true) {
         refreshActiveQueryDot()
         if searchTextField.isFirstResponder {
@@ -1710,7 +1673,6 @@ private final class FeaturedCompactFloatingBarView: UIView, UITextFieldDelegate 
     }
 }
 
-// MARK: - 🃏 CELL HIỂN THỊ ỨNG DỤNG CHUẨN THẺ TRẮNG VIỀN CSS (#e6ebf2) - XỬ LÝ TỐT HÀNG 1 & HÀNG 2 KHÔNG BAO GIỜ ĐÈ KHUNG
 private final class FeaturedHubAppCollectionViewCell: UICollectionViewCell {
     static let reuseIdentifier = "FeaturedHubAppCollectionViewCell"
 
@@ -1979,7 +1941,6 @@ private final class FeaturedHubAppCollectionViewCell: UICollectionViewCell {
     }
 }
 
-// MARK: - 📋 DATASOURCE RIÊNG CHO FEATURED SMART HUB (CHỈ QUẢN LÝ CELL, KHÔNG ĐỤNG TỚI HEADER)
 @MainActor
 private final class FeaturedSmartHubDataSource: NSObject, UICollectionViewDataSource {
     var items: [FeaturedAppItem] = []
@@ -2011,7 +1972,6 @@ private final class FeaturedSmartHubDataSource: NSObject, UICollectionViewDataSo
     }
 }
 
-// MARK: - 🪟 KHUNG CHI TIẾT ĐẦY ĐỦ THÔNG TIN APP (CHIỀU RỘNG ĐÚNG 90% MÀN HÌNH)
 @MainActor
 private final class FeaturedAppFullInfoPopupViewController: UIViewController {
     private let app: FeaturedAppItem
@@ -2252,7 +2212,6 @@ private final class FeaturedAppFullInfoPopupViewController: UIViewController {
     }
 }
 
-// MARK: - 🗂️ MÀN HÌNH QUẢN LÝ FILE ĐÃ TẢI VỀ (CÓ HUY HIỆU ICON HỒNG ĐỒNG BỘ)
 @MainActor
 private final class FeaturedDownloadedIPAsManagerViewController: UIViewController, UITableViewDataSource, UITableViewDelegate {
     var onSelectSignIPA: ((FeaturedDownloadedIPAEntry) -> Void)?
@@ -2658,7 +2617,6 @@ private final class FeaturedDownloadedIPAsManagerViewController: UIViewControlle
     }
 }
 
-// MARK: - ➕ MÀN HÌNH QUẢN LÝ & THÊM NGUỒN JSON (CÓ HUY HIỆU ICON HỒNG ĐỒNG BỘ)
 @MainActor
 private final class FeaturedSourcesHubManagerViewController: UIViewController, UITableViewDataSource, UITableViewDelegate {
     var onSourcesChanged: ((FeaturedRepoSource?) -> Void)?
@@ -2935,9 +2893,6 @@ private final class FeaturedSourcesHubManagerViewController: UIViewController, U
     }
 }
 
-// ============================================================================
-// MARK: - 🚀 FEATUREDVIEWCONTROLLER (MỞ LÀ HIỆN LUÔN + 2 ICON NỔI THÔNG MINH KHI CUỘN)
-// ============================================================================
 
 class FeaturedViewController: UICollectionViewController, UICollectionViewDelegateFlowLayout
 {
@@ -2966,15 +2921,12 @@ class FeaturedViewController: UICollectionViewController, UICollectionViewDelega
 
     private let hubBackgroundView = FeaturedGradientBackgroundView(frame: .zero)
 
-    // Header View chính ở đầu trang (cuộn tự nhiên theo danh sách)
     private let persistentHeaderView = FeaturedWebScrollHeaderView(frame: .zero)
     private let headerHeight: CGFloat = 168
 
-    // Thanh nổi thông minh cố định trên cùng khi lướt (Mặc định hiện 2 Icon: Đã tải bên trái + Tìm kiếm bên phải)
     private let compactFloatingBar = FeaturedCompactFloatingBarView(frame: .zero)
     private var isFloatingBarVisible: Bool = false
 
-    // MARK: - Lifecycle
 
     deinit
     {
@@ -3028,9 +2980,6 @@ class FeaturedViewController: UICollectionViewController, UICollectionViewDelega
     }
 }
 
-// ============================================================================
-// MARK: - 🛠️ THIẾT LẬP GIAO DIỆN WEB SCROLL + 2 ICON NỔI THÔNG MINH
-// ============================================================================
 
 private extension FeaturedViewController
 {
@@ -3068,11 +3017,9 @@ private extension FeaturedViewController
             forCellWithReuseIdentifier: FeaturedHubAppCollectionViewCell.reuseIdentifier
         )
 
-        // 1. Gắn persistentHeaderView trực tiếp vào CollectionView
         self.collectionView.addSubview(self.persistentHeaderView)
         self.bindPersistentHeaderView()
 
-        // 2. Gắn Thanh nổi thông minh (Compact Floating Bar) cố định trên cùng của View chính
         self.setupCompactFloatingBar()
 
         self.collectionView.dataSource = self.smartHubDataSource
@@ -3225,9 +3172,6 @@ private extension FeaturedViewController
         }
     }
 
-    /// Ẩn/hiện thông minh:
-    /// - Khi lướt xuống hoặc lướt lên (ngoài vùng đầu trang): Hiện 2 Icon (Đã tải bên trái + Tìm kiếm bên phải).
-    /// - Khi lướt lên trên cùng: Hiện toàn diện Header gốc như mã cũ và ẩn 2 Icon.
     func updateFloatingBarVisibility(for scrollView: UIScrollView)
     {
         let topInset = scrollView.adjustedContentInset.top
@@ -3239,7 +3183,6 @@ private extension FeaturedViewController
         isFloatingBarVisible = shouldShowFloating
 
         if shouldShowFloating {
-            // Nếu đang gõ ở thanh tìm kiếm trên cùng mà người dùng lướt xuống thì hạ bàn phím và hiển thị ở chế độ 2 Icon gọn gàng
             if self.persistentHeaderView.searchTextField.isFirstResponder {
                 self.persistentHeaderView.searchTextField.resignFirstResponder()
             }
@@ -3252,7 +3195,6 @@ private extension FeaturedViewController
                 self.persistentHeaderView.alpha = 0.0
             }
         } else {
-            // Khi lướt lên trên cùng: Thu gọn khung tìm kiếm nổi (nếu đang mở), ẩn 2 icon và hiện lại toàn diện Header gốc
             self.compactFloatingBar.collapseToIconsOnly(animated: false)
 
             UIView.animate(withDuration: 0.20, delay: 0, options: [.curveEaseIn, .beginFromCurrentState], animations: {
@@ -3615,15 +3557,11 @@ private extension FeaturedViewController
     }
 }
 
-// ============================================================================
-// MARK: - 📋 COLLECTIONVIEW DELEGATE & FLOW LAYOUT
-// ============================================================================
 
 extension FeaturedViewController
 {
     override func scrollViewDidScroll(_ scrollView: UIScrollView)
     {
-        // Nếu người dùng đang kéo tay lướt lên/lướt xuống trong khi khung tìm kiếm nổi đang mở -> thu gọn ngay về lại Icon Tìm kiếm
         if scrollView.isTracking && self.compactFloatingBar.isSearchExpanded {
             self.compactFloatingBar.collapseToIconsOnly(animated: true)
         }
@@ -3632,8 +3570,6 @@ extension FeaturedViewController
 
     override func scrollViewWillBeginDragging(_ scrollView: UIScrollView)
     {
-        // Khi người dùng bắt đầu chạm tay lướt lên hoặc lướt xuống tìm app:
-        // Hạ bàn phím và nếu khung tìm kiếm nổi đang mở thì thu về lại Icon Tìm kiếm bên phải
         if scrollView.isTracking {
             dismissActiveKeyboards()
             if self.compactFloatingBar.isSearchExpanded {
@@ -3679,9 +3615,6 @@ extension FeaturedViewController
     }
 }
 
-// ============================================================================
-// MARK: - 🔗 GIỮ NGUYÊN @IBSegueAction ĐỂ TƯƠNG THÍCH 100% VỚI MAIN.STORYBOARD
-// ============================================================================
 
 private extension FeaturedViewController
 {

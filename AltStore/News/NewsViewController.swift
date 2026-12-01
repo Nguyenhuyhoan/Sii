@@ -10,33 +10,27 @@ import WebKit
 import Combine
 import ImageIO
 
-// MARK: - 🎨 BỘ GIAO DIỆN CHUẨN CSS THEME (ĐỒNG BỘ 100% VỚI CÁC MÀN HÌNH TRƯỚC & CHỮ ĐEN TUYỀN)
 private enum CSSTheme {
-    // UIKit Colors (Dùng cho ViewController & Lớp nền Gradient cố định)
     static let uiWhite = UIColor.white
-    static let uiBorder = UIColor(red: 220/255, green: 226/255, blue: 236/255, alpha: 1.0) // #dce2ec
-    static let uiBlue = UIColor(red: 0/255, green: 123/255, blue: 255/255, alpha: 1.0)     // #007bff
+    static let uiBorder = UIColor(red: 220/255, green: 226/255, blue: 236/255, alpha: 1.0)
+    static let uiBlue = UIColor(red: 0/255, green: 123/255, blue: 255/255, alpha: 1.0)
     static let bgGradientStartCG = UIColor(red: 243/255, green: 224/255, blue: 255/255, alpha: 1.0).cgColor
     static let bgGradientEndCG = UIColor(red: 224/255, green: 247/255, blue: 255/255, alpha: 1.0).cgColor
 
-    // SwiftUI Colors
-    static let primary = SwiftUI.Color(red: 0/255, green: 123/255, blue: 255/255)      // #007bff (--primary-blue)
-    static let secondary = SwiftUI.Color(red: 111/255, green: 66/255, blue: 193/255)   // #6f42c1 (--primary-purple)
-    static let darkAccent = SwiftUI.Color(red: 111/255, green: 66/255, blue: 193/255)  // #6f42c1
-    static let green = SwiftUI.Color(red: 40/255, green: 167/255, blue: 69/255)        // #28a745 (--primary-green)
-    static let red = SwiftUI.Color(red: 220/255, green: 53/255, blue: 69/255)          // #dc3545 (--primary-red)
-    static let magenta = SwiftUI.Color(red: 255/255, green: 0/255, blue: 255/255)      // #ff00ff
+    static let primary = SwiftUI.Color(red: 0/255, green: 123/255, blue: 255/255)
+    static let secondary = SwiftUI.Color(red: 111/255, green: 66/255, blue: 193/255)
+    static let darkAccent = SwiftUI.Color(red: 111/255, green: 66/255, blue: 193/255)
+    static let green = SwiftUI.Color(red: 40/255, green: 167/255, blue: 69/255)
+    static let red = SwiftUI.Color(red: 220/255, green: 53/255, blue: 69/255)
+    static let magenta = SwiftUI.Color(red: 255/255, green: 0/255, blue: 255/255)
 
-    /// Màu Gradient Hồng cho Icon tiêu đề "Tổng quan & Tính năng" (Đồng bộ 100% với SourcesViewController)
-    static let pinkGradientStart = SwiftUI.Color(red: 255/255, green: 90/255, blue: 165/255) // #ff5aa5
-    static let pinkGradientEnd = SwiftUI.Color(red: 236/255, green: 38/255, blue: 143/255)   // #ec268f
+    static let pinkGradientStart = SwiftUI.Color(red: 255/255, green: 90/255, blue: 165/255)
+    static let pinkGradientEnd = SwiftUI.Color(red: 236/255, green: 38/255, blue: 143/255)
 
-    /// Màu Đen Tuyền (#000000) cho toàn bộ chữ chính và chữ nhỏ giúp độ tương phản tuyệt đối, cực kỳ dễ đọc
-    static let pureBlack = SwiftUI.Color(red: 0/255, green: 0/255, blue: 0/255)        // #000000
-    static let darkText = SwiftUI.Color(red: 0/255, green: 0/255, blue: 0/255)         // #000000
-    static let subText = SwiftUI.Color(red: 0/255, green: 0/255, blue: 0/255)          // #000000
+    static let pureBlack = SwiftUI.Color(red: 0/255, green: 0/255, blue: 0/255)
+    static let darkText = SwiftUI.Color(red: 0/255, green: 0/255, blue: 0/255)
+    static let subText = SwiftUI.Color(red: 0/255, green: 0/255, blue: 0/255)
 
-    // Nền Gradient (#f3e0ff -> #e0f7ff) chéo từ góc trên trái xuống góc dưới phải giống hệt các tab khác
     static let bgGradientStart = SwiftUI.Color(red: 243/255, green: 224/255, blue: 255/255)
     static let bgGradientEnd = SwiftUI.Color(red: 224/255, green: 247/255, blue: 255/255)
 
@@ -48,7 +42,6 @@ private enum CSSTheme {
         )
     }
 
-    // Hero Gradient (rgba(0,123,255,.95) -> rgba(111,66,193,.92)) đồng bộ hoàn toàn
     static let heroStart = SwiftUI.Color(red: 0/255, green: 123/255, blue: 255/255).opacity(0.95)
     static let heroEnd = SwiftUI.Color(red: 111/255, green: 66/255, blue: 193/255).opacity(0.92)
 
@@ -68,7 +61,6 @@ private enum CSSTheme {
         )
     }
 
-    /// Viền khung điện thoại đồng bộ cho cả Ảnh hướng dẫn và Video YouTube
     static var mediaFrameBorderGradient: LinearGradient {
         LinearGradient(
             colors: [
@@ -81,7 +73,7 @@ private enum CSSTheme {
         )
     }
 
-    static let mediaFrameCornerRadius: CGFloat = 47.33
+    static let mediaFrameCornerRadius: CGFloat = 30
     static let mediaFrameLineWidth: CGFloat = 4.0
 
     static let cornerRadius: CGFloat = 18.0
@@ -89,13 +81,12 @@ private enum CSSTheme {
     static let pageBackground = SwiftUI.Color(red: 243/255, green: 224/255, blue: 255/255)
     static let cardBackground = SwiftUI.Color.white
     static let cardHeaderBackground = SwiftUI.Color(red: 248/255, green: 249/255, blue: 250/255).opacity(0.95)
-    static let innerRowBackground = SwiftUI.Color(red: 245/255, green: 248/255, blue: 255/255) // Sáng trong, nổi bật chữ đen
-    static let border = SwiftUI.Color(red: 220/255, green: 226/255, blue: 236/255)             // Viền chuẩn #dce2ec
+    static let innerRowBackground = SwiftUI.Color(red: 245/255, green: 248/255, blue: 255/255)
+    static let border = SwiftUI.Color(red: 220/255, green: 226/255, blue: 236/255)
     static let innerBorder = SwiftUI.Color(red: 222/255, green: 229/255, blue: 240/255)
     static let shadow = SwiftUI.Color(red: 0/255, green: 123/255, blue: 255/255).opacity(0.09)
 }
 
-// MARK: - 🌈 LỚP NỀN GRADIENT CỐ ĐỊNH (KHÔNG BỊ TRẮNG KHI CUỘN)
 private final class CSSGradientBackgroundView: UIView {
     override class var layerClass: AnyClass {
         return CAGradientLayer.self
@@ -119,7 +110,6 @@ private final class CSSGradientBackgroundView: UIView {
     }
 }
 
-// MARK: - Hiệu ứng nhấn nút thu nhỏ & nảy lò xo (Đồng bộ với toàn bộ App)
 private struct CSSBounceButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some SwiftUI.View {
         configuration.label
@@ -129,7 +119,6 @@ private struct CSSBounceButtonStyle: ButtonStyle {
     }
 }
 
-// MARK: - 🌟 HERO BANNER ĐẦU TRANG (ĐỒNG BỘ MÀU ICON VỚI SOURCESVIEWCONTROLLER)
 private struct CSSHeroBannerView: SwiftUI.View {
     let title: String
     let subtitle: String
@@ -184,7 +173,6 @@ private struct CSSHeroBannerView: SwiftUI.View {
                 RoundedRectangle(cornerRadius: CSSTheme.cornerRadius, style: .continuous)
                     .fill(CSSTheme.heroGradient)
 
-                // Ánh sáng trang trí góc trên giống các thẻ Hero khác
                 GeometryReader { geo in
                     Circle()
                         .fill(SwiftUI.Color.white.opacity(0.12))
@@ -209,7 +197,6 @@ private struct CSSHeroBannerView: SwiftUI.View {
     }
 }
 
-/// Bộ tải và giải mã ảnh (gồm cả Ảnh hướng dẫn + Thumbnail Video YouTube) trên Background Thread + Cache RAM + Chống tải trùng lặp (In-Flight Deduplication)
 private final class GuideImageCacheManager: @unchecked Sendable {
     static let shared = GuideImageCacheManager()
     private let cache = NSCache<NSString, UIImage>()
@@ -306,7 +293,6 @@ private final class GuideImageCacheManager: @unchecked Sendable {
     }
 }
 
-/// Bộ quản lý dùng chung WKProcessPool giúp khi người dùng nhấn Play thì WebView mở tức thì mà không làm giật lúc cuộn
 @MainActor
 private final class WebKitWarmupPool {
     static let shared = WebKitWarmupPool()
@@ -360,10 +346,8 @@ class NewsViewController: UICollectionViewController {
         GuideImageCacheManager.shared.prefetchAllGuideImages()
         _ = WebKitWarmupPool.shared
 
-        // Khoá giao diện Sáng (Light Mode) để chữ đen tuyền luôn hiển thị rõ nét nhất trên nền thẻ trắng
         overrideUserInterfaceStyle = .light
 
-        // 1. Ẩn hoàn toàn tiêu đề và thanh điều hướng giống hệt SettingsViewController
         self.title = nil
         self.navigationItem.title = nil
         self.navigationController?.delegate = self
@@ -378,7 +362,6 @@ class NewsViewController: UICollectionViewController {
         }
         #endif
 
-        // 2. Đặt lớp nền Gradient cố định toàn màn hình (Không bao giờ bị trắng khi cuộn)
         let bgView = CSSGradientBackgroundView(frame: view.bounds)
         bgView.translatesAutoresizingMaskIntoConstraints = false
         view.insertSubview(bgView, at: 0)
@@ -394,7 +377,6 @@ class NewsViewController: UICollectionViewController {
         self.collectionView.isScrollEnabled = false
         self.collectionView.contentInsetAdjustmentBehavior = .never
 
-        // 3. Nhúng giao diện SwiftUI tràn viền mượt mà
         let hostingController = UIHostingController(rootView: SystemCheckDashboardView())
         hostingController.overrideUserInterfaceStyle = .light
         addChild(hostingController)
@@ -417,7 +399,6 @@ class NewsViewController: UICollectionViewController {
     }
 }
 
-// MARK: - 🧭 QUẢN LÝ ẨN THANH ĐIỀU HƯỚNG & NÚT QUAY LẠI NHỎ CỐ ĐỊNH (ĐỒNG BỘ SETTINGS)
 extension NewsViewController: UINavigationControllerDelegate, UIGestureRecognizerDelegate {
     func navigationController(_ navigationController: UINavigationController, willShow viewController: UIViewController, animated: Bool) {
         navigationController.setNavigationBarHidden(true, animated: false)
@@ -527,9 +508,7 @@ struct SystemCheckDashboardView: SwiftUI.View {
 
     var body: some SwiftUI.View {
         ScrollView(showsIndicators: false) {
-            // Dùng VStack cố định chiều cao kết hợp với Poster Video tĩnh giúp lướt từ đầu tới cuối mượt 120fps tuyệt đối không bao giờ khựng
             VStack(spacing: 20) {
-                // Khối Hero Banner đồng bộ 100% với các màn hình trước
                 CSSHeroBannerView(
                     title: "Tổng quan & Tính năng",
                     subtitle: "Tự động làm mới ứng dụng qua 4G/5G & Hướng dẫn Phím tắt"
@@ -554,8 +533,7 @@ struct SystemCheckDashboardView: SwiftUI.View {
         SkySectionCard(
             title: "PHÍM TẮT & LÀM MỚI 4G",
             icon: "bolt.circle.fill",
-            color: CSSTheme.primary,
-            footerText: ""
+            color: CSSTheme.primary
         ) {
             CellularRefreshToggleRow(
                 title: "Refresh Qua 4G",
@@ -609,7 +587,6 @@ struct SystemCheckDashboardView: SwiftUI.View {
         ) {
             VStack(spacing: 22) {
                 RemoteGuideImageView(
-                    stepBadge: "BƯỚC 1",
                     urlString: "https://raw.githubusercontent.com/Nguyenhuyhoan/icons/main/IMG_2589.jpeg",
                     caption: "Mở Phím Tắt mục Auto Refresh 4G (Auto Refresh 4G 2) và nhấn vào dấu xổ xuống:",
                     loadingText: "Đang tải ảnh...",
@@ -617,7 +594,6 @@ struct SystemCheckDashboardView: SwiftUI.View {
                 )
 
                 RemoteGuideImageView(
-                    stepBadge: "BƯỚC 2",
                     urlString: "https://raw.githubusercontent.com/Nguyenhuyhoan/icons/main/IMG_2588.jpeg",
                     caption: "Bật nút Tự động hóa:",
                     loadingText: "Đang tải ảnh...",
@@ -634,29 +610,18 @@ struct SystemCheckDashboardView: SwiftUI.View {
             color: CSSTheme.primary
         ) {
             VStack(alignment: .leading, spacing: 14) {
-                HStack(alignment: .top, spacing: 10) {
-                    ZStack {
-                        RoundedRectangle(cornerRadius: 10, style: .continuous)
-                            .fill(CSSTheme.primary.opacity(0.14))
-                            .frame(width: 36, height: 36)
-                        SwiftUI.Image(systemName: "sparkles.tv.fill")
-                            .font(.system(size: 17, weight: .bold))
-                            .foregroundColor(CSSTheme.primary)
-                    }
-
-                    SwiftUI.Text("Nếu phím tắt tải về không tương thích với phiên bản iOS trên máy của bạn, bạn có thể xem video bên dưới để tự tạo phím tắt.")
-                        .font(.system(size: 14.5, weight: .semibold))
-                        .foregroundColor(CSSTheme.pureBlack)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                .padding(13)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(CSSTheme.innerRowBackground)
-                .cornerRadius(CSSTheme.innerCornerRadius)
-                .overlay(
-                    RoundedRectangle(cornerRadius: CSSTheme.innerCornerRadius, style: .continuous)
-                        .stroke(CSSTheme.innerBorder, lineWidth: 1)
-                )
+                SwiftUI.Text("Nếu phím tắt tải về không tương thích với phiên bản iOS trên máy của bạn, bạn có thể xem video bên dưới để tự tạo phím tắt.")
+                    .font(.system(size: 14.5, weight: .semibold))
+                    .foregroundColor(CSSTheme.pureBlack)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(13)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(CSSTheme.innerRowBackground)
+                    .cornerRadius(CSSTheme.innerCornerRadius)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: CSSTheme.innerCornerRadius, style: .continuous)
+                            .stroke(CSSTheme.innerBorder, lineWidth: 1)
+                    )
 
                 IPhone14VerticalVideoFrameView(
                     videoID: "j0Ng2cYvd1o"
@@ -666,9 +631,6 @@ struct SystemCheckDashboardView: SwiftUI.View {
     }
 }
 
-// MARK: - 🎬 KHUNG VIDEO DỌC 9:19.5 SIÊU MƯỢT (CHỐNG ĐƠ/GIẬT 100% KHI LƯỚT CUỘN)
-/// Khi người dùng lướt cuộn: Hiển thị ảnh Poster tĩnh đã giải mã sẵn trên RAM (nhẹ như 1 bức ảnh thường, không khởi tạo WKWebView lúc đang cuộn).
-/// Khi người dùng chạm vào xem: Lập tức bung trình phát YouTube hoặc mở trực tiếp nếu muốn.
 struct IPhone14VerticalVideoFrameView: SwiftUI.View {
     let videoID: String
     @State private var isPlayerActive: Bool = false
@@ -740,7 +702,6 @@ struct IPhone14VerticalVideoFrameView: SwiftUI.View {
             }
         } label: {
             ZStack {
-                // Lớp nền Poster Video đã giải mã sẵn
                 GeometryReader { geo in
                     if let poster = posterImage {
                         SwiftUI.Image(uiImage: poster)
@@ -760,7 +721,6 @@ struct IPhone14VerticalVideoFrameView: SwiftUI.View {
                     }
                 }
 
-                // Lớp phủ tối nhẹ làm nổi bật nút Play
                 LinearGradient(
                     colors: [
                         SwiftUI.Color.black.opacity(0.25),
@@ -771,7 +731,6 @@ struct IPhone14VerticalVideoFrameView: SwiftUI.View {
                     endPoint: .bottom
                 )
 
-                // Nút Play trung tâm + Nhãn hướng dẫn
                 VStack(spacing: 14) {
                     ZStack {
                         Circle()
@@ -816,7 +775,6 @@ struct IPhone14VerticalVideoFrameView: SwiftUI.View {
     }
 }
 
-/// WebView nhúng trình phát YouTube tối ưu cho khung dọc 9:19.5 (Chỉ nạp khi người dùng bấm Play)
 struct YouTubeVerticalPlayerWebView: UIViewRepresentable {
     let videoID: String
     let isVisibleOnScreen: Bool
@@ -917,7 +875,6 @@ struct YouTubeVerticalPlayerWebView: UIViewRepresentable {
     }
 }
 
-// MARK: - 🗂️ CẤU TRÚC SECTION HEADER + CARD CHUẨN ĐỒNG BỘ TOÀN HỆ THỐNG
 struct SkySectionCard<Content: SwiftUI.View>: SwiftUI.View {
     let title: String
     let icon: String
@@ -929,7 +886,6 @@ struct SkySectionCard<Content: SwiftUI.View>: SwiftUI.View {
 
     var body: some SwiftUI.View {
         VStack(alignment: .leading, spacing: 9) {
-            // Tiêu đề Section bên ngoài Card + Gạch chân Gradient Xanh-Tím 38x3.5pt đồng bộ
             SectionHeaderView(
                 title: title,
                 icon: icon,
@@ -939,7 +895,6 @@ struct SkySectionCard<Content: SwiftUI.View>: SwiftUI.View {
             )
             .padding(.horizontal, 4)
 
-            // Khối Card trắng bo góc 18pt, đổ bóng kép sang trọng giống hệt các màn hình trước
             VStack(alignment: .leading, spacing: 11) {
                 content
             }
@@ -954,8 +909,7 @@ struct SkySectionCard<Content: SwiftUI.View>: SwiftUI.View {
             .shadow(color: .black.opacity(0.05), radius: 12, x: 0, y: 6)
             .shadow(color: CSSTheme.primary.opacity(0.08), radius: 16, x: 0, y: 8)
 
-            // Chú thích chân trang (Footer) màu đen tuyền sắc nét, dễ đọc
-            if let footerText = footerText {
+            if let footerText = footerText, !footerText.isEmpty {
                 SwiftUI.Text(footerText)
                     .font(.system(size: 13, weight: .medium))
                     .foregroundColor(CSSTheme.pureBlack)
@@ -1005,7 +959,6 @@ struct SectionHeaderView: SwiftUI.View {
                 }
             }
 
-            // Thanh gạch chân Gradient Xanh - Tím dài 38pt, cao 3.5pt đồng bộ với AppViewController & SourcesViewController
             RoundedRectangle(cornerRadius: 1.75)
                 .fill(CSSTheme.accentBarGradient)
                 .frame(width: 38, height: 3.5)
@@ -1016,11 +969,13 @@ struct SectionHeaderView: SwiftUI.View {
 
 struct CellularRefreshToggleRow: SwiftUI.View {
     let title: String
-    let onText: String
-    let offText: String
+    var onText: String = ""
+    var offText: String = ""
     @Binding var isOn: Bool
 
     var body: some SwiftUI.View {
+        let statusText = isOn ? onText : offText
+
         HStack(spacing: 13) {
             ZStack {
                 RoundedRectangle(cornerRadius: 12, style: .continuous)
@@ -1035,15 +990,16 @@ struct CellularRefreshToggleRow: SwiftUI.View {
                 SwiftUI.Text(title)
                     .font(.system(size: 16, weight: .bold))
                     .foregroundColor(CSSTheme.pureBlack)
-                SwiftUI.Text(isOn ? onText : offText)
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundColor(isOn ? CSSTheme.primary : CSSTheme.pureBlack)
-                    .lineLimit(1)
+                if !statusText.isEmpty {
+                    SwiftUI.Text(statusText)
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundColor(isOn ? CSSTheme.primary : CSSTheme.pureBlack)
+                        .lineLimit(1)
+                }
             }
 
             Spacer()
 
-            // Công tắc UISwitch màu xanh có đổ bóng Neon giống hệt SettingsViewController
             Toggle("", isOn: $isOn)
                 .labelsHidden()
                 .tint(CSSTheme.primary)
@@ -1089,7 +1045,6 @@ struct ShortcutLinkRow: SwiftUI.View {
 
                 Spacer()
 
-                // Nút viên thuốc có icon mũi tên tinh tế đồng bộ với các nút hành động trong App
                 HStack(spacing: 4) {
                     SwiftUI.Text(buttonTitle)
                         .font(.system(size: 13, weight: .heavy))
@@ -1121,7 +1076,6 @@ struct ShortcutLinkRow: SwiftUI.View {
     }
 }
 
-/// Hiển thị ảnh hướng dẫn không có khung bao ngoài để chiều rộng ảnh bằng đúng 100% chiều rộng khung Video YouTube
 struct RemoteGuideImageView: SwiftUI.View {
     var stepBadge: String? = nil
     let urlString: String
@@ -1136,9 +1090,8 @@ struct RemoteGuideImageView: SwiftUI.View {
 
     var body: some SwiftUI.View {
         VStack(alignment: .leading, spacing: 14) {
-            // Thanh tiêu đề Bước 1 / Bước 2 đồng bộ kích thước với hộp chú thích của mục Video
             VStack(spacing: 6) {
-                if let badge = stepBadge {
+                if let badge = stepBadge, !badge.isEmpty {
                     HStack(spacing: 6) {
                         SwiftUI.Image(systemName: "sparkles")
                             .font(.system(size: 11, weight: .heavy))
@@ -1175,7 +1128,6 @@ struct RemoteGuideImageView: SwiftUI.View {
                     .stroke(CSSTheme.innerBorder, lineWidth: 1)
             )
 
-            // Khung ảnh tràn rộng với padding(.horizontal, 4) giống hệt IPhone14VerticalVideoFrameView
             if let image = uiImage {
                 SwiftUI.Image(uiImage: image)
                     .resizable()

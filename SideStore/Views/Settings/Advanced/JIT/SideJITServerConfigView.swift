@@ -3,35 +3,29 @@
 //  SideJITServerConfigView.swift
 //  SideStore
 //
-//  Created by Magesh K on 23/8/26.
-//  Copyright © 2026 SideStore. All rights reserved.
-//
 
 import SwiftUI
 #if canImport(UIKit)
 import UIKit
 #endif
 
-// MARK: - 🎨 BỘ GIAO DIỆN CHUẨN CSS THEME (ĐỒNG BỘ 100% VỚI TOÀN BỘ ỨNG DỤNG & CHỮ ĐEN TUYỀN)
 private enum SideJITCSSTheme {
     static let white = Color.white
-    static let pureBlack = Color.black                                               // #000000 (Chữ đen tuyền độ tương phản tuyệt đối)
-    static let light = Color(red: 245/255, green: 248/255, blue: 255/255)            // #f5f8ff (Đồng bộ innerRowBackground)
-    static let border = Color(red: 220/255, green: 226/255, blue: 236/255)           // #dce2ec (Viền chuẩn toàn hệ thống)
-    static let innerBorder = Color(red: 222/255, green: 229/255, blue: 240/255)      // #dee5f0
-    static let blue = Color(red: 0/255, green: 123/255, blue: 255/255)               // #007bff
-    static let purple = Color(red: 111/255, green: 66/255, blue: 193/255)            // #6f42c1
-    static let green = Color(red: 40/255, green: 167/255, blue: 69/255)              // #28a745
-    static let orange = Color(red: 253/255, green: 126/255, blue: 20/255)            // #fd7e14
-    static let red = Color(red: 220/255, green: 53/255, blue: 69/255)                // #dc3545
-    static let magenta = Color(red: 255/255, green: 0/255, blue: 255/255)            // #ff00ff
-    static let dark = Color.black                                                    // #000000
+    static let pureBlack = Color.black
+    static let light = Color(red: 245/255, green: 248/255, blue: 255/255)
+    static let border = Color(red: 220/255, green: 226/255, blue: 236/255)
+    static let innerBorder = Color(red: 222/255, green: 229/255, blue: 240/255)
+    static let blue = Color(red: 0/255, green: 123/255, blue: 255/255)
+    static let purple = Color(red: 111/255, green: 66/255, blue: 193/255)
+    static let green = Color(red: 40/255, green: 167/255, blue: 69/255)
+    static let orange = Color(red: 253/255, green: 126/255, blue: 20/255)
+    static let red = Color(red: 220/255, green: 53/255, blue: 69/255)
+    static let magenta = Color(red: 255/255, green: 0/255, blue: 255/255)
+    static let dark = Color.black
 
-    // Gradient Background (#f3e0ff -> #e0f7ff)
     static let bgGradientStart = Color(red: 243/255, green: 224/255, blue: 255/255)
     static let bgGradientEnd = Color(red: 224/255, green: 247/255, blue: 255/255)
 
-    // Hero Gradient (rgba(0,123,255,.95) -> rgba(111,66,193,.92))
     static let heroStart = Color(red: 0/255, green: 123/255, blue: 255/255).opacity(0.95)
     static let heroEnd = Color(red: 111/255, green: 66/255, blue: 193/255).opacity(0.92)
 
@@ -131,7 +125,6 @@ struct SideJITServerConfigView: View {
 
     var body: some View {
         ZStack(alignment: .bottom) {
-            // 1. Lớp nền Gradient cố định toàn màn hình (không bao giờ bị trắng khi cuộn)
             LinearGradient(
                 gradient: Gradient(colors: [SideJITCSSTheme.bgGradientStart, SideJITCSSTheme.bgGradientEnd]),
                 startPoint: .topLeading,
@@ -139,7 +132,6 @@ struct SideJITServerConfigView: View {
             )
             .ignoresSafeArea()
             
-            // 2. Nội dung cuộn mượt mà theo cấu trúc CSS Card
             ScrollView(.vertical, showsIndicators: false) {
                 VStack(spacing: 18) {
                     heroBannerSection
@@ -153,12 +145,10 @@ struct SideJITServerConfigView: View {
                     aboutSection
                 }
                 .padding(.horizontal, 16)
-                // Chừa khoảng trống nhỏ phía trên để hài hòa với nút Back tròn nổi (34x34) của SettingsViewController
                 .padding(.top, 8)
                 .padding(.bottom, 50)
             }
             
-            // 3. Thông báo Toast khi sao chép
             if showCopiedToast {
                 copiedToastView
                     .transition(.move(edge: .bottom).combined(with: .opacity))
@@ -179,7 +169,6 @@ struct SideJITServerConfigView: View {
         }
     }
     
-    // MARK: - 🌟 KHỐI HERO BANNER CHUẨN CSS (ĐỒNG BỘ KÍNH MỜ & VÒNG TRÒN TRANG TRÍ)
     private var heroBannerSection: some View {
         ZStack(alignment: .topTrailing) {
             Circle()
@@ -213,7 +202,7 @@ struct SideJITServerConfigView: View {
             }
             .frame(maxWidth: .infinity)
             .padding(.vertical, 16)
-            .padding(.horizontal, 28) // Tránh va chạm với nút Back nổi ở góc trái
+            .padding(.horizontal, 28)
         }
         .background(
             LinearGradient(
@@ -232,7 +221,6 @@ struct SideJITServerConfigView: View {
         .offset(y: animateHero ? 0 : -10)
     }
     
-    // MARK: - ⚡ BẬT / TẮT MÁY CHỦ SIDEJITSERVER
     private var headerSection: some View {
         VStack(alignment: .leading, spacing: 8) {
             cssSectionHeader("KÍCH HOẠT DỊCH VỤ", icon: "power.circle.fill")
@@ -282,14 +270,12 @@ struct SideJITServerConfigView: View {
         }
     }
     
-    // MARK: - 📡 TRẠNG THÁI KẾT NỐI
     private var statusSection: some View {
         VStack(alignment: .leading, spacing: 8) {
             cssSectionHeader("TRẠNG THÁI KẾT NỐI", icon: "antenna.radiowaves.left.and.right")
             
             cssCard {
                 VStack(spacing: 0) {
-                    // Dòng 1: Trạng thái
                     HStack {
                         Text("Trạng thái")
                             .font(.system(size: 15.5, weight: .bold))
@@ -314,7 +300,6 @@ struct SideJITServerConfigView: View {
                     
                     cssDivider
                     
-                    // Dòng 2: Địa chỉ máy chủ đã phân giải
                     HStack {
                         Text("Địa chỉ phân giải")
                             .font(.system(size: 15.5, weight: .bold))
@@ -345,7 +330,6 @@ struct SideJITServerConfigView: View {
                     
                     cssDivider
                     
-                    // Dòng 3: Chế độ phân giải
                     HStack {
                         Text("Chế độ phân giải")
                             .font(.system(size: 15.5, weight: .bold))
@@ -366,7 +350,6 @@ struct SideJITServerConfigView: View {
         }
     }
     
-    // MARK: - 🌐 ĐỊA CHỈ MÁY CHỦ TÙY CHỈNH
     private var configurationSection: some View {
         VStack(alignment: .leading, spacing: 8) {
             cssSectionHeader("ĐỊA CHỈ MÁY CHỦ", icon: "globe")
@@ -419,14 +402,12 @@ struct SideJITServerConfigView: View {
         }
     }
     
-    // MARK: - 🛠️ CHẨN ĐOÁN & CÔNG CỤ KIỂM TRA
     private var diagnosticActionsSection: some View {
         VStack(alignment: .leading, spacing: 8) {
             cssSectionHeader("CHẨN ĐOÁN & CÔNG CỤ", icon: "wrench.and.screwdriver.fill")
             
             cssCard {
                 VStack(spacing: 0) {
-                    // Nút 1: Kiểm tra kết nối (Ping)
                     SwiftUI.Button {
                         testHealthCheck()
                     } label: {
@@ -454,7 +435,6 @@ struct SideJITServerConfigView: View {
                     
                     cssDivider
                     
-                    // Nút 2: Làm mới bộ nhớ đệm thiết bị (/re/)
                     SwiftUI.Button {
                         triggerDeviceRefresh()
                     } label: {
@@ -482,7 +462,6 @@ struct SideJITServerConfigView: View {
                     
                     cssDivider
                     
-                    // Nút 3: Kiểm tra thông tin phiên bản (/ver/)
                     SwiftUI.Button {
                         queryVersionEndpoint()
                     } label: {
@@ -512,7 +491,6 @@ struct SideJITServerConfigView: View {
         }
     }
     
-    // MARK: - 📄 PHẢN HỒI MỚI NHẤT TỪ MÁY CHỦ
     private func responseInspectorSection(log: SideJITResponseLog) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             cssSectionHeader("PHẢN HỒI MỚI NHẤT TỪ MÁY CHỦ", icon: "terminal.fill")
@@ -605,7 +583,6 @@ struct SideJITServerConfigView: View {
         }
     }
     
-    // MARK: - ℹ️ GIỚI THIỆU VỀ SIDEJITSERVER
     private var aboutSection: some View {
         VStack(alignment: .leading, spacing: 8) {
             cssSectionHeader("THÔNG TIN GIỚI THIỆU", icon: "sparkles")
@@ -642,7 +619,6 @@ struct SideJITServerConfigView: View {
         }
     }
     
-    // MARK: - 🎨 CÁC THÀNH PHẦN UI CHUẨN CSS HELPER (ĐỒNG BỘ ICON BOX & GẠCH CHÂN GRADIENT 38x3.5PT)
     private func cssSectionHeader(_ title: String, icon: String) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 7) {
@@ -730,7 +706,6 @@ struct SideJITServerConfigView: View {
         .padding(.bottom, 20)
     }
     
-    // MARK: - ⚙️ LOGIC XỬ LÝ MẠNG & CHẨN ĐOÁN (GIỮ NGUYÊN 100% CHUẨN GỐC)
     private func showCopied() {
         withAnimation(.spring(response: 0.3)) {
             showCopiedToast = true

@@ -555,12 +555,12 @@ struct SystemCheckDashboardView: SwiftUI.View {
             title: "PHÍM TẮT & LÀM MỚI 4G",
             icon: "bolt.circle.fill",
             color: CSSTheme.primary,
-            footerText: "Bật 'Cellular Refresh' và thêm các phím tắt để tự động gia hạn ứng dụng trực tiếp qua mạng 4G/5G."
+            footerText: ""
         ) {
             CellularRefreshToggleRow(
-                title: "Cellular Refresh (Refresh Qua 4G)",
-                onText: "Đã bật mặc định",
-                offText: "Chưa bật",
+                title: "Refresh Qua 4G",
+                onText: "",
+                offText: "",
                 isOn: Binding(
                     get: { vm.isCellularRefreshEnabled },
                     set: { vm.setCellularRefreshEnabled($0) }
@@ -584,7 +584,7 @@ struct SystemCheckDashboardView: SwiftUI.View {
             )
 
             ShortcutLinkRow(
-                title: "Tự động làm mới App (6:00 sáng)",
+                title: "Auto Refresh 4g 6AM",
                 buttonTitle: "Nhận",
                 icon: "clock.arrow.2.circlepath",
                 color: CSSTheme.green,
@@ -592,7 +592,7 @@ struct SystemCheckDashboardView: SwiftUI.View {
             )
 
             ShortcutLinkRow(
-                title: "Tự động làm mới App (15:00 chiều)",
+                title: "Auto Refresh 4g 3PM",
                 buttonTitle: "Nhận",
                 icon: "sun.max.circle.fill",
                 color: CSSTheme.primary,

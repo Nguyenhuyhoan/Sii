@@ -3,28 +3,23 @@
 //  CertificatesView.swift
 //  SideStore
 //
-//  Created by Magesh K on 2026-06-29.
-//  Copyright © 2026 SideStore. All rights reserved.
-//
 
 import SwiftUI
 import SideSign
 import UniformTypeIdentifiers
 
-// MARK: - 🎨 BỘ GIAO DIỆN CHUẨN CSS THEME (ĐỒNG BỘ 100% VỚI TOÀN BỘ ỨNG DỤNG & CHỮ ĐEN TUYỀN)
 private enum CertCSSTheme {
     static let white = Color.white
-    static let pureBlack = Color.black                                              // #000000 (Chữ đen tuyền độ tương phản tuyệt đối)
-    static let light = Color(red: 245/255, green: 248/255, blue: 255/255)           // #f5f8ff (Đồng bộ innerRowBackground)
-    static let border = Color(red: 220/255, green: 226/255, blue: 236/255)          // #dce2ec (Viền chuẩn toàn hệ thống)
-    static let innerBorder = Color(red: 222/255, green: 229/255, blue: 240/255)     // #dee5f0
-    static let blue = Color(red: 0/255, green: 123/255, blue: 255/255)              // #007bff (--primary-blue)
-    static let purple = Color(red: 111/255, green: 66/255, blue: 193/255)           // #6f42c1 (--primary-purple)
-    static let green = Color(red: 40/255, green: 167/255, blue: 69/255)             // #28a745 (--primary-green)
-    static let magenta = Color(red: 255/255, green: 0/255, blue: 255/255)           // #ff00ff
-    static let dark = Color.black                                                   // #000000
+    static let pureBlack = Color.black
+    static let light = Color(red: 245/255, green: 248/255, blue: 255/255)
+    static let border = Color(red: 220/255, green: 226/255, blue: 236/255)
+    static let innerBorder = Color(red: 222/255, green: 229/255, blue: 240/255)
+    static let blue = Color(red: 0/255, green: 123/255, blue: 255/255)
+    static let purple = Color(red: 111/255, green: 66/255, blue: 193/255)
+    static let green = Color(red: 40/255, green: 167/255, blue: 69/255)
+    static let magenta = Color(red: 255/255, green: 0/255, blue: 255/255)
+    static let dark = Color.black
 
-    // Gradient Background (#f3e0ff -> #e0f7ff)
     static let bgGradient = LinearGradient(
         gradient: Gradient(colors: [
             Color(red: 243/255, green: 224/255, blue: 255/255),
@@ -34,7 +29,6 @@ private enum CertCSSTheme {
         endPoint: .bottomTrailing
     )
 
-    // Hero Gradient (rgba(0,123,255,.95) -> rgba(111,66,255,.92))
     static let heroGradient = LinearGradient(
         gradient: Gradient(colors: [
             Color(red: 0/255, green: 123/255, blue: 255/255).opacity(0.95),
@@ -44,7 +38,6 @@ private enum CertCSSTheme {
         endPoint: .bottomTrailing
     )
 
-    // Thanh gạch chân Gradient Xanh - Tím đồng bộ toàn hệ thống
     static let accentUnderlineGradient = LinearGradient(
         gradient: Gradient(colors: [blue, purple]),
         startPoint: .leading,
@@ -55,7 +48,6 @@ private enum CertCSSTheme {
     static let innerCornerRadius: CGFloat = 14.0
 }
 
-// MARK: - 🛠 MODIFIER ẨN NỀN MẶC ĐỊNH CỦA LIST / FORM ĐỂ HIỂN THỊ GRADIENT CSS
 private struct ClearListBackgroundModifier: ViewModifier {
     func body(content: Content) -> some View {
         if #available(iOS 16.0, tvOS 16.0, *) {
@@ -105,17 +97,13 @@ struct CertificatesView: View {
     
     var body: some View {
         ZStack(alignment: .top) {
-            // 1. Lớp nền Gradient CSS cố định toàn màn hình
             CertCSSTheme.bgGradient
                 .ignoresSafeArea()
             
             VStack(spacing: 0) {
-                // 2. Thanh công cụ nổi phía trên (Nằm cùng hàng với nút Back nổi của SettingsViewController)
                 topFloatingActionToolbar
                 
-                // 3. Danh sách chuẩn xác từ File Gốc kết hợp giao diện CSS Theme
                 List {
-                    // KHUNG 1: Hero Banner chuẩn CSS
                     Section {
                         heroBannerSection
                             .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 8, trailing: 0))
@@ -125,7 +113,6 @@ struct CertificatesView: View {
                             #endif
                     }
                     
-                    // KHUNG 2: Active Signing Certificate (Sử dụng trực tiếp Component chuẩn của File Gốc)
                     ActiveCertSectionView(
                         viewModel: viewModel,
                         hasCopiedActiveSerial: $hasCopiedActiveSerial,
@@ -134,7 +121,6 @@ struct CertificatesView: View {
                     .foregroundColor(CertCSSTheme.pureBlack)
                     .listRowBackground(CertCSSTheme.white)
                     
-                    // KHUNG 3: Danh sách chứng chỉ (Sử dụng trực tiếp Component chuẩn của File Gốc)
                     CertificatesListView(
                         viewModel: viewModel,
                         onRowTap:     { pushDetailView(for: $0) },
@@ -213,7 +199,6 @@ struct CertificatesView: View {
             hasInitialLoaded = true
             viewModel.loadCertificates(presentingViewController: nil)
         }
-        // MARK: - HỘP THOẠI CẢNH BÁO & THÔNG BÁO (ĐÃ VIỆT HÓA)
         .alert("Đã xảy ra lỗi", isPresented: $viewModel.showErrorAlert) {
             SwiftUI.Button("Đóng", role: .cancel) { viewModel.errorMessage = nil }
         } message: {
@@ -371,16 +356,13 @@ struct CertificatesView: View {
         }
     }
     
-    // MARK: - 🧭 THANH CÔNG CỤ NỔI THÔNG MINH (ĐỒNG BỘ KÍNH MỜ & ĐỔ BÓNG)
     private var topFloatingActionToolbar: some View {
         HStack(spacing: 10) {
-            // Chừa khoảng trống bên trái (54pt) cho nút Back nổi (34x34 tại x:16) của SettingsViewController
             Spacer()
                 .frame(width: 54)
             
             Spacer()
             
-            // Nút Ẩn/Hiện thông tin nhạy cảm
             SwiftUI.Button {
                 withAnimation(.easeInOut(duration: 0.2)) {
                     viewModel.isGlobalHideActive.toggle()
@@ -405,7 +387,6 @@ struct CertificatesView: View {
             }
             .buttonStyle(.plain)
             
-            // Nút Tạo chứng chỉ mới (+)
             SwiftUI.Button {
                 showCreateSheet = true
             } label: {
@@ -424,7 +405,6 @@ struct CertificatesView: View {
             .buttonStyle(.plain)
             .disabled(viewModel.team == nil)
             
-            // Nút Nhập chứng chỉ từ tệp (.p12 / .cer / .pem)
             SwiftUI.Button {
                 importCertificatesAction()
             } label: {
@@ -447,10 +427,8 @@ struct CertificatesView: View {
         .padding(.bottom, 6)
     }
     
-    // MARK: - 🌈 KHUNG 1: HERO BANNER CHUẨN CSS THEME (ĐỒNG BỘ 100% VỚI NEWS & SOURCES)
     private var heroBannerSection: some View {
         ZStack(alignment: .topTrailing) {
-            // Vòng tròn kính mờ trang trí góc trên bên phải
             Circle()
                 .fill(Color.white.opacity(0.12))
                 .frame(width: 120, height: 120)
@@ -536,7 +514,6 @@ struct CertificatesView: View {
         .shadow(color: CertCSSTheme.blue.opacity(0.26), radius: 14, x: 0, y: 7)
     }
     
-    // MARK: - CÁC HÀM ĐIỀU HƯỚNG & XỬ LÝ SỰ KIỆN GỐC
     private func pushDetailView(for cert: ALTX509Certificate) {
         let metadata = DeveloperPortalMetadata(
             identifier: cert.identifier,
@@ -639,7 +616,6 @@ struct CertificatesView: View {
     }
 }
 
-// MARK: - ⏳ HIỆU ỨNG ĐANG TẢI (LOADING OVERLAY CHUẨN CSS)
 private struct LoadingOverlay: View {
     var body: some View {
         ZStack {
@@ -665,7 +641,6 @@ private struct LoadingOverlay: View {
     }
 }
 
-// MARK: - ➕ MÀN HÌNH TẠO CHỨNG CHỈ MỚI (ĐỒNG BỘ CSS THEME, VIỆT HÓA & BỎ NÚT LÊN/XUỐNG)
 private struct CreateCertificateSheetView: View {
     @ObservedObject var viewModel: CertificatesViewModel
     var presentingViewController: UIViewController?
@@ -682,7 +657,6 @@ private struct CreateCertificateSheetView: View {
         !machineName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
-    /// Việt hoá tên các loại chứng chỉ sang tiếng Việt ngắn gọn, rõ nghĩa để hiển thị đầy đủ trên 1 dòng
     private func localizedCertificateTypeName(_ certType: CertificateType, forMenu: Bool = false) -> String {
         let raw = certType.displayName.trimmingCharacters(in: .whitespacesAndNewlines)
         let lower = raw.lowercased()
@@ -718,7 +692,6 @@ private struct CreateCertificateSheetView: View {
                 
                 ScrollView {
                     VStack(alignment: .leading, spacing: 18) {
-                        // Banner tiêu đề nhỏ trong Sheet đồng bộ với Hero Banner
                         ZStack(alignment: .topTrailing) {
                             Circle()
                                 .fill(Color.white.opacity(0.12))
@@ -751,7 +724,6 @@ private struct CreateCertificateSheetView: View {
                         )
                         .shadow(color: CertCSSTheme.blue.opacity(0.24), radius: 12, x: 0, y: 5)
                         
-                        // Khung nhập thông tin nền trắng chữ đen tuyền #000000
                         VStack(alignment: .leading, spacing: 10) {
                             VStack(alignment: .leading, spacing: 5) {
                                 HStack(spacing: 7) {
@@ -774,7 +746,6 @@ private struct CreateCertificateSheetView: View {
                             .padding(.leading, 4)
                             
                             VStack(spacing: 10) {
-                                // Hàng 1: Loại chứng chỉ (Dùng Menu tùy chỉnh bỏ 2 nút mũi tên lên/xuống, chữ nhỏ gọn cùng màu tím với Tên thiết bị)
                                 HStack(spacing: 8) {
                                     Text("Loại chứng chỉ")
                                         .font(.system(size: 14.5, weight: .bold))
@@ -815,7 +786,6 @@ private struct CreateCertificateSheetView: View {
                                         .stroke(CertCSSTheme.innerBorder, lineWidth: 1)
                                 )
                                 
-                                // Hàng 2: Tên thiết bị (Đồng bộ cỡ chữ và màu tím với Loại chứng chỉ)
                                 HStack(spacing: 8) {
                                     Text("Tên thiết bị")
                                         .font(.system(size: 14.5, weight: .bold))

@@ -3,9 +3,6 @@
 //  SettingsViewController.swift
 //  AltStore
 //
-//  Created by Riley Testut on 8/31/19.
-//  Copyright © 2019 Riley Testut. All rights reserved.
-//
 
 @preconcurrency import UIKit
 import SwiftUI
@@ -24,34 +21,30 @@ import UniformTypeIdentifiers
 import MinimuxerCommon
 import Combine
 
-// MARK: - 🎨 BỘ GIAO DIỆN CHUẨN CSS THEME (ĐỒNG BỘ 100% TOÀN HỆ THỐNG & CHỮ ĐEN TUYỀN)
 private struct CSSTheme {
     static let white = UIColor.white
-    static let pureBlack = UIColor.black                                                 // #000000 (Chữ đen tuyền độ tương phản tuyệt đối)
-    static let light = UIColor(red: 245/255, green: 248/255, blue: 255/255, alpha: 1.0)   // #f5f8ff
-    static let border = UIColor(red: 220/255, green: 226/255, blue: 236/255, alpha: 1.0)  // #dce2ec
-    static let blue = UIColor(red: 0/255, green: 123/255, blue: 255/255, alpha: 1.0)      // #007bff
-    static let purple = UIColor(red: 111/255, green: 66/255, blue: 193/255, alpha: 1.0)   // #6f42c1
-    static let indigo = UIColor(red: 88/255, green: 86/255, blue: 214/255, alpha: 1.0)    // #5856d6
-    static let teal = UIColor(red: 23/255, green: 162/255, blue: 184/255, alpha: 1.0)     // #17a2b8
-    static let orange = UIColor(red: 253/255, green: 126/255, blue: 20/255, alpha: 1.0)   // #fd7e14
-    static let green = UIColor(red: 40/255, green: 167/255, blue: 69/255, alpha: 1.0)     // #28a745
-    static let red = UIColor(red: 220/255, green: 53/255, blue: 69/255, alpha: 1.0)       // #dc3545
-    static let magenta = UIColor(red: 232/255, green: 30/255, blue: 99/255, alpha: 1.0)   // #e91e63
-    static let dark = UIColor.black                                                      // #000000
+    static let pureBlack = UIColor.black
+    static let light = UIColor(red: 245/255, green: 248/255, blue: 255/255, alpha: 1.0)
+    static let border = UIColor(red: 220/255, green: 226/255, blue: 236/255, alpha: 1.0)
+    static let blue = UIColor(red: 0/255, green: 123/255, blue: 255/255, alpha: 1.0)
+    static let purple = UIColor(red: 111/255, green: 66/255, blue: 193/255, alpha: 1.0)
+    static let indigo = UIColor(red: 88/255, green: 86/255, blue: 214/255, alpha: 1.0)
+    static let teal = UIColor(red: 23/255, green: 162/255, blue: 184/255, alpha: 1.0)
+    static let orange = UIColor(red: 253/255, green: 126/255, blue: 20/255, alpha: 1.0)
+    static let green = UIColor(red: 40/255, green: 167/255, blue: 69/255, alpha: 1.0)
+    static let red = UIColor(red: 220/255, green: 53/255, blue: 69/255, alpha: 1.0)
+    static let magenta = UIColor(red: 232/255, green: 30/255, blue: 99/255, alpha: 1.0)
+    static let dark = UIColor.black
 
-    // Gradient Background (#f3e0ff -> #e0f7ff)
     static let bgGradientStart = UIColor(red: 243/255, green: 224/255, blue: 255/255, alpha: 1.0).cgColor
     static let bgGradientEnd = UIColor(red: 224/255, green: 247/255, blue: 255/255, alpha: 1.0).cgColor
 
-    // Hero Gradient (rgba(0,123,255,.95) -> rgba(111,66,193,.92))
     static let heroStart = UIColor(red: 0/255, green: 123/255, blue: 255/255, alpha: 0.95).cgColor
     static let heroEnd = UIColor(red: 111/255, green: 66/255, blue: 193/255, alpha: 0.92).cgColor
 
     static let cornerRadius: CGFloat = 18.0
     static let innerCornerRadius: CGFloat = 14.0
 
-    // SwiftUI Colors (Phục vụ bảng Máy chủ Anisette & Pairing)
     static let suiPrimary = SwiftUI.Color(red: 0/255, green: 123/255, blue: 255/255)
     static let suiSecondary = SwiftUI.Color(red: 111/255, green: 66/255, blue: 193/255)
     static let suiGreen = SwiftUI.Color(red: 40/255, green: 167/255, blue: 69/255)
@@ -73,7 +66,6 @@ private struct CSSTheme {
     }
 }
 
-// MARK: - 🌈 LỚP NỀN GRADIENT CỐ ĐỊNH (KHÔNG BỊ TRẮNG KHI CUỘN XUỐNG DƯỚI)
 private final class CSSGradientBackgroundView: UIView {
     override class var layerClass: AnyClass {
         return CAGradientLayer.self
@@ -97,7 +89,6 @@ private final class CSSGradientBackgroundView: UIView {
     }
 }
 
-// MARK: - 🌐 BỘ QUẢN LÝ & GIAO DIỆN MÁY CHỦ ANISETTE
 private enum SettingsAnisetteDefaultsHelper {
     static var currentServerURL: String {
         let menuURL = UserDefaults.standard.menuAnisetteURL.trimmingCharacters(in: CharacterSet.whitespacesAndNewlines)
@@ -414,11 +405,7 @@ private struct SettingsAnisetteSheetView: SwiftUI.View {
                                     SwiftUI.Text("Tự Động Dò")
                                         .font(.system(size: 15, weight: .bold))
                                         .foregroundColor(CSSTheme.suiPureBlack)
-                                    SwiftUI.Text(vm.isAnisetteAutoRotationEnabled
-                                                 ? ""
-                                                 : "")
-                                        .font(.system(size: 13, weight: .semibold))
-                                        .foregroundColor(vm.isAnisetteAutoRotationEnabled ? CSSTheme.suiGreen : CSSTheme.suiRed)
+                                   
                                 }
                             }
                         }
@@ -610,8 +597,6 @@ private struct SettingsAnisetteSheetView: SwiftUI.View {
     }
 }
 
-// MARK: - 🔗 BỘ QUẢN LÝ & GIAO DIỆN PAIRING & THIẾT BỊ GHÉP NỐI
-/// Quản lý giữ tiến trình chạy nền khi người dùng chuyển sang app Cài đặt để nhập mã PIN Pairing 6 chữ số
 @MainActor
 private final class SettingsPairingKeepAliveManager {
     static let shared = SettingsPairingKeepAliveManager()
@@ -1208,7 +1193,6 @@ extension SettingsViewController
         }
     }
 
-    // MARK: - 📦 GỘP TẤT CẢ CÁC MỤC CÀI ĐẶT THÀNH 1 MỤC DUY NHẤT CHUẨN GỐC
     fileprivate enum UnifiedSettingsItem: CaseIterable
     {
         case anisetteServers
@@ -1233,7 +1217,6 @@ extension SettingsViewController
             ]
         }
 
-        // Cấu hình Icon SF Symbols & Màu sắc riêng biệt cho từng mục
         var iconSpec: (symbol: String, color: UIColor, showChevron: Bool) {
             switch self {
             case .anisetteServers:
@@ -1255,7 +1238,6 @@ extension SettingsViewController
             }
         }
 
-        // Ánh xạ chính xác về IndexPath gốc trên Storyboard để giữ nguyên UI và Segue
         var originalIndexPath: IndexPath {
             switch self {
             case .anisetteServers:
@@ -1285,16 +1267,13 @@ final class SettingsViewController: UITableViewController
     private var accountStatus: AccountVerificationRow.Status = .completed
     private var accountVerificationTask: Task<Void, Never>?
 
-    // Trạng thái ẩn/hiện khung thông tin Tài khoản (Mặc định: Ẩn)
     private var isAccountDetailsExpanded: Bool = false
 
     private var prototypeHeaderFooterView: SettingsHeaderFooterView!
     private var heroGradientLayer: CAGradientLayer?
 
-    // Nút quay lại nhỏ cố định ở góc trên bên trái khi vào mục con
     private var floatingBackButton: UIButton?
 
-    // Bộ đệm hình ảnh Icon (28x28) gắn trực tiếp vào Label giúp không bao giờ đè viền hoặc đè chữ
     private static var inlineBadgeImageCache: [String: UIImage] = [:]
 
     @IBOutlet private var betaTrackLabel: UILabel!
@@ -1346,7 +1325,6 @@ final class SettingsViewController: UITableViewController
         NotificationCenter.default.removeObserver(self)
     }
 
-    // Tắt cứng toàn bộ tính năng Làm mới ứng dụng, Beta Updates và Developer Mode
     private func forceDisableRemovedSettings() {
         UserDefaults.standard.isBackgroundRefreshEnabled = false
         UserDefaults.standard.isIdleTimeoutDisableEnabled = false
@@ -1364,7 +1342,6 @@ final class SettingsViewController: UITableViewController
     {
         super.viewDidLoad()
         
-        // Khóa cứng chế độ Sáng (Light Mode) để không bao giờ bị hệ thống đổi màu nền cell/chữ
         self.overrideUserInterfaceStyle = .light
         self.tableView.overrideUserInterfaceStyle = .light
         
@@ -1397,7 +1374,6 @@ final class SettingsViewController: UITableViewController
             self.tableView.sectionHeaderTopPadding = 0
         }
         
-        // ✨ KÍCH HOẠT GIAO DIỆN WEB CSS, ICON & VIỆT HÓA ✨
         self.applySmartWebCSSTheme()
         
         self.update()
@@ -1409,7 +1385,6 @@ final class SettingsViewController: UITableViewController
            let heroCard = heroHeader.subviews.first {
             self.heroGradientLayer?.frame = heroCard.bounds
         }
-        // Đảm bảo sau khi InsetGroupTableViewCell.layoutSubviews() chạy xong, nền trắng #FFFFFF của cả 3 dòng Tài khoản luôn đồng nhất 100%
         self.enforceUniformWhiteBackgroundOnAccountRows()
     }
 
@@ -1456,7 +1431,6 @@ final class SettingsViewController: UITableViewController
     }
 }
 
-// MARK: - 🧭 QUẢN LÝ ẨN THANH ĐIỀU HƯỚNG & NÚT QUAY LẠI NHỎ CỐ ĐỊNH Ở MỤC CON
 extension SettingsViewController: UINavigationControllerDelegate {
     func navigationController(_ navigationController: UINavigationController, willShow viewController: UIViewController, animated: Bool) {
         navigationController.setNavigationBarHidden(true, animated: false)
@@ -1519,24 +1493,19 @@ extension SettingsViewController: UINavigationControllerDelegate {
     }
 }
 
-// MARK: - ✨ HỆ THỐNG RENDER CSS, ICON INLINE & VIỆT HÓA TOÀN DIỆN
 private extension SettingsViewController {
 
     private func applySmartWebCSSTheme() {
-        // 1. Nền Body cố định: Không bao giờ bị trắng khi lướt xuống dưới
         let bgView = CSSGradientBackgroundView(frame: UIScreen.main.bounds)
         bgView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         self.tableView.backgroundView = bgView
         self.tableView.backgroundColor = .clear
         self.tableView.separatorStyle = .none
         
-        // 2. Tạo khối .hero Banner kèm Icon SideStore nổi bật
         setupCSSHeroBanner()
         
-        // 3. Tạo Footer hiển thị Lời cảm ơn gọn gàng + Phiên bản
         setupVersionTableFooterView()
         
-        // 4. Cấu hình TabBar đồng bộ màu
         #if !os(tvOS)
         if let tabAppearance = self.tabBarController?.tabBar.standardAppearance {
             tabAppearance.stackedLayoutAppearance.normal.badgeBackgroundColor = CSSTheme.blue
@@ -1544,7 +1513,6 @@ private extension SettingsViewController {
         }
         #endif
         
-        // 5. Làm đẹp các công tắc UISwitch (Đổ bóng Neon)
         let switches = [
             self.backgroundRefreshSwitch, self.noIdleTimeoutSwitch, self.disableAppLimitSwitch,
             self.betaUpdatesSwitch, self.verboseOperationsLoggingSwitch, self.altSignVerboseLoggingSwitch,
@@ -1577,7 +1545,6 @@ private extension SettingsViewController {
         return nil
     }
 
-    // Tạo khối .hero Banner sang trọng có gắn Icon SideStore & Huy hiệu xác thực
     private func setupCSSHeroBanner() {
         let headerContainer = UIView(frame: CGRect(x: 0, y: 0, width: self.tableView.bounds.width, height: 112))
         headerContainer.backgroundColor = .clear
@@ -1710,7 +1677,6 @@ private extension SettingsViewController {
         return btn
     }
 
-    // Chân trang gọn đẹp: Thẻ Lời cảm ơn rút gọn kèm Icon + Phiên bản ứng dụng
     private func setupVersionTableFooterView() {
         let footerContainer = UIView(frame: CGRect(x: 0, y: 0, width: self.tableView.bounds.width, height: 196))
         footerContainer.backgroundColor = .clear
@@ -1816,7 +1782,6 @@ private extension SettingsViewController {
         self.openTwitter(username: "lit_ritt")
     }
 
-    // Xác định cấu hình Icon (SF Symbol + Màu sắc + Chevron) cho từng dòng trong bảng
     private func iconSpecForRow(section: Section, row: Int) -> (symbol: String, color: UIColor, showChevron: Bool)? {
         switch section {
         case .signIn:
@@ -1837,7 +1802,6 @@ private extension SettingsViewController {
         }
     }
 
-    // Vẽ biểu tượng ô vuông bo góc (28x28) sắc nét để nhúng trực tiếp vào Label (không bao giờ đè lên chữ hoặc viền)
     private func renderInlineBadgeImage(symbol: String, color: UIColor) -> UIImage {
         let key = "\(symbol)_\(color.description)"
         if let cached = Self.inlineBadgeImageCache[key] {
@@ -1869,7 +1833,6 @@ private extension SettingsViewController {
         return image
     }
 
-    // Gắn mũi tên điều hướng > cách lề phải của khung trắng (targetCardView) 18pt thoáng đẹp
     private func attachChevronInsideCard(cell: UITableViewCell, targetCardView: UIView, section: Section, row: Int) {
         let badgeTag = 8889
         let chevronTag = 8890
@@ -1896,7 +1859,6 @@ private extension SettingsViewController {
         ])
     }
 
-    // Tìm chính xác khung Card bên trong InsetGroupTableViewCell mà không phụ thuộc vào frame.width hay private property
     private func resolveTargetCardView(for cell: UITableViewCell) -> UIView {
         if let cardView = cell.subviews.first(where: {
             $0 !== cell.contentView &&
@@ -1909,7 +1871,6 @@ private extension SettingsViewController {
         return cell.contentView
     }
 
-    // Xóa sạch mọi màu nền xám/khác màu của các view trung gian trong Storyboard (đặc biệt ở dòng Loại tài khoản - Row 2)
     private func clearIntermediateBackgrounds(in view: UIView, keeping targetCardView: UIView) {
         for sub in view.subviews {
             if sub === targetCardView || sub is UIButton || sub is UISwitch || sub.tag == 8888 || sub.tag == 8889 || sub.tag == 8890 {
@@ -1920,7 +1881,6 @@ private extension SettingsViewController {
         }
     }
 
-    // Ép đồng bộ nền trắng tinh #FFFFFF tuyệt đối cho cả 3 dòng Họ tên (0), Email (1), Loại tài khoản (2)
     private func enforceUniformWhiteBackgroundOnAccountRows() {
         guard self.isViewLoaded else { return }
         for row in 0..<3 {
@@ -1943,7 +1903,6 @@ private extension SettingsViewController {
         }
     }
 
-    // Bóc tách lớp nền của InsetGroupTableViewCell để ép nhận diện 1 khung Card duy nhất + Icon
     private func styleInnerCardOfCell(_ cell: UITableViewCell, at indexPath: IndexPath, totalRows: Int) {
         cell.overrideUserInterfaceStyle = .light
         cell.selectionStyle = .none
@@ -1964,12 +1923,10 @@ private extension SettingsViewController {
         targetCardView.backgroundColor = CSSTheme.white
         targetCardView.layer.backgroundColor = CSSTheme.white.cgColor
         
-        // Xóa bỏ toàn bộ màu nền phụ từ Storyboard bên trong contentView để dòng Loại tài khoản giống hệt Họ tên & Email
         clearIntermediateBackgrounds(in: cell.contentView, keeping: targetCardView)
         
         let section = Section.allCases[indexPath.section]
 
-        // Trong mục Tài khoản: Chỉ 1 khung Card duy nhất chứa Họ tên (0), Email (1) và Loại tài khoản (2)
         let effectiveTotalRows = (section == .account) ? 3 : totalRows
 
         var corners: CACornerMask = []
@@ -1985,7 +1942,6 @@ private extension SettingsViewController {
         targetCardView.layer.maskedCorners = corners
         targetCardView.layer.masksToBounds = true
         
-        // Tắt đổ bóng trực tiếp trên từng cell riêng lẻ khi gộp nhiều dòng để dòng cuối (Loại tài khoản) không bị bóng xanh ám tối nền
         cell.layer.masksToBounds = (section == .account && indexPath.row < 3)
         if effectiveTotalRows > 1 {
             cell.layer.shadowOpacity = 0.0
@@ -1996,10 +1952,8 @@ private extension SettingsViewController {
             cell.layer.shadowOpacity = 0.07
         }
         
-        // Gắn nút > nằm gọn bên trong khung trắng (cách viền phải khung 18pt)
         self.attachChevronInsideCard(cell: cell, targetCardView: targetCardView, section: section, row: indexPath.row)
         
-        // Đường kẻ phân cách nằm gọn bên trong khung trắng (từ sau Icon đến cách viền phải khung 16pt)
         let sepTag = 8888
         cell.contentView.viewWithTag(sepTag)?.removeFromSuperview()
         if indexPath.row < effectiveTotalRows - 1 {
@@ -2016,11 +1970,9 @@ private extension SettingsViewController {
             ])
         }
         
-        // Việt hóa và nhúng Icon trực tiếp vào Label bên trong Cell
         translateAndStyleLabelsInside(view: cell.contentView, section: section, row: indexPath.row)
     }
 
-    // Khôi phục ngay lập tức nền trắng #FFFFFF cho tất cả các Cell đang hiển thị
     private func restoreVisibleCellsWhiteBackground() {
         for cell in self.tableView.visibleCells {
             guard let indexPath = self.tableView.indexPath(for: cell) else { continue }
@@ -2034,14 +1986,12 @@ private extension SettingsViewController {
         self.enforceUniformWhiteBackgroundOnAccountRows()
     }
 
-    // Bộ từ điển dịch tự động 100% các chuỗi tĩnh từ Storyboard & Hệ thống sang Tiếng Việt
     private func translateStaticText(_ text: String) -> String {
         let cleaned = text
             .replacingOccurrences(of: "\u{FFFC}", with: "")
             .trimmingCharacters(in: .whitespacesAndNewlines)
 
         let dictionary: [String: String] = [
-            // Tài khoản & Đăng nhập
             "Sign in with Apple ID": "Đăng nhập bằng ID Apple",
             "Sign In with Apple ID": "Đăng nhập bằng ID Apple",
             "Sign In": "Đăng nhập",
@@ -2059,12 +2009,10 @@ private extension SettingsViewController {
             "Organization": "Tổ chức",
             "Unknown": "Không xác định",
             
-            // Công cụ kỹ thuật
             "Error Log": "Nhật ký lỗi hệ thống",
             "View Error Log": "Xem nhật ký lỗi hệ thống",
             "Clear Cache": "Xóa bộ nhớ đệm (Cache)",
             
-            // Cài đặt nâng cao, Máy chủ Anisette & Pairing
             "Anisette Servers": "Máy chủ Anisette",
             "Anisette Server": "Máy chủ Anisette",
             "Pairing File Management": "Pairing & Thiết bị ghép nối",
@@ -2097,7 +2045,6 @@ private extension SettingsViewController {
                 }
                 label.backgroundColor = .clear
                 
-                // 1. Nhóm Label giá trị bên phải của khung Tài khoản (Tên, Email, Nhà phát triển Miễn phí)
                 if label == self.accountNameLabel || label == self.accountEmailLabel || label == self.accountTypeLabel {
                     if label == self.accountTypeLabel, let typeText = label.text {
                         label.text = translateStaticText(typeText)
@@ -2108,7 +2055,6 @@ private extension SettingsViewController {
                     label.adjustsFontSizeToFitWidth = true
                     label.minimumScaleFactor = 0.8
                 } else {
-                    // 2. Nhóm Label tiêu đề bên trái (Họ tên, Email, Loại tài khoản & các mục Cài đặt)
                     let rawText = label.attributedText?.string ?? label.text ?? ""
                     let cleanText = isPairingRow ? "Pairing & Thiết bị ghép nối" : translateStaticText(rawText)
                     guard !cleanText.isEmpty else { continue }
@@ -2132,7 +2078,6 @@ private extension SettingsViewController {
 
                     label.textAlignment = .left
 
-                    // Gắn Icon 28x28 trực tiếp vào đầu Label bằng NSTextAttachment để nằm gọn trong khung và tự đẩy chữ sang phải
                     if let spec = rowIconSpec {
                         let badgeImg = renderInlineBadgeImage(symbol: spec.symbol, color: spec.color)
                         let attachment = NSTextAttachment()
@@ -2160,7 +2105,6 @@ private extension SettingsViewController {
         }
     }
 
-    // Xử lý bấm nút "Tài Khoản" để ẩn/hiện khung thông tin tài khoản
     @objc private func toggleAccountDetailsVisibility(_ sender: UIButton) {
         self.isAccountDetailsExpanded.toggle()
         
@@ -2336,7 +2280,6 @@ private extension SettingsViewController
                 } else if row == 1 {
                     cell.style = .middle
                 } else if row == 2 {
-                    // Luôn bo góc dưới cho dòng Loại tài khoản để 3 dòng nằm chung 1 khung trắng đồng nhất
                     cell.style = .bottom
                 }
                 self.styleInnerCardOfCell(cell, at: indexPath, totalRows: 3)
@@ -2355,7 +2298,6 @@ private extension SettingsViewController
         }
     }
 
-    // Tạo tiêu đề Section có gắn SF Symbol phía trước đẹp mắt
     private func setSectionHeaderTitle(_ label: UILabel, iconName: String, title: String) {
         let attachment = NSTextAttachment()
         let config = UIImage.SymbolConfiguration(pointSize: 13.5, weight: .heavy)
@@ -2747,7 +2689,6 @@ private extension SettingsViewController
 {
     @objc private func openPatreonSettings(_ notification: Notification)
     {
-        // Đã ẩn ỦNG HỘ CHÚNG TÔI
     }
 
     @objc private func openErrorLog(_: Notification) {
@@ -2795,7 +2736,6 @@ extension SettingsViewController
         return max(super.tableView(tableView, heightForRowAt: indexPath), 50.0)
     }
 
-    // ✨ CAN THIỆP SÂU VÀO TỪNG CELL ĐỂ ÁP DỤNG 1 KHUNG DUY NHẤT, ICON & ẨN/HIỆN TÀI KHOẢN ✨
     override func tableView(_ tableView: UITableView, willDisplay cell: UITableViewCell, forRowAt indexPath: IndexPath)
     {
         let section = Section.allCases[indexPath.section]
@@ -2808,7 +2748,6 @@ extension SettingsViewController
                 cell.alpha = self.isAccountDetailsExpanded ? 1.0 : 0.0
             }
             
-            // Luôn gom 3 dòng Họ tên (0), Email (1), Loại tài khoản (2) thành 1 khung Card duy nhất (.top -> .middle -> .bottom)
             if let insetCell = cell as? InsetGroupTableViewCell {
                 if indexPath.row == 0 {
                     insetCell.style = .top
@@ -2830,7 +2769,6 @@ extension SettingsViewController
         
         self.styleInnerCardOfCell(cell, at: indexPath, totalRows: totalRows)
         
-        // Ép lại màu trắng tinh #FFFFFF ở chu kỳ RunLoop tiếp theo để thắng tuyệt đối hàm layoutSubviews() của InsetGroupTableViewCell
         if section == .account && indexPath.row < 3 {
             DispatchQueue.main.async { [weak self, weak cell] in
                 guard let self = self, let cell = cell else { return }

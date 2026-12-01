@@ -3,9 +3,6 @@
 //  MyAppsViewController.swift
 //  AltStore
 //
-//  Created by Riley Testut on 7/16/19.
-//  Copyright © 2019 Riley Testut. All rights reserved.
-//
 
 @preconcurrency import UIKit
 @preconcurrency import Intents
@@ -21,36 +18,32 @@ import Nuke
 
 private let maximumCollapsedUpdatesCount = 2
 
-// MARK: - 🎨 BỘ GIAO DIỆN CHUẨN CSS THEME (ĐỒNG BỘ VỚI TAB CÀI ĐẶT & CỐ ĐỊNH NỀN SÁNG)
 private struct CSSTheme {
     static let white = UIColor.white
-    static let light = UIColor(red: 248/255, green: 249/255, blue: 250/255, alpha: 1.0) // #f8f9fa
-    static let border = UIColor(red: 230/255, green: 235/255, blue: 242/255, alpha: 1.0) // #e6ebf2
-    static let blue = UIColor(red: 0/255, green: 123/255, blue: 255/255, alpha: 1.0) // #007bff
-    static let pillBg = UIColor(red: 238/255, green: 245/255, blue: 255/255, alpha: 1.0) // #eef5ff
+    static let light = UIColor(red: 248/255, green: 249/255, blue: 250/255, alpha: 1.0)
+    static let border = UIColor(red: 230/255, green: 235/255, blue: 242/255, alpha: 1.0)
+    static let blue = UIColor(red: 0/255, green: 123/255, blue: 255/255, alpha: 1.0)
+    static let pillBg = UIColor(red: 238/255, green: 245/255, blue: 255/255, alpha: 1.0)
     static let pillBorder = UIColor(red: 0/255, green: 123/255, blue: 255/255, alpha: 0.22)
-    static let purple = UIColor(red: 111/255, green: 66/255, blue: 193/255, alpha: 1.0) // #6f42c1
+    static let purple = UIColor(red: 111/255, green: 66/255, blue: 193/255, alpha: 1.0)
     static let purplePillBg = UIColor(red: 244/255, green: 238/255, blue: 255/255, alpha: 1.0)
     static let purplePillBorder = UIColor(red: 111/255, green: 66/255, blue: 193/255, alpha: 0.28)
-    static let green = UIColor(red: 40/255, green: 167/255, blue: 69/255, alpha: 1.0) // #28a745
-    static let red = UIColor(red: 220/255, green: 53/255, blue: 69/255, alpha: 1.0) // #dc3545
+    static let green = UIColor(red: 40/255, green: 167/255, blue: 69/255, alpha: 1.0)
+    static let red = UIColor(red: 220/255, green: 53/255, blue: 69/255, alpha: 1.0)
     static let redBg = UIColor(red: 255/255, green: 240/255, blue: 242/255, alpha: 1.0)
-    static let magenta = UIColor(red: 255/255, green: 0/255, blue: 255/255, alpha: 1.0) // #ff00ff
-    static let textPrimary = UIColor(red: 24/255, green: 28/255, blue: 36/255, alpha: 1.0) // #181c24
-    static let textSecondary = UIColor(red: 92/255, green: 102/255, blue: 117/255, alpha: 1.0) // #5c6675
+    static let magenta = UIColor(red: 255/255, green: 0/255, blue: 255/255, alpha: 1.0)
+    static let textPrimary = UIColor(red: 24/255, green: 28/255, blue: 36/255, alpha: 1.0)
+    static let textSecondary = UIColor(red: 92/255, green: 102/255, blue: 117/255, alpha: 1.0)
     
-    // Gradient Background (#f3e0ff -> #e0f7ff)
     static let bgGradientStart = UIColor(red: 243/255, green: 224/255, blue: 255/255, alpha: 1.0).cgColor
     static let bgGradientEnd = UIColor(red: 224/255, green: 247/255, blue: 255/255, alpha: 1.0).cgColor
     
-    // Hero Gradient (rgba(0,123,255,.92) -> rgba(111,66,193,.88))
     static let heroStart = UIColor(red: 0/255, green: 123/255, blue: 255/255, alpha: 0.92).cgColor
     static let heroEnd = UIColor(red: 111/255, green: 66/255, blue: 193/255, alpha: 0.88).cgColor
     
     static let cornerRadius: CGFloat = 16.0
 }
 
-// MARK: - 🌈 LỚP NỀN GRADIENT CỐ ĐỊNH (KHÔNG BỊ TRẮNG HOẶC ĐEN KHI CUỘN)
 private final class MyAppsGradientBackgroundView: UIView {
     override class var layerClass: AnyClass {
         return CAGradientLayer.self
@@ -86,7 +79,6 @@ extension MyAppsViewController
     }
 }
 
-// @livecontainer
 @objc(MyAppsViewController)
 class MyAppsViewController: UICollectionViewController
 {
@@ -103,7 +95,6 @@ class MyAppsViewController: UICollectionViewController
     private var prototypeUpdateCell: UpdateCollectionViewCell!
     private var sideloadingProgressView: UIProgressView!
     
-    // State
     private var isUpdateSectionCollapsed = true
     private var expandedAppUpdates = Set<String>()
     private var isRefreshingAllApps = false
@@ -115,7 +106,6 @@ class MyAppsViewController: UICollectionViewController
     private var previousInactiveAppsCount = 0
     private var statusDotView: UIView?
     
-    // Thành phần giao diện CSS Hero Banner & Nút điều hướng nổi
     private var heroContainerView: UIView?
     private var heroCardView: UIView?
     private var heroGradientLayer: CAGradientLayer?
@@ -132,15 +122,13 @@ class MyAppsViewController: UICollectionViewController
     
     private var minimuxerStatusCheckTask: Task<Void, Never>?
     
-    // Cache & Cooldown đồng bộ máy chủ Apple (Giới hạn 15 phút)
     private var cachedUpdateSizes = [String: CGSize]()
     private var lastAppIDsFetchDate: Date?
     private var isFetchingAppIDs = false
-    private let appIDsFetchCooldown: TimeInterval = 15 * 60 // 15 phút (900 giây)
+    private let appIDsFetchCooldown: TimeInterval = 15 * 60
     
     private var activeTeam: ALTTeam?
     
-    // Truy xuất Team hiện tại từ CoreData (dùng làm fallback ngay lập tức khi activeTeam đang tải bất đồng bộ)
     private func resolveCurrentManagedTeam() -> Team?
     {
         let context = DatabaseManager.shared.viewContext
@@ -178,17 +166,14 @@ class MyAppsViewController: UICollectionViewController
     {
         super.viewDidLoad()
         
-        // Khởi tạo sẵn mảng leftBarButtonItems để hook của SideStoreHooks.m (LiveContainer) không bao giờ gặp nil khi chèn nút escape
         if self.navigationItem.leftBarButtonItems == nil {
             self.navigationItem.leftBarButtonItems = []
         }
         
-        // Cố định toàn bộ màn hình ở giao diện Sáng (Light Mode) để không bao giờ bị chuyển sang nền đen
         self.overrideUserInterfaceStyle = .light
         self.view.overrideUserInterfaceStyle = .light
         self.collectionView.overrideUserInterfaceStyle = .light
         
-        // Ẩn hoàn toàn thanh điều hướng trắng ở trên cùng để đồng bộ với Tab Cài đặt
         self.title = nil
         self.navigationItem.title = nil
         self.navigationController?.delegate = self
@@ -199,7 +184,6 @@ class MyAppsViewController: UICollectionViewController
         self.navigationController?.interactivePopGestureRecognizer?.isEnabled = true
         #endif
         
-        // Cho phép can thiệp các callback từ FetchedResultsController.
         self.updatesDataSource.fetchedResultsController.delegate = self
         self.activeAppsDataSource.fetchedResultsController.delegate = self
         self.inactiveAppsDataSource.fetchedResultsController.delegate = self
@@ -240,7 +224,6 @@ class MyAppsViewController: UICollectionViewController
         self.sideloadingProgressView.progress = 0
         self.sideloadingProgressView.isHidden = true
         
-        // ✨ KÍCH HOẠT GIAO DIỆN WEB CSS & VIỆT HÓA ✨
         self.applySmartWebCSSTheme()
         
         #if !os(tvOS)
@@ -266,7 +249,6 @@ class MyAppsViewController: UICollectionViewController
         super.viewWillAppear(animated)
         self.navigationController?.setNavigationBarHidden(true, animated: animated)
         
-        // Chỉ bật luồng lắng nghe chấm trạng thái khi mở tab Ứng dụng
         self.startMinimuxerStatusMonitoring()
     }
     
@@ -276,7 +258,6 @@ class MyAppsViewController: UICollectionViewController
         
         self.navigationController?.setNavigationBarHidden(true, animated: false)
         
-        // Chỉ kiểm tra lại Team nếu chưa có hoặc đã qua thời gian cooldown 15 phút
         let shouldVerifyTeam: Bool = {
             guard self.activeTeam != nil else { return true }
             guard let lastFetch = self.lastAppIDsFetchDate else { return true }
@@ -302,7 +283,6 @@ class MyAppsViewController: UICollectionViewController
         
         self.update()
         
-        // Đồng bộ danh sách App ID với máy chủ Apple (tự động giới hạn 15 phút/lần khi chuyển tab)
         self.fetchAppIDs(force: false)
         
         self.previousInactiveAppsCount = self.inactiveAppsDataSource.itemCount
@@ -335,7 +315,6 @@ class MyAppsViewController: UICollectionViewController
     {
         super.viewWillDisappear(animated)
         
-        // Hủy ngay luồng kiểm tra chấm trạng thái khi rời khỏi tab Ứng dụng để tránh chạy ngầm vô tận
         self.stopMinimuxerStatusMonitoring()
     }
     
@@ -348,7 +327,6 @@ class MyAppsViewController: UICollectionViewController
             guard !Task.isCancelled else { return }
             self?.updateStatusDot(isReady: status.isSuccess)
             
-            // Lắng nghe trạng thái minimuxer theo thời gian thực khi đang ở tab Ứng dụng
             for await result in minimuxerStatusPublisher.values {
                 guard !Task.isCancelled, let self = self else { break }
                 self.updateStatusDot(isReady: result.isSuccess)
@@ -433,7 +411,6 @@ class MyAppsViewController: UICollectionViewController
     }
 }
 
-// MARK: - 🧭 QUẢN LÝ ẨN THANH ĐIỀU HƯỚNG & NÚT QUAY LẠI NHỎ CỐ ĐỊNH Ở MỤC CON
 extension MyAppsViewController: UINavigationControllerDelegate, UIGestureRecognizerDelegate {
     func navigationController(_ navigationController: UINavigationController, willShow viewController: UIViewController, animated: Bool) {
         navigationController.setNavigationBarHidden(true, animated: false)
@@ -444,7 +421,6 @@ extension MyAppsViewController: UINavigationControllerDelegate, UIGestureRecogni
         #endif
         
         let isRoot = (viewController === navigationController.viewControllers.first)
-        // Nếu là màn hình Bác Sĩ Hệ Thống (đã có nút ✕ trên Hero Card riêng) thì không cần đè nút < lên góc trái Hero Card
         let isDiagnosticScreen = (viewController is SystemDiagnosticViewController)
         updateFloatingBackButton(in: navigationController, show: !isRoot && !isDiagnosticScreen)
     }
@@ -503,24 +479,19 @@ extension MyAppsViewController: UINavigationControllerDelegate, UIGestureRecogni
     }
 }
 
-// MARK: - ✨ HỆ THỐNG RENDER CSS THÔNG MINH & VIỆT HÓA TOÀN DIỆN (ĐỒNG BỘ VỚI TAB CÀI ĐẶT)
 private extension MyAppsViewController {
     
     func applySmartWebCSSTheme() {
-        // 1. Nền Gradient cố định toàn màn hình
         let bgView = MyAppsGradientBackgroundView(frame: UIScreen.main.bounds)
         bgView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         self.collectionView.backgroundView = bgView
         self.collectionView.backgroundColor = .clear
         
-        // 2. Dành không gian phía trên cho khối .hero Banner và dưới đáy cho TabBar
         self.collectionView.contentInset.top = self.heroTopSpace
         self.collectionView.contentInset.bottom = 40
         
-        // 3. Khởi tạo khối .hero Banner kèm App Icon, nút "+ IPA", nút LiveContainer & nút Bác Sĩ Hệ Thống
         setupCSSHeroBanner()
         
-        // 4. Đồng bộ màu Badge trên TabBar
         #if !os(tvOS)
         if let tabAppearance = self.tabBarController?.tabBar.standardAppearance {
             tabAppearance.stackedLayoutAppearance.normal.badgeBackgroundColor = CSSTheme.blue
@@ -557,7 +528,6 @@ private extension MyAppsViewController {
         heroCard.layer.insertSublayer(gradient, at: 0)
         self.heroGradientLayer = gradient
         
-        // Biểu tượng App Icon + Tiêu đề chính + Chấm trạng thái Minimuxer (Đồng bộ với SettingsViewController)
         let titleStack = UIStackView()
         titleStack.translatesAutoresizingMaskIntoConstraints = false
         titleStack.axis = .horizontal
@@ -605,7 +575,6 @@ private extension MyAppsViewController {
         titleStack.addArrangedSubview(titleLabel)
         titleStack.addArrangedSubview(dot)
         
-        // Phụ đề hướng dẫn
         let subLabel = UILabel()
         subLabel.translatesAutoresizingMaskIntoConstraints = false
         subLabel.text = "Quản lý, cài đặt tệp .ipa & gia hạn ứng dụng dễ dàng"
@@ -615,7 +584,6 @@ private extension MyAppsViewController {
         subLabel.numberOfLines = 1
         subLabel.adjustsFontSizeToFitWidth = true
         
-        // Nút "+ IPA" bên trái Hero Card
         let addBtn = UIButton(type: .system)
         addBtn.translatesAutoresizingMaskIntoConstraints = false
         let plusConfig = UIImage.SymbolConfiguration(pointSize: 11.5, weight: .bold)
@@ -641,7 +609,6 @@ private extension MyAppsViewController {
         addBtn.addSubview(spinner)
         self.heroSideloadSpinner = spinner
         
-        // Nút Icon LiveContainer nằm gọn ở góc phải Hero Card
         let lcBtn = UIButton(type: .system)
         lcBtn.translatesAutoresizingMaskIntoConstraints = false
         let lcIconConfig = UIImage.SymbolConfiguration(pointSize: 13, weight: .bold)
@@ -662,7 +629,6 @@ private extension MyAppsViewController {
         lcBtn.addTarget(self, action: #selector(handleHeroLiveContainerTap(_:)), for: .touchUpInside)
         self.heroLiveContainerButton = lcBtn
         
-        // 🩺 Nút Pill "Bác Sĩ Hệ Thống" cân đối ngay dưới phụ đề trong Hero Card
         let doctorBtn = UIButton(type: .system)
         doctorBtn.translatesAutoresizingMaskIntoConstraints = false
         let docIconCfg = UIImage.SymbolConfiguration(pointSize: 12, weight: .bold)
@@ -681,7 +647,6 @@ private extension MyAppsViewController {
         doctorBtn.addTarget(self, action: #selector(openSystemDiagnostic(_:)), for: .touchUpInside)
         self.heroDoctorButton = doctorBtn
         
-        // Gắn thanh tiến trình cài đặt vào cạnh dưới Hero Card
         self.sideloadingProgressView.layer.cornerRadius = 2
         self.sideloadingProgressView.clipsToBounds = true
         
@@ -776,18 +741,15 @@ private extension MyAppsViewController {
         }
     }
     
-    // Kích hoạt chuyển sang LiveContainer tương thích 100% với SideStoreHooks.m mà không gây lỗi khi build IPA độc lập
     @objc func handleHeroLiveContainerTap(_ sender: UIButton) {
         animateButtonBounce(sender)
         
-        // Ưu tiên 1: Gọi trực tiếp selector `escapeButtonTapped:` được SideStoreHooks.m gắn vào MyAppsViewController lúc runtime
         let escapeSelector = NSSelectorFromString("escapeButtonTapped:")
         if self.responds(to: escapeSelector) {
             _ = self.perform(escapeSelector, with: sender)
             return
         }
         
-        // Ưu tiên 2: Nếu button escape đã được SideStoreHooks.m thêm vào navigationItem.leftBarButtonItems, kích hoạt action của nó
         if let leftItems = self.navigationItem.leftBarButtonItems {
             for item in leftItems where item.action == escapeSelector {
                 if let target = item.target as? NSObject, target.responds(to: escapeSelector) {
@@ -797,7 +759,6 @@ private extension MyAppsViewController {
             }
         }
         
-        // Ưu tiên 3: Gọi trực tiếp `[LCSharedUtils launchToGuestAppWithClassicMode:0]` thông qua Objective-C Runtime
         if let lcSharedUtilsClass = NSClassFromString("LCSharedUtils") as? NSObject.Type {
             let launchSelector = NSSelectorFromString("launchToGuestAppWithClassicMode:")
             if lcSharedUtilsClass.responds(to: launchSelector) {
@@ -809,7 +770,6 @@ private extension MyAppsViewController {
             }
         }
         
-        // Ưu tiên 4 (Fallback khi cài SideStore rời): Mở ứng dụng LiveContainer qua URL Scheme
         if let lcURL = URL(string: "livecontainer://") {
             UIApplication.shared.open(lcURL, options: [:]) { [weak self] success in
                 if !success, let self = self {
@@ -829,7 +789,6 @@ private extension MyAppsViewController {
         }
     }
     
-    // Dịch tự động các chuỗi thời gian hết hạn của nút ứng dụng sang tiếng Việt
     func translateDynamicAppText(_ text: String) -> String {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.isEmpty { return text }
@@ -872,7 +831,6 @@ private extension MyAppsViewController {
         return result
     }
     
-    // Cố định nút chứa số ngày (PillButton) luôn có nền xanh (hoặc đỏ khi hết hạn) và chữ luôn màu trắng
     func stylePillButton(_ pillButton: PillButton) {
         pillButton.overrideUserInterfaceStyle = .light
         
@@ -901,12 +859,10 @@ private extension MyAppsViewController {
         }
     }
     
-    // ✨ TRÍCH XUẤT BUNDLE ID THỰC TẾ SAU KHI SIDESTORE ĐÃ KÝ CHỨNG CHỈ & ĐÃ LOẠI BỎ HẬU TỐ TEAM ID CỦA APPLE ✨
     func cleanSignedBundleID(from rawSignedBundleID: String) -> String {
         let trimmed = rawSignedBundleID.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return trimmed }
         
-        // 1. Ưu tiên kiểm tra và gỡ bỏ chính xác hậu tố Team ID đang đăng nhập (nếu có)
         let currentTeamID = self.activeTeam?.identifier ?? self.resolveCurrentManagedTeam()?.identifier
         if let teamID = currentTeamID, !teamID.isEmpty {
             let suffix = "." + teamID
@@ -915,7 +871,6 @@ private extension MyAppsViewController {
             }
         }
         
-        // 2. Kiểm tra tất cả các Team đã lưu trong CoreData để loại bỏ hậu tố kể cả khi app được ký bởi tài khoản khác trước đó
         let allTeams = Team.all(in: DatabaseManager.shared.viewContext)
         for team in allTeams {
             let suffix = "." + team.identifier
@@ -924,7 +879,6 @@ private extension MyAppsViewController {
             }
         }
         
-        // 3. Fallback thông minh: Nếu thành phần cuối cùng sau dấu chấm là mã Apple Team ID chuẩn (đúng 10 ký tự chữ IN HOA + số, ví dụ .ABC1234567)
         let parts = trimmed.components(separatedBy: ".")
         if parts.count > 2, let lastComponent = parts.last, lastComponent.count == 10 {
             let upperAlphanumeric = CharacterSet.uppercaseLetters.union(.decimalDigits)
@@ -946,7 +900,6 @@ private extension MyAppsViewController {
         return cleanSignedBundleID(from: installedApp.bundleIdentifier)
     }
     
-    // ✨ HIỂN THỊ BUNDLE ID ĐÃ KÝ (ĐÃ BỎ HẬU TỐ TEAM ID) NGAY DƯỚI TÊN ỨNG DỤNG ĐÃ CÀI (ĐẸP, GỌN & ĐỒNG BỘ CSS THEME) ✨
     func applyAppSubtitleWithBundleID(on banner: AppBannerView, bundleID: String, primarySubtitle: String? = nil) {
         let displayBundleID = cleanSignedBundleID(from: bundleID)
         guard !displayBundleID.isEmpty else { return }
@@ -968,7 +921,6 @@ private extension MyAppsViewController {
         
         let attributed = NSMutableAttributedString()
         
-        // Nếu dòng 1 (Nhà phát triển / Phiên bản) khác với Bundle ID thì giữ ở dòng trên, dòng dưới là Bundle ID thực tế đã loại bỏ hậu tố Team ID
         if !rawFirstLine.isEmpty && rawFirstLine.caseInsensitiveCompare(displayBundleID) != .orderedSame {
             attributed.append(NSAttributedString(string: rawFirstLine, attributes: [
                 .font: UIFont.systemFont(ofSize: 12.0, weight: .medium),
@@ -980,7 +932,6 @@ private extension MyAppsViewController {
             ]))
         }
         
-        // Dòng Bundle ID sử dụng font Monospaced sắc nét, màu xanh dương hiện đại đồng bộ với SettingsViewController
         let bundleFont: UIFont
         if #available(iOS 13.0, *) {
             bundleFont = UIFont.monospacedSystemFont(ofSize: 11.0, weight: .semibold)
@@ -1001,13 +952,11 @@ private extension MyAppsViewController {
         banner.subtitleLabel.attributedText = attributed
     }
     
-    // Triệt tiêu hoàn toàn mọi lớp nền tối/blur của hệ thống hoặc của AppBannerView và cố định nền sáng trắng
     func applyWhiteCardAndBlackText(in rootView: UIView, preservingSubtitleLabel: UILabel? = nil) {
         rootView.overrideUserInterfaceStyle = .light
         for subview in rootView.subviews {
             subview.overrideUserInterfaceStyle = .light
             
-            // Vô hiệu hóa triệt để UIVisualEffectView (nguyên nhân chính gây ra nền đen khi load icon tối màu hoặc Dark Mode)
             if let effectView = subview as? UIVisualEffectView {
                 effectView.effect = nil
                 effectView.backgroundColor = .clear
@@ -1017,13 +966,11 @@ private extension MyAppsViewController {
                 continue
             }
             
-            // Nếu là PillButton (khung chứa số ngày / Cập nhật / Kích hoạt): Cố định nền xanh chữ trắng và KHÔNG đệ quy vào bên trong nút
             if let pillButton = subview as? PillButton {
                 stylePillButton(pillButton)
                 continue
             }
             
-            // Nếu là UIButton thông thường (ví dụ nút "Xem thêm / Thu gọn")
             if let button = subview as? UIButton {
                 button.tintColor = CSSTheme.blue
                 button.setTitleColor(CSSTheme.blue, for: .normal)
@@ -1034,7 +981,6 @@ private extension MyAppsViewController {
                 continue
             }
             
-            // Nếu có view nền phụ bên dưới (không phải nút hay ảnh), ép về trong suốt để lộ nền trắng cố định của thẻ
             if !(subview is UIControl) && !(subview is UIImageView) && !(subview is UILabel) && !(subview is UITextView) && !(subview is UIStackView) {
                 if subview.backgroundColor != nil && subview.backgroundColor != .clear && subview.backgroundColor != CSSTheme.white {
                     subview.backgroundColor = .clear
@@ -1054,7 +1000,6 @@ private extension MyAppsViewController {
         }
     }
     
-    // Làm đẹp từng thẻ Ứng dụng: Cố định nền trắng sáng gốc, bo góc mượt, bóng đổ xanh dịu và hiển thị Bundle ID thực tế (đã loại bỏ Team ID) dưới tên App
     func styleAppCardCell(_ cell: UICollectionViewCell) {
         cell.overrideUserInterfaceStyle = .light
         cell.contentView.overrideUserInterfaceStyle = .light
@@ -1063,7 +1008,6 @@ private extension MyAppsViewController {
         cell.backgroundView = nil
         cell.selectedBackgroundView = nil
         
-        // Đổ bóng xanh dịu hiện đại đồng bộ với SettingsViewController
         cell.layer.masksToBounds = false
         cell.layer.shadowColor = CSSTheme.blue.cgColor
         cell.layer.shadowOffset = CGSize(width: 0, height: 5)
@@ -1085,17 +1029,14 @@ private extension MyAppsViewController {
                 banner.button.setTitle(translateDynamicAppText(btnTitle), for: .normal)
             }
             
-            // Đệ quy dọn sạch mọi lớp nền đen/blur và chuẩn hóa nút bấm (giữ nguyên attributedText của subtitleLabel)
             applyWhiteCardAndBlackText(in: banner, preservingSubtitleLabel: banner.subtitleLabel)
             stylePillButton(banner.button)
             
-            // Tinh chỉnh phân cấp Typography & Icon sau khi dọn nền
             banner.titleLabel.textColor = CSSTheme.textPrimary
             banner.titleLabel.font = UIFont.systemFont(ofSize: 15.5, weight: .bold)
             banner.buttonLabel.textColor = CSSTheme.textSecondary
             banner.buttonLabel.font = UIFont.systemFont(ofSize: 10.5, weight: .semibold)
             
-            // Hiển thị Bundle ID thực tế đã ký (đã loại bỏ hậu tố Team ID) ngay dưới tên App đã cài
             if let bundleID = appCell.bundleIdentifier, !bundleID.isEmpty {
                 applyAppSubtitleWithBundleID(on: banner, bundleID: bundleID)
             } else {
@@ -1140,7 +1081,6 @@ private extension MyAppsViewController {
             banner.titleLabel.textColor = CSSTheme.textPrimary
             banner.titleLabel.font = UIFont.systemFont(ofSize: 15.5, weight: .bold)
             
-            // Hiển thị Phiên bản cập nhật + Bundle ID thực tế đã ký (đã loại bỏ hậu tố Team ID) ngay dưới tên App
             if let bundleID = updateCell.bundleIdentifier, !bundleID.isEmpty {
                 applyAppSubtitleWithBundleID(on: banner, bundleID: bundleID)
             } else {
@@ -1155,7 +1095,6 @@ private extension MyAppsViewController {
             banner.iconImageView.layer.borderWidth = 0.8
             banner.iconImageView.layer.borderColor = CSSTheme.border.cgColor
             
-            // Duyệt an toàn qua subviews của CollapsingTextView để đổi màu UITextView mà không đụng phải hàm delegate textView(...)
             for subview in updateCell.versionDescriptionTextView.subviews {
                 if let innerTextView = subview as? UITextView {
                     innerTextView.textColor = CSSTheme.textSecondary
@@ -1166,7 +1105,6 @@ private extension MyAppsViewController {
         }
     }
     
-    // Gắn thanh gạch chân màu xanh (.features h2::after) dưới tiêu đề các mục giống hệt Tab Cài đặt
     func styleSectionHeader(_ headerView: InstalledAppsCollectionHeaderView, showDoctorShortcut: Bool = false) {
         headerView.overrideUserInterfaceStyle = .light
         headerView.textLabel.textColor = CSSTheme.blue
@@ -1215,7 +1153,6 @@ private extension MyAppsViewController {
         }
     }
     
-    // ✨ VIỆT HÓA "View App IDs" & LÀM KHUNG CHỨA NHỎ GỌN HƠN ✨
     func styleCompactAppIDsFooter(_ footerView: InstalledAppsCollectionFooterView) {
         footerView.overrideUserInterfaceStyle = .light
         footerView.isHidden = false
@@ -1250,7 +1187,6 @@ private extension MyAppsViewController {
             btn.layer.borderColor = CSSTheme.pillBorder.cgColor
         }
         
-        // Khoá kích thước khung nút nhỏ gọn (cao 26pt, tự co giãn vừa khít chữ thay vì trải rộng cả chiều ngang)
         let compactTag = 9992
         if btn.viewWithTag(compactTag) == nil {
             let marker = UIView(frame: .zero)
@@ -1258,7 +1194,6 @@ private extension MyAppsViewController {
             marker.isHidden = true
             btn.addSubview(marker)
             
-            // Hạ độ ưu tiên các constraint chiều ngang/dọc cũ từ Storyboard (nếu có) để khung nút thu gọn vừa vặn
             for constraint in footerView.constraints {
                 if (constraint.firstItem as? UIView) === btn || (constraint.secondItem as? UIView) === btn {
                     if constraint.firstAttribute == .leading || constraint.firstAttribute == .trailing || constraint.firstAttribute == .width {
@@ -1289,7 +1224,6 @@ private extension MyAppsViewController
         return dataSource
     }
     
-    // Đã xóa bỏ hoàn toàn khung "Mọi ứng dụng đều đã được cập nhật mới nhất"
     func makeNoUpdatesDataSource() -> DynamicCollectionViewDataSource<InstalledApp>
     {
         let dynamicDataSource = DynamicCollectionViewDataSource<InstalledApp>()
@@ -1322,7 +1256,6 @@ private extension MyAppsViewController
             cell.versionDescriptionTextView.maximumNumberOfLines = 3
             cell.versionDescriptionTextView.text = latestSupportedVersion.localizedDescription ?? "Không có mô tả chi tiết cho bản cập nhật này."
             
-            // Lấy Bundle ID thực tế sau khi ký và đã loại bỏ hậu tố Team ID của Apple
             let signedCleanID = self.cleanSignedBundleID(for: installedApp)
             if cell.bundleIdentifier != signedCleanID
             {
@@ -1337,7 +1270,6 @@ private extension MyAppsViewController
             
             var versionText = latestSupportedVersion.localizedVersion
 
-            // Nếu là bản thân SideStore, lược bỏ số build để gọn gàng
             if app.bundleIdentifier == Bundle.Info.appbundleIdentifier,
                let version = SemanticVersion(latestSupportedVersion.version)
             {
@@ -1388,7 +1320,6 @@ private extension MyAppsViewController
             cell.bannerView.iconImageView.isIndicatingActivity = false
             cell.bannerView.iconImageView.image = image
             
-            // Ép lại nền trắng sáng và nút xanh chữ trắng ngay sau khi gán ảnh icon
             self?.styleAppCardCell(cell)
             
             if let error = error
@@ -1442,7 +1373,6 @@ private extension MyAppsViewController
             cell.bannerView.button.isIndicatingActivity = false
             cell.bannerView.configure(for: installedApp, action: .custom(translatedButtonTitle))
             
-            // Lấy Bundle ID thực tế sau khi SideStore đã ký chứng chỉ & đã loại bỏ hậu tố Team ID của Apple
             let signedCleanID = self.cleanSignedBundleID(for: installedApp)
             if cell.bundleIdentifier != signedCleanID
             {
@@ -1451,7 +1381,6 @@ private extension MyAppsViewController
                 cell.bannerView.iconImageView.isIndicatingActivity = true
             }
             
-            // Gắn Bundle ID thực tế (đã loại bỏ hậu tố Team ID) ngay dưới tên ứng dụng đã cài
             let defaultDeveloperSubtitle = cell.bannerView.subtitleLabel.text
             self.applyAppSubtitleWithBundleID(on: cell.bannerView, bundleID: signedCleanID, primarySubtitle: defaultDeveloperSubtitle)
             
@@ -1488,7 +1417,6 @@ private extension MyAppsViewController
                 cell.bannerView.button.progress = nil
             }
             
-            // Đảm bảo sau khi gán progress, nút vẫn cố định nền xanh chữ trắng
             self.stylePillButton(cell.bannerView.button)
         }
         dataSource.prefetchHandler = { (item, indexPath) in
@@ -1499,7 +1427,6 @@ private extension MyAppsViewController
             cell.bannerView.iconImageView.image = image
             cell.bannerView.iconImageView.isIndicatingActivity = false
             
-            // Khoá cứng nền trắng và nút xanh chữ trắng ngay khi tải xong Icon ứng dụng
             self?.styleAppCardCell(cell)
         }
         
@@ -1526,7 +1453,6 @@ private extension MyAppsViewController
             cell.layoutMargins.right = self.view.layoutMargins.right
             cell.tintColor = CSSTheme.blue
             
-            // Lấy Bundle ID thực tế sau khi SideStore đã ký chứng chỉ & đã loại bỏ hậu tố Team ID của Apple
             let signedCleanID = self.cleanSignedBundleID(for: installedApp)
             if cell.bundleIdentifier != signedCleanID
             {
@@ -1544,7 +1470,6 @@ private extension MyAppsViewController
             cell.bannerView.button.isIndicatingActivity = false
             cell.bannerView.configure(for: installedApp, action: .custom("KÍCH HOẠT"))
             
-            // Gắn Bundle ID thực tế (đã loại bỏ hậu tố Team ID) ngay dưới tên ứng dụng không hoạt động
             let defaultDeveloperSubtitle = cell.bannerView.subtitleLabel.text
             self.applyAppSubtitleWithBundleID(on: cell.bannerView, bundleID: signedCleanID, primarySubtitle: defaultDeveloperSubtitle)
             
@@ -1578,7 +1503,6 @@ private extension MyAppsViewController
                 cell.bannerView.button.progress = nil
             }
             
-            // Đảm bảo sau khi gán progress, nút vẫn cố định nền xanh chữ trắng
             self.stylePillButton(cell.bannerView.button)
         }
         dataSource.prefetchHandler = { (item, indexPath) in
@@ -1589,7 +1513,6 @@ private extension MyAppsViewController
             cell.bannerView.iconImageView.image = image
             cell.bannerView.iconImageView.isIndicatingActivity = false
             
-            // Khoá cứng nền trắng và nút xanh chữ trắng ngay khi tải xong Icon ứng dụng
             self?.styleAppCardCell(cell)
         }
         
@@ -1645,10 +1568,8 @@ private extension MyAppsViewController
     
     func fetchAppIDs(force: Bool = false)
     {
-        // Ngăn gọi chồng chéo nếu đang có 1 tiến trình đồng bộ App ID đang chạy
         guard !self.isFetchingAppIDs else { return }
         
-        // Nếu không phải ép buộc (force) và chưa đủ 15 phút từ lần đồng bộ thành công trước đó thì bỏ qua
         if !force, let lastFetch = self.lastAppIDsFetchDate, Date().timeIntervalSince(lastFetch) < self.appIDsFetchCooldown
         {
             return
@@ -1976,7 +1897,6 @@ private extension MyAppsViewController
                     installedApp.managedObjectContext?.perform {
                         debugLog("Successfully installed app: \(installedApp.bundleIdentifier)")
                     }
-                    // Ép buộc cập nhật lại số lượng App ID ngay sau khi cài đặt thành công ứng dụng mới
                     self?.fetchAppIDs(force: true)
                 case .failure(let error):
                     if error is CancellationError {
@@ -2250,7 +2170,6 @@ private extension MyAppsViewController
                 }
                 catch is CancellationError
                 {
-                    // Bỏ qua khi người dùng hủy
                 }
                 catch
                 {
@@ -2348,7 +2267,6 @@ private extension MyAppsViewController
                 }
                 catch is CancellationError
                 {
-                    // Bỏ qua
                 }
                 catch
                 {
@@ -2405,7 +2323,6 @@ private extension MyAppsViewController
                         }
                         catch is CancellationError
                         {
-                            // Bỏ qua
                         }
                         catch
                         {
@@ -2881,7 +2798,6 @@ extension MyAppsViewController
 {
     override func collectionView(_ collectionView: UICollectionView, willDisplay cell: UICollectionViewCell, forItemAt indexPath: IndexPath)
     {
-        // Đảm bảo mỗi khi cell hiển thị trên màn hình (kể cả khi mới mở app, cuộn nhanh hoặc tái sử dụng), nền thẻ luôn trắng và nút chứa số ngày luôn nền xanh chữ trắng
         self.styleAppCardCell(cell)
     }
     
@@ -2992,7 +2908,6 @@ extension MyAppsViewController
         case .activeApps, .inactiveApps:
             let footerView = collectionView.dequeueReusableSupplementaryView(ofKind: UICollectionView.elementKindSectionFooter, withReuseIdentifier: "InstalledAppsFooter", for: indexPath) as! InstalledAppsCollectionFooterView
             
-            // Dịch "View App IDs" sang tiếng Việt và thu gọn khung chứa nút bấm
             self.styleCompactAppIDsFooter(footerView)
             
             let managedTeam = self.resolveCurrentManagedTeam()
@@ -3443,7 +3358,6 @@ extension MyAppsViewController: UICollectionViewDelegateFlowLayout
         func appIDsFooterSize() -> CGSize
         {
             guard self.activeTeam != nil || self.resolveCurrentManagedTeam() != nil else { return .zero }
-            // Đã thu gọn chiều cao khung Footer chứa nút "Xem danh sách App ID"
             return CGSize(width: collectionView.bounds.width, height: 48.0)
         }
         

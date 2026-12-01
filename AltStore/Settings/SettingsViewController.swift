@@ -213,8 +213,7 @@ private struct SettingsSkySectionCard<Content: SwiftUI.View>: SwiftUI.View {
 
 @MainActor
 private final class SettingsAnisetteViewModel: ObservableObject {
-    @Published var isAnisetteOK: Bool = !UserDefaults.standard.useOnDeviceAnisette
-    @Published var useOnDeviceAnisette: Bool = UserDefaults.standard.useOnDeviceAnisette
+    @Published var isAnisetteOK: Bool = true
     @Published var isAnisetteAutoRotationEnabled: Bool = !UserDefaults.standard.disableAnisetteRotation
     @Published var selectedAnisetteServerURL: String = SettingsAnisetteDefaultsHelper.currentServerURL
     @Published var anisetteDetail: String = ""
@@ -222,26 +221,21 @@ private final class SettingsAnisetteViewModel: ObservableObject {
     @Published var isLoading: Bool = false
 
     init() {
+        UserDefaults.standard.useOnDeviceAnisette = false
         updateInstantStatus()
     }
 
     func updateInstantStatus() {
-        let onDevice = UserDefaults.standard.useOnDeviceAnisette
-        useOnDeviceAnisette = onDevice
-        isAnisetteOK = !onDevice
+        if UserDefaults.standard.useOnDeviceAnisette {
+            UserDefaults.standard.useOnDeviceAnisette = false
+        }
+        isAnisetteOK = true
         isAnisetteAutoRotationEnabled = !UserDefaults.standard.disableAnisetteRotation
 
         let selectedURL = SettingsAnisetteDefaultsHelper.currentServerURL
         selectedAnisetteServerURL = selectedURL
         let serverHost = URL(string: selectedURL)?.host ?? selectedURL
-        anisetteDetail = onDevice
-            ? "Không ổn định • Hãy tắt Use On-Device Anisette"
-            : "Ổn định: \(serverHost)"
-    }
-
-    func setUseOnDeviceAnisette(_ enabled: Bool) {
-        UserDefaults.standard.useOnDeviceAnisette = enabled
-        updateInstantStatus()
+        anisetteDetail = "Ổn định: \(serverHost)"
     }
 
     func setAnisetteAutoRotationEnabled(_ enabled: Bool) {
@@ -255,9 +249,7 @@ private final class SettingsAnisetteViewModel: ObservableObject {
         } else {
             SettingsAnisetteDefaultsHelper.selectServerFromList(urlString)
         }
-        if UserDefaults.standard.useOnDeviceAnisette {
-            UserDefaults.standard.useOnDeviceAnisette = false
-        }
+        UserDefaults.standard.useOnDeviceAnisette = false
         updateInstantStatus()
     }
 
@@ -330,16 +322,14 @@ private struct SettingsAnisetteSheetView: SwiftUI.View {
                     HStack(spacing: 12) {
                         ZStack {
                             Circle()
-                                .fill(vm.isAnisetteOK ? CSSTheme.suiGreen.opacity(0.15) : CSSTheme.suiRed.opacity(0.15))
+                                .fill(CSSTheme.suiGreen.opacity(0.15))
                                 .frame(width: 48, height: 48)
-                            SwiftUI.Image(systemName: vm.isAnisetteOK ? "checkmark.shield.fill" : "exclamationmark.triangle.fill")
+                            SwiftUI.Image(systemName: "checkmark.shield.fill")
                                 .font(.system(size: 23, weight: .bold))
-                                .foregroundColor(vm.isAnisetteOK ? CSSTheme.suiGreen : CSSTheme.suiRed)
+                                .foregroundColor(CSSTheme.suiGreen)
                         }
                         VStack(alignment: .leading, spacing: 4) {
-                            SwiftUI.Text(vm.isAnisetteOK
-                                         ? "Máy Chủ Anisette Ổn Định"
-                                         : "Đang Bật On-Device Anisette")
+                            SwiftUI.Text("Máy Chủ Anisette Ổn Định")
                                 .font(.system(size: 16.5, weight: .bold))
                                 .foregroundColor(CSSTheme.suiPureBlack)
                             SwiftUI.Text(vm.anisetteDetail)
@@ -363,36 +353,6 @@ private struct SettingsAnisetteSheetView: SwiftUI.View {
                         color: CSSTheme.suiPrimary
                     ) {
                         Toggle(isOn: Binding(
-                            get: { vm.useOnDeviceAnisette },
-                            set: { vm.setUseOnDeviceAnisette($0) }
-                        )) {
-                            HStack(spacing: 10) {
-                                SwiftUI.Image(systemName: "iphone.gen3")
-                                    .font(.system(size: 18, weight: .semibold))
-                                    .foregroundColor(CSSTheme.suiPrimary)
-                                    .frame(width: 28)
-                                VStack(alignment: .leading, spacing: 4) {
-                                    SwiftUI.Text("Use On-Device Anisette")
-                                        .font(.system(size: 15, weight: .bold))
-                                        .foregroundColor(CSSTheme.suiPureBlack)
-                                    SwiftUI.Text(vm.useOnDeviceAnisette
-                                                 ? "Đang BẬT (Khuyên tắt để ổn định hơn)"
-                                                 : "(Nên Tắt Để Dễ Đăng Nhập)")
-                                        .font(.system(size: 13, weight: .semibold))
-                                        .foregroundColor(vm.useOnDeviceAnisette ? CSSTheme.suiRed : CSSTheme.suiGreen)
-                                }
-                            }
-                        }
-                        .tint(CSSTheme.suiPrimary)
-                        .padding(12)
-                        .background(CSSTheme.suiInnerRowBackground)
-                        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                .stroke(CSSTheme.suiInnerBorder, lineWidth: 1)
-                        )
-
-                        Toggle(isOn: Binding(
                             get: { vm.isAnisetteAutoRotationEnabled },
                             set: { vm.setAnisetteAutoRotationEnabled($0) }
                         )) {
@@ -402,10 +362,9 @@ private struct SettingsAnisetteSheetView: SwiftUI.View {
                                     .foregroundColor(CSSTheme.suiSecondary)
                                     .frame(width: 28)
                                 VStack(alignment: .leading, spacing: 4) {
-                                    SwiftUI.Text("Tự Động Dò")
+                                    SwiftUI.Text("Tự Động")
                                         .font(.system(size: 15, weight: .bold))
                                         .foregroundColor(CSSTheme.suiPureBlack)
-                                   
                                 }
                             }
                         }
@@ -417,25 +376,6 @@ private struct SettingsAnisetteSheetView: SwiftUI.View {
                             RoundedRectangle(cornerRadius: 14, style: .continuous)
                                 .stroke(CSSTheme.suiInnerBorder, lineWidth: 1)
                         )
-
-                        if vm.useOnDeviceAnisette {
-                            SwiftUI.Button {
-                                vm.setUseOnDeviceAnisette(false)
-                            } label: {
-                                HStack(spacing: 8) {
-                                    SwiftUI.Image(systemName: "checkmark.shield.fill")
-                                    SwiftUI.Text("Tắt ngay Use On-Device Anisette")
-                                        .font(.system(size: 15, weight: .bold))
-                                }
-                                .foregroundColor(.white)
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, 12)
-                                .background(CSSTheme.suiPrimary)
-                                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                                .shadow(color: CSSTheme.suiPrimary.opacity(0.35), radius: 5, x: 0, y: 3)
-                            }
-                            .buttonStyle(SettingsBounceButtonStyle())
-                        }
                     }
 
                     SettingsSkySectionCard(
@@ -858,7 +798,6 @@ private struct SettingsPairingSheetView: SwiftUI.View {
             icon: "iphone.radiowaves.left.and.right",
             color: CSSTheme.suiPrimary
         ) {
-           
             VStack(alignment: .leading, spacing: 10) {
                 SettingsGuideStepRow(
                     num: "1",
@@ -1016,8 +955,6 @@ private struct SettingsPairingSheetView: SwiftUI.View {
             icon: "laptopcomputer.and.iphone",
             color: CSSTheme.suiSecondary
         ) {
-    
-
             HStack(alignment: .top, spacing: 8) {
                 SwiftUI.Image(systemName: "info.circle.fill")
                     .foregroundColor(CSSTheme.suiPrimary)
@@ -1326,6 +1263,7 @@ final class SettingsViewController: UITableViewController
     }
 
     private func forceDisableRemovedSettings() {
+        UserDefaults.standard.useOnDeviceAnisette = false
         UserDefaults.standard.isBackgroundRefreshEnabled = false
         UserDefaults.standard.isIdleTimeoutDisableEnabled = false
         UserDefaults.standard.isAppLimitDisabled = false

@@ -3,32 +3,26 @@
 //  AnisetteDataView.swift
 //  SideStore
 //
-//  Created by Magesh K on 31/7/26.
-//  Copyright © 2026 SideStore. All rights reserved.
-//
 
 import SwiftUI
 import UniformTypeIdentifiers
 
-// MARK: - 🎨 BỘ GIAO DIỆN CHUẨN CSS THEME (ĐỒNG BỘ 100% VỚI TOÀN BỘ ỨNG DỤNG & CHỮ ĐEN TUYỀN)
 private enum AnisetteCSSTheme {
     static let white = Color.white
-    static let pureBlack = Color.black                                               // #000000 (Chữ đen tuyền độ tương phản tuyệt đối)
-    static let inputBg = Color(red: 245/255, green: 248/255, blue: 255/255)          // #f5f8ff (Đồng bộ innerRowBackground)
-    static let border = Color(red: 220/255, green: 226/255, blue: 236/255)           // #dce2ec (Viền chuẩn toàn hệ thống)
-    static let inputBorder = Color(red: 222/255, green: 229/255, blue: 240/255)      // #dee5f0
-    static let blue = Color(red: 0/255, green: 123/255, blue: 255/255)               // #007bff
-    static let purple = Color(red: 111/255, green: 66/255, blue: 193/255)            // #6f42c1
-    static let green = Color(red: 40/255, green: 167/255, blue: 69/255)              // #28a745
-    static let danger = Color(red: 220/255, green: 53/255, blue: 69/255)             // #dc3545
-    static let textPrimary = Color.black                                             // #000000
-    static let textSecondary = Color.black                                           // #000000
+    static let pureBlack = Color.black
+    static let inputBg = Color(red: 245/255, green: 248/255, blue: 255/255)
+    static let border = Color(red: 220/255, green: 226/255, blue: 236/255)
+    static let inputBorder = Color(red: 222/255, green: 229/255, blue: 240/255)
+    static let blue = Color(red: 0/255, green: 123/255, blue: 255/255)
+    static let purple = Color(red: 111/255, green: 66/255, blue: 193/255)
+    static let green = Color(red: 40/255, green: 167/255, blue: 69/255)
+    static let danger = Color(red: 220/255, green: 53/255, blue: 69/255)
+    static let textPrimary = Color.black
+    static let textSecondary = Color.black
 
-    // Gradient Nền chính (#f3e0ff -> #e0f7ff)
     static let bgGradientStart = Color(red: 243/255, green: 224/255, blue: 255/255)
     static let bgGradientEnd = Color(red: 224/255, green: 247/255, blue: 255/255)
 
-    // Gradient Hero Banner (rgba(0,123,255,.95) -> rgba(111,66,193,.92))
     static let heroStart = Color(red: 0/255, green: 123/255, blue: 255/255).opacity(0.95)
     static let heroEnd = Color(red: 111/255, green: 66/255, blue: 193/255).opacity(0.92)
 
@@ -44,7 +38,6 @@ private enum AnisetteCSSTheme {
     static let innerCornerRadius: CGFloat = 14.0
 }
 
-// MARK: - Hiệu ứng nhấn nút thu nhỏ mượt mà chuẩn toàn hệ thống
 private struct AnisetteBounceButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
@@ -67,7 +60,7 @@ class AnisetteDataViewModel: ObservableObject {
 
     @Published var isLoading: Bool = false
 
-    @Published var viewMode: Int = 0 // 0 = Tương tác, 1 = Mã JSON
+    @Published var viewMode: Int = 0
     @Published var rawEditableJSON: String = ""
     @Published var serverReturnedHeadersJSON: String = "{}"
 
@@ -317,7 +310,6 @@ struct AnisetteDataView: View {
 
     var body: some View {
         ZStack {
-            // Nền Gradient cố định xuyên suốt đồng bộ với toàn bộ ứng dụng
             LinearGradient(
                 gradient: Gradient(colors: [AnisetteCSSTheme.bgGradientStart, AnisetteCSSTheme.bgGradientEnd]),
                 startPoint: .topLeading,
@@ -327,17 +319,13 @@ struct AnisetteDataView: View {
 
             ScrollView(showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 20) {
-                    // Khoảng trống phía trên cho nút Back tròn nổi của SettingsViewController
                     Spacer().frame(height: 22)
 
-                    // Khối Hero Banner đồng bộ giao diện gốc
                     heroBanner
 
-                    // Thanh chuyển đổi chế độ xem (Custom Segmented Control cực rõ chữ)
                     modeSwitcher
 
                     if viewModel.viewMode == 0 {
-                        // MỤC 1: THÔNG TIN TRÌNH KHÁCH CHÍNH
                         VStack(alignment: .leading, spacing: 10) {
                             sectionHeader("THÔNG TIN TRÌNH KHÁCH CHÍNH", icon: "desktopcomputer")
 
@@ -362,7 +350,6 @@ struct AnisetteDataView: View {
                             }
                         }
 
-                        // MỤC 2: THIẾT BỊ & ĐỊNH DANH
                         VStack(alignment: .leading, spacing: 10) {
                             sectionHeader("THIẾT BỊ & ĐỊNH DANH", icon: "iphone.gen3")
 
@@ -403,7 +390,6 @@ struct AnisetteDataView: View {
                             }
                         }
 
-                        // MỤC 3: MÔI TRƯỜNG & VÙNG ĐỊA LÝ
                         VStack(alignment: .leading, spacing: 10) {
                             sectionHeader("MÔI TRƯỜNG & VÙNG ĐỊA LÝ", icon: "globe.asia.australia.fill")
 
@@ -427,7 +413,6 @@ struct AnisetteDataView: View {
                             }
                         }
 
-                        // MỤC 4: MÃ BẢO MẬT ĐỘNG (CHỈ HIỂN THỊ THÔNG TIN)
                         VStack(alignment: .leading, spacing: 10) {
                             sectionHeader("MÃ BẢO MẬT ĐỘNG (TỰ ĐỘNG TÍNH TOÁN)", icon: "key.shield.fill")
 
@@ -456,7 +441,6 @@ struct AnisetteDataView: View {
                             }
                         }
 
-                        // NÚT LƯU CẤU HÌNH TÙY CHỈNH
                         SwiftUI.Button {
                             Task {
                                 await viewModel.save()
@@ -485,7 +469,6 @@ struct AnisetteDataView: View {
                         .opacity((viewModel.clientInfo.isEmpty || viewModel.userAgent.isEmpty) ? 0.5 : 1.0)
 
                     } else {
-                        // CHẾ ĐỘ XEM MÃ JSON THÔ
                         VStack(alignment: .leading, spacing: 10) {
                             sectionHeader("DỮ LIỆU CẤU HÌNH JSON THÔ", icon: "curlybraces.square.fill")
 
@@ -525,7 +508,6 @@ struct AnisetteDataView: View {
                         }
                     }
 
-                    // MỤC ĐỒNG BỘ MÁY CHỦ TỪ XA (CHỈ HIỆN KHI TẮT ON-DEVICE ANISETTE)
                     if !UserDefaults.standard.useOnDeviceAnisette {
                         VStack(alignment: .leading, spacing: 10) {
                             sectionHeader("ĐỒNG BỘ TỪ MÁY CHỦ ANISETTE", icon: "server.rack")
@@ -633,7 +615,6 @@ struct AnisetteDataView: View {
                         }
                     }
 
-                    // MỤC THAO TÁC TỆP & KHÔI PHỤC
                     VStack(alignment: .leading, spacing: 10) {
                         sectionHeader("QUẢN LÝ & KHÔI PHỤC CẤU HÌNH", icon: "folder.fill.badge.gearshape")
 
@@ -738,7 +719,6 @@ struct AnisetteDataView: View {
                 .padding(.bottom, 40)
             }
         }
-        // Khóa môi trường Light Mode cho View này để chữ trong TextField/TextEditor luôn đen tuyền rõ nét
         .preferredColorScheme(.light)
         .environment(\.colorScheme, .light)
         .navigationTitle("")
@@ -793,7 +773,6 @@ struct AnisetteDataView: View {
         }
     }
 
-    // MARK: - 💎 CÁC THÀNH PHẦN GIAO DIỆN ĐỒNG BỘ CSS THEME (TƯƠNG PHẢN CAO)
 
     private var heroBanner: some View {
         ZStack(alignment: .topTrailing) {
@@ -846,7 +825,6 @@ struct AnisetteDataView: View {
         .offset(y: animateHero ? 0 : -10)
     }
 
-    /// Khung chuyển đổi chế độ xem Tương tác / JSON được thiết kế riêng đảm bảo độ tương phản cao nhất
     private var modeSwitcher: some View {
         HStack(spacing: 8) {
             modeTabButton(title: "Giao diện Tương tác", icon: "slider.horizontal.3", tag: 0)

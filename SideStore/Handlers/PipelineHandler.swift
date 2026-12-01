@@ -3,38 +3,33 @@
 //  PipelineHandler.swift
 //  SideStore
 //
-//  Created by Magesh K on 8/9/26.
-//  Copyright © 2026 SideStore. All rights reserved.
-//
 
 import UIKit
 import SwiftUI
 import SideSign
 
-// MARK: - 🎨 BỘ GIAO DIỆN CHUẨN CSS THEME (ĐỒNG BỘ 100% VỚI TOÀN BỘ ỨNG DỤNG & CHỮ ĐEN TUYỀN)
 private struct PipelineCSSTheme {
     static let white = UIColor.white
-    static let blue = UIColor(red: 0/255, green: 123/255, blue: 255/255, alpha: 1.0)      // #007bff
-    static let purple = UIColor(red: 111/255, green: 66/255, blue: 193/255, alpha: 1.0)   // #6f42c1
-    static let green = UIColor(red: 40/255, green: 167/255, blue: 69/255, alpha: 1.0)     // #28a745
-    static let red = UIColor(red: 220/255, green: 53/255, blue: 69/255, alpha: 1.0)       // #dc3545
-    static let magenta = UIColor(red: 255/255, green: 0/255, blue: 255/255, alpha: 1.0)   // #ff00ff
+    static let blue = UIColor(red: 0/255, green: 123/255, blue: 255/255, alpha: 1.0)
+    static let purple = UIColor(red: 111/255, green: 66/255, blue: 193/255, alpha: 1.0)
+    static let green = UIColor(red: 40/255, green: 167/255, blue: 69/255, alpha: 1.0)
+    static let red = UIColor(red: 220/255, green: 53/255, blue: 69/255, alpha: 1.0)
+    static let magenta = UIColor(red: 255/255, green: 0/255, blue: 255/255, alpha: 1.0)
 
     static let cornerRadius: CGFloat = 18.0
     static let innerCornerRadius: CGFloat = 14.0
 
-    // SwiftUI Colors (Đồng bộ 100% với toàn bộ hệ thống & Chữ Đen Tuyền #000000)
     static let suiPrimary = SwiftUI.Color(red: 0/255, green: 123/255, blue: 255/255)
     static let suiSecondary = SwiftUI.Color(red: 111/255, green: 66/255, blue: 193/255)
     static let suiGreen = SwiftUI.Color(red: 40/255, green: 167/255, blue: 69/255)
     static let suiOrange = SwiftUI.Color(red: 253/255, green: 126/255, blue: 20/255)
     static let suiRed = SwiftUI.Color(red: 220/255, green: 53/255, blue: 69/255)
     static let suiMagenta = SwiftUI.Color(red: 255/255, green: 0/255, blue: 255/255)
-    static let suiPureBlack = SwiftUI.Color.black                                         // #000000
+    static let suiPureBlack = SwiftUI.Color.black
     static let suiCardBackground = SwiftUI.Color.white
-    static let suiInnerRowBackground = SwiftUI.Color(red: 245/255, green: 248/255, blue: 255/255) // #f5f8ff
-    static let suiBorder = SwiftUI.Color(red: 220/255, green: 226/255, blue: 236/255)             // #dce2ec
-    static let suiInnerBorder = SwiftUI.Color(red: 222/255, green: 229/255, blue: 240/255)        // #dee5f0
+    static let suiInnerRowBackground = SwiftUI.Color(red: 245/255, green: 248/255, blue: 255/255)
+    static let suiBorder = SwiftUI.Color(red: 220/255, green: 226/255, blue: 236/255)
+    static let suiInnerBorder = SwiftUI.Color(red: 222/255, green: 229/255, blue: 240/255)
 
     static var suiPageGradient: LinearGradient {
         LinearGradient(
@@ -76,7 +71,6 @@ private struct PipelineBounceButtonStyle: ButtonStyle {
     }
 }
 
-// MARK: - 🛡️ KHUNG CHỌN APP ID THÔNG MINH HIỆN Ở GIỮA MÀN HÌNH KHI CÀI IPA MỚI
 private struct SmartBundleIDCenterModalView: SwiftUI.View {
     let initialBundleID: String
     let appName: String
@@ -106,7 +100,6 @@ private struct SmartBundleIDCenterModalView: SwiftUI.View {
         self._customBundleIDText = State(initialValue: initialBundleID)
     }
 
-    /// Đổi "Còn ... ngày" thành "...d" cực gọn
     private func remainingDaysText(for date: Date?) -> String {
         guard let date else { return "∞" }
         let seconds = date.timeIntervalSinceNow
@@ -115,7 +108,6 @@ private struct SmartBundleIDCenterModalView: SwiftUI.View {
         return "\(days)d"
     }
 
-    /// Bỏ đuôi .TEAM_ID khỏi Bundle ID khi hiển thị trên UI để dễ nhìn và không tốn chỗ
     private func displayCleanBundleID(_ fullID: String) -> String {
         let trimmed = fullID.trimmingCharacters(in: .whitespacesAndNewlines)
         let cleanTeam = teamID.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -134,7 +126,6 @@ private struct SmartBundleIDCenterModalView: SwiftUI.View {
                 .ignoresSafeArea()
 
             VStack(spacing: 11) {
-                // Banner tiêu đề chuẩn Hero (Đồng bộ 100% với vòng tròn kính mờ & viền sáng)
                 ZStack(alignment: .topTrailing) {
                     Circle()
                         .fill(SwiftUI.Color.white.opacity(0.12))
@@ -175,9 +166,7 @@ private struct SmartBundleIDCenterModalView: SwiftUI.View {
                 )
                 .shadow(color: PipelineCSSTheme.suiPrimary.opacity(0.24), radius: 12, x: 0, y: 5)
 
-                // Khối thẻ trắng chính chứa các lựa chọn ID
                 VStack(spacing: 10) {
-                    // Lựa chọn 1: Dùng ID gốc của IPA
                     SwiftUI.Button {
                         onComplete((initialBundleID, true))
                     } label: {
@@ -221,7 +210,6 @@ private struct SmartBundleIDCenterModalView: SwiftUI.View {
                     }
                     .buttonStyle(PipelineBounceButtonStyle())
 
-                    // Lựa chọn 2: Dùng lại ID cũ (10 ID từ Apple trừ đi app còn sống & mở rộng, trừ luôn SideStore và LC+SS & mở rộng)
                     VStack(alignment: .leading, spacing: 8) {
                         HStack(spacing: 6) {
                             ZStack {
@@ -331,7 +319,6 @@ private struct SmartBundleIDCenterModalView: SwiftUI.View {
                             .stroke(PipelineCSSTheme.suiInnerBorder, lineWidth: 1.1)
                     )
 
-                    // Lựa chọn 3: Cài đè lên App (nằm ngay dưới "Dùng lại ID cũ", hiển thị các app có thể cài đè trừ SideStore và LC+SS)
                     VStack(alignment: .leading, spacing: 8) {
                         HStack(spacing: 6) {
                             ZStack {
@@ -371,8 +358,6 @@ private struct SmartBundleIDCenterModalView: SwiftUI.View {
                                 VStack(spacing: 6) {
                                     ForEach(overwritableApps) { appCandidate in
                                         SwiftUI.Button {
-                                            // KHI BẤM CHỌN APP ĐỂ CÀI ĐÈ:
-                                            // Truyền fullBundleIdentifier của app bị cài đè để gán cho IPA mới và các mở rộng của IPA mới
                                             onComplete((appCandidate.fullBundleIdentifier, false))
                                         } label: {
                                             HStack(spacing: 8) {
@@ -452,7 +437,6 @@ private struct SmartBundleIDCenterModalView: SwiftUI.View {
                             .stroke(PipelineCSSTheme.suiInnerBorder, lineWidth: 1.1)
                     )
 
-                    // Lựa chọn 4: Tự nhập mã Bundle ID tùy chỉnh
                     VStack(spacing: 8) {
                         SwiftUI.Button {
                             withAnimation(.easeInOut(duration: 0.2)) {
@@ -533,7 +517,6 @@ private struct SmartBundleIDCenterModalView: SwiftUI.View {
                 )
                 .shadow(color: PipelineCSSTheme.suiPrimary.opacity(0.09), radius: 14, x: 0, y: 6)
 
-                // Nút Hủy cài đặt
                 SwiftUI.Button {
                     onComplete(nil)
                 } label: {
@@ -573,7 +556,6 @@ private struct SmartBundleIDCenterModalView: SwiftUI.View {
     }
 }
 
-// MARK: - 🧩 KHUNG LỰA CHỌN XỬ LÝ APP ID HIỆN Ở GIỮA MÀN HÌNH (CHỈ GỒM 4 CÁCH XỬ LÝ & NÚT HỦY)
 private enum ExtensionAlertChoice {
     case keepAllMainProfile
     case keepAllSeparateAppIDs
@@ -591,7 +573,6 @@ private struct ExtensionDecisionCenterModalView: SwiftUI.View {
                 .ignoresSafeArea()
 
             VStack(spacing: 12) {
-                // Hero Banner đồng bộ cho khung lựa chọn Tiện ích mở rộng
                 ZStack(alignment: .topTrailing) {
                     Circle()
                         .fill(SwiftUI.Color.white.opacity(0.12))
@@ -854,7 +835,6 @@ final class PipelineHandler: PipelineExecutionHandler,
         }
     }
 
-    // MARK: - ✨ KHUNG HIỆN Ở GIỮA MÀN HÌNH (CHỈ CHỨA 4 CÁCH XỬ LÝ APP ID & NÚT HỦY) ✨
     @MainActor
     func selectAppExtensionsToRemove(
         appBundle: ALTApplication,
@@ -1133,7 +1113,6 @@ final class PipelineHandler: PipelineExecutionHandler,
         return result?[bundleID]
     }
 
-    // MARK: - 🛡️ BẢNG CHỌN APP ID THÔNG MINH KHI CÀI ĐẶT IPA MỚI
     @MainActor
     func resolveBundleIDOverride(
         initialBundleID: String,

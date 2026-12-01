@@ -3,46 +3,37 @@
 //  ErrorLogViewController.swift
 //  AltStore
 //
-//  Created by Riley Testut on 9/6/22.
-//  Copyright © 2022 Riley Testut. All rights reserved.
-//
 
 @preconcurrency import UIKit
 import CoreData
 import Nuke
 import SwiftUI
 
-// MARK: - 🎨 BỘ GIAO DIỆN CHUẨN CSS THEME (ĐỒNG BỘ 100% VỚI TOÀN BỘ ỨNG DỤNG & CHỮ ĐEN TUYỀN)
 private struct ErrorLogCSSTheme {
     static let white = UIColor.white
-    static let pureBlack = UIColor.black                                                      // #000000 (Chữ đen tuyền độ tương phản tuyệt đối)
-    static let light = UIColor(red: 245/255, green: 248/255, blue: 255/255, alpha: 1.0)       // #f5f8ff (Đồng bộ innerRowBackground)
-    static let border = UIColor(red: 220/255, green: 226/255, blue: 236/255, alpha: 1.0)      // #dce2ec (Viền chuẩn toàn hệ thống)
-    static let innerBorder = UIColor(red: 222/255, green: 229/255, blue: 240/255, alpha: 1.0) // #dee5f0
-    static let blue = UIColor(red: 0/255, green: 123/255, blue: 255/255, alpha: 1.0)          // #007bff (--primary-blue)
-    static let purple = UIColor(red: 111/255, green: 66/255, blue: 193/255, alpha: 1.0)       // #6f42c1 (--primary-purple)
-    static let green = UIColor(red: 40/255, green: 167/255, blue: 69/255, alpha: 1.0)         // #28a745 (--primary-green)
-    static let magenta = UIColor(red: 255/255, green: 0/255, blue: 255/255, alpha: 1.0)       // #ff00ff
-    static let danger = UIColor(red: 220/255, green: 53/255, blue: 69/255, alpha: 1.0)       // #dc3545
-    static let dark = UIColor.black                                                           // #000000
+    static let pureBlack = UIColor.black
+    static let light = UIColor(red: 245/255, green: 248/255, blue: 255/255, alpha: 1.0)
+    static let border = UIColor(red: 220/255, green: 226/255, blue: 236/255, alpha: 1.0)
+    static let innerBorder = UIColor(red: 222/255, green: 229/255, blue: 240/255, alpha: 1.0)
+    static let blue = UIColor(red: 0/255, green: 123/255, blue: 255/255, alpha: 1.0)
+    static let purple = UIColor(red: 111/255, green: 66/255, blue: 193/255, alpha: 1.0)
+    static let green = UIColor(red: 40/255, green: 167/255, blue: 69/255, alpha: 1.0)
+    static let magenta = UIColor(red: 255/255, green: 0/255, blue: 255/255, alpha: 1.0)
+    static let danger = UIColor(red: 220/255, green: 53/255, blue: 69/255, alpha: 1.0)
+    static let dark = UIColor.black
 
-    // Gradient Background (#f3e0ff -> #e0f7ff)
     static let bgGradientStart = UIColor(red: 243/255, green: 224/255, blue: 255/255, alpha: 1.0).cgColor
     static let bgGradientEnd = UIColor(red: 224/255, green: 247/255, blue: 255/255, alpha: 1.0).cgColor
 
-    // Hero Gradient (rgba(0,123,255,.95) -> rgba(111,66,193,.92))
     static let heroStart = UIColor(red: 0/255, green: 123/255, blue: 255/255, alpha: 0.95).cgColor
     static let heroEnd = UIColor(red: 111/255, green: 66/255, blue: 193/255, alpha: 0.92).cgColor
 
     static let cornerRadius: CGFloat = 18.0
     static let innerCornerRadius: CGFloat = 14.0
-    /// Khoảng cách lề ngang chuẩn từ mép màn hình vào khung Banner & khung Lỗi
     static let cardHorizontalInset: CGFloat = 16.0
-    /// Khoảng cách đệm từ viền khung lỗi vào chữ bên trong
     static let cardInnerPadding: CGFloat = 16.0
 }
 
-// MARK: - 🌈 LỚP NỀN GRADIENT CỐ ĐỊNH
 private final class ErrorLogGradientBackgroundView: UIView {
     override class var layerClass: AnyClass {
         return CAGradientLayer.self
@@ -67,7 +58,6 @@ private final class ErrorLogGradientBackgroundView: UIView {
     }
 }
 
-// MARK: - ➖ THANH GẠCH CHÂN GRADIENT XANH - TÍM (38x3.5pt ĐỒNG BỘ TOÀN HỆ THỐNG)
 private final class ErrorLogAccentUnderlineView: UIView {
     override class var layerClass: AnyClass {
         return CAGradientLayer.self
@@ -117,7 +107,6 @@ final class ErrorLogViewController: UITableViewController
         return dateFormatter
     }()
 
-    // Giữ nguyên @IBOutlet để Storyboard không bao giờ bị lỗi runtime
     @IBOutlet private var exportLogButton: UIBarButtonItem?
     @IBOutlet private var clearLogButton: UIBarButtonItem!
 
@@ -133,19 +122,16 @@ final class ErrorLogViewController: UITableViewController
     {
         super.viewDidLoad()
         
-        // Khóa giao diện Light Mode chuẩn CSS để không bao giờ bị hệ thống ép về nền đen
         self.overrideUserInterfaceStyle = .light
         self.view.overrideUserInterfaceStyle = .light
         self.tableView.overrideUserInterfaceStyle = .light
         
-        // Ẩn tiêu đề mặc định để đồng bộ giao diện tràn viền với SettingsViewController
         self.title = nil
         self.navigationItem.title = nil
         #if !os(tvOS)
         self.navigationItem.largeTitleDisplayMode = .never
         #endif
         
-        // Đồng bộ lề ngang của TableView để cell.contentView trong kiểu .insetGrouped khớp 16pt với Banner
         self.tableView.cellLayoutMarginsFollowReadableWidth = false
         self.tableView.directionalLayoutMargins = NSDirectionalEdgeInsets(
             top: 0,
@@ -171,7 +157,6 @@ final class ErrorLogViewController: UITableViewController
             self.tableView.sectionHeaderTopPadding = 0
         }
         
-        // ✨ KÍCH HOẠT GIAO DIỆN CSS THEME & NÚT XOÁ TẤT CẢ GÓC TRÊN PHẢI ✨
         self.applySmartWebCSSTheme()
     }
 
@@ -179,7 +164,6 @@ final class ErrorLogViewController: UITableViewController
         super.viewWillAppear(animated)
         self.navigationController?.setNavigationBarHidden(true, animated: animated)
         
-        // Làm mới dữ liệu từ viewContext để các lỗi vừa ghi từ backgroundContext hiện lên ngay lập tức
         DatabaseManager.shared.viewContext.refreshAllObjects()
         try? self.dataSource.fetchedResultsController.performFetch()
         self.tableView.reloadData()
@@ -219,26 +203,20 @@ final class ErrorLogViewController: UITableViewController
     }
 }
 
-// MARK: - ✨ HỆ THỐNG GIAO DIỆN CSS THEME & VIỆT HÓA THÔNG BÁO LỖI
 private extension ErrorLogViewController
 {
     func applySmartWebCSSTheme() {
-        // 1. Đảm bảo nền Gradient sáng luôn hoạt động kể cả khi có hay không có dữ liệu
         self.enforceBrightGradientBackground()
         self.tableView.separatorStyle = .none
 
-        // 2. Tạo Hero Banner gọn gàng
         self.setupCSSHeroBanner()
     }
 
-    /// Hàm giữ cho nền sáng Gradient không bao giờ bị biến thành nền đen khi xóa hết nhật ký
     func enforceBrightGradientBackground() {
-        // Màu nền fallback sáng phòng trường hợp backgroundView bị thay thế tạm thời
         let fallbackBrightColor = UIColor(red: 235/255, green: 238/255, blue: 255/255, alpha: 1.0)
         self.view.backgroundColor = fallbackBrightColor
         self.tableView.backgroundColor = fallbackBrightColor
         
-        // Nếu dataSource đang gắn PlaceholderView làm backgroundView (khi danh sách trống)
         if let placeholder = self.tableView.backgroundView, !(placeholder is ErrorLogGradientBackgroundView) {
             placeholder.overrideUserInterfaceStyle = .light
             placeholder.backgroundColor = .clear
@@ -260,12 +238,10 @@ private extension ErrorLogViewController
         }
     }
 
-    /// Trang trí giao diện Placeholder (khi xóa hết nhật ký) hài hòa với nền sáng CSS & chữ đen tuyền
     func styleBrightPlaceholderView(_ placeholderView: PlaceholderView) {
         placeholderView.overrideUserInterfaceStyle = .light
         placeholderView.backgroundColor = .clear
         
-        // Lót trực tiếp nền Gradient sáng vào dưới đáy của PlaceholderView
         let bgTag = 991122
         if placeholderView.viewWithTag(bgTag) == nil {
             let gradientBg = ErrorLogGradientBackgroundView(frame: UIScreen.main.bounds)
@@ -274,7 +250,6 @@ private extension ErrorLogViewController
             placeholderView.insertSubview(gradientBg, at: 0)
         }
         
-        // Chỉnh màu chữ đen tuyền và xanh chủ đạo sắc nét trên nền sáng
         placeholderView.textLabel.text = "✓ Hệ Thống Hoạt Động Ổn Định"
         placeholderView.textLabel.textColor = ErrorLogCSSTheme.blue
         if let roundedDesc = UIFont.systemFont(ofSize: 19, weight: .heavy).fontDescriptor.withDesign(.rounded) {
@@ -287,7 +262,6 @@ private extension ErrorLogViewController
         placeholderView.detailTextLabel.textColor = ErrorLogCSSTheme.pureBlack
         placeholderView.detailTextLabel.font = UIFont.systemFont(ofSize: 14, weight: .semibold)
         
-        // Tạo thẻ Card trắng chuẩn CSS bao quanh cụm thông báo trống để chữ luôn rõ ràng, sang trọng
         if let stackView = placeholderView.textLabel.superview {
             let cardTag = 991133
             if placeholderView.viewWithTag(cardTag) == nil {
@@ -352,7 +326,6 @@ private extension ErrorLogViewController
         clipView.layer.insertSublayer(gradient, at: 0)
         self.heroGradientLayer = gradient
 
-        // Vòng tròn kính mờ trang trí góc trên bên phải đồng bộ
         let decorCircle = UIView()
         decorCircle.translatesAutoresizingMaskIntoConstraints = false
         decorCircle.backgroundColor = UIColor.white.withAlphaComponent(0.12)
@@ -360,7 +333,6 @@ private extension ErrorLogViewController
         decorCircle.isUserInteractionEnabled = false
         clipView.addSubview(decorCircle)
 
-        // Hàng Tiêu đề + Icon kính mờ
         let titleStack = UIStackView()
         titleStack.translatesAutoresizingMaskIntoConstraints = false
         titleStack.axis = .horizontal
@@ -449,7 +421,6 @@ private extension ErrorLogViewController
         self.tableView.tableHeaderView = headerContainer
     }
 
-    // MARK: - 🗑️ NÚT ICON XOÁ TẤT CẢ TRÊN CÙNG BÊN PHẢI (ĐỐI XỨNG VỚI NÚT BACK TRÁI)
     func setupFloatingClearAllButton() {
         guard let nav = self.navigationController else { return }
         if self.floatingClearAllButton == nil {
@@ -461,7 +432,6 @@ private extension ErrorLogViewController
             btn.tintColor = ErrorLogCSSTheme.danger
             btn.backgroundColor = ErrorLogCSSTheme.white.withAlphaComponent(0.95)
             
-            // Nút tròn nhỏ 34x34 cố định góc trên bên phải, đối xứng hoàn toàn với nút Back
             btn.layer.cornerRadius = 17
             btn.layer.borderWidth = 1.0
             btn.layer.borderColor = ErrorLogCSSTheme.border.cgColor
@@ -525,9 +495,7 @@ private extension ErrorLogViewController
         self.present(alertController, animated: true)
     }
 
-    // MARK: - 🇻🇳 BỘ DỊCH THÔNG MINH CÁC LỖI CÀI IPA & REFRESH SANG TIẾNG VIỆT
     func resolveVietnameseFailureTitle(for loggedError: LoggedError) -> String {
-        // Ưu tiên tiêu đề tiếng Việt đã được PipelineExecutor lưu sẵn trong userInfo
         if let customFailure = (loggedError.userInfo[NSLocalizedFailureErrorKey] as? String) ??
                                (loggedError.userInfo[NSLocalizedFailureReasonErrorKey] as? String),
            !customFailure.isEmpty {
@@ -566,7 +534,6 @@ private extension ErrorLogViewController
             return exact
         }
         
-        // Xử lý mẫu "<Action> <AppName> Failed" từ LoggedError.localizedFailure
         if translated.hasSuffix(" Failed") {
             let withoutSuffix = String(translated.dropLast(" Failed".count))
             let actionPrefixes: [(String, String)] = [
@@ -643,14 +610,12 @@ private extension ErrorLogViewController
         return result
     }
 
-    // MARK: - 🃏 BÓC TÁCH VÀ ÁP DỤNG CARD CSS CHO TỪNG DÒNG LỖI (RỘNG BẰNG BANNER + CHỮ ĐEN TUYỀN)
     func styleInnerCardOfErrorCell(_ cell: ErrorLogTableViewCell, at indexPath: IndexPath, totalRows: Int) {
         cell.backgroundColor = .clear
         cell.contentView.backgroundColor = .clear
         cell.contentView.clipsToBounds = false
         cell.clipsToBounds = false
         
-        // 1. Căn lề bên trong Cell rộng rãi, cách đều mép khung lỗi để các chữ nhỏ không bị sát lề
         cell.preservesSuperviewLayoutMargins = false
         cell.contentView.preservesSuperviewLayoutMargins = false
         let innerPadding = ErrorLogCSSTheme.cardInnerPadding
@@ -661,7 +626,6 @@ private extension ErrorLogViewController
             trailing: innerPadding
         )
         
-        // 2. Tạo khung Card trắng có chiều rộng bằng đúng khung chứa chữ "Nhật Ký Lỗi Hệ Thống"
         let cardTag = 8899
         let cardView: UIView
         if let existing = cell.contentView.viewWithTag(cardTag) {
@@ -675,7 +639,6 @@ private extension ErrorLogViewController
             cardView = newCard
         }
         
-        // Neo trực tiếp chiều rộng của khung lỗi theo tableView.frameLayoutGuide (cách lề 16pt)
         let widthConstraintID = "ErrorCardExactBannerWidth"
         if !self.tableView.constraints.contains(where: { $0.identifier == widthConstraintID && ($0.firstItem === cardView || $0.secondItem === cardView) }) {
             let lead = cardView.leadingAnchor.constraint(equalTo: self.tableView.frameLayoutGuide.leadingAnchor, constant: ErrorLogCSSTheme.cardHorizontalInset)
@@ -723,7 +686,6 @@ private extension ErrorLogViewController
         cell.layer.shadowRadius = 14
         cell.layer.shadowOpacity = 0.08
         
-        // 3. Đường kẻ phân cách tinh tế giữa các lỗi trong cùng một ngày (căn theo cardView)
         let sepTag = 8888
         cell.contentView.viewWithTag(sepTag)?.removeFromSuperview()
         if indexPath.row < totalRows - 1 {
@@ -740,21 +702,18 @@ private extension ErrorLogViewController
             ])
         }
         
-        // 4. Làm đẹp và căn lề thoáng cho các chữ bên trong Cell (Chữ đen tuyền #000000)
         cell.errorFailureLabel.textColor = ErrorLogCSSTheme.pureBlack
         cell.errorFailureLabel.font = UIFont.systemFont(ofSize: 16, weight: .bold)
         
         cell.dateLabel.textColor = ErrorLogCSSTheme.blue
         cell.dateLabel.font = UIFont.systemFont(ofSize: 12.5, weight: .bold)
         
-        // Tạo hiệu ứng Badge cho Mã lỗi (Error Code)
         cell.errorCodeLabel.textColor = ErrorLogCSSTheme.purple
         cell.errorCodeLabel.font = UIFont.monospacedSystemFont(ofSize: 11.5, weight: .bold)
         cell.errorCodeLabel.backgroundColor = ErrorLogCSSTheme.purple.withAlphaComponent(0.12)
         cell.errorCodeLabel.layer.cornerRadius = 7
         cell.errorCodeLabel.layer.masksToBounds = true
         
-        // Căn lề chuẩn cho phần chữ mô tả lỗi để thẳng hàng với tiêu đề và hiển thị đen tuyền rõ nét
         cell.errorDescriptionTextView.textContainer.lineFragmentPadding = 0
         cell.errorDescriptionTextView.textContainerInset = UIEdgeInsets(top: 4, left: 2, bottom: 4, right: 2)
         cell.errorDescriptionTextView.textColor = ErrorLogCSSTheme.pureBlack
@@ -763,7 +722,6 @@ private extension ErrorLogViewController
         cell.errorDescriptionTextView.moreButton.setTitleColor(ErrorLogCSSTheme.blue, for: .normal)
         cell.errorDescriptionTextView.moreButton.tintColor = ErrorLogCSSTheme.blue
         
-        // Bo góc chuẩn iOS cho Icon ứng dụng bị lỗi
         cell.appIconImageView.layer.cornerRadius = 13
         if #available(iOS 13.0, *) {
             cell.appIconImageView.layer.cornerCurve = .continuous
@@ -891,7 +849,6 @@ private extension ErrorLogViewController
         }
     }
 
-    // Giữ lại @IBAction để đảm bảo an toàn kết nối với Storyboard nếu có
     @IBAction func showConsoleLogs(_ sender: UIBarButtonItem) {
         let consoleLogView = ConsoleLogView(logURL: (UIApplication.shared.delegate as! AppDelegate).consoleLog.logFileURL)
         let consoleLogController = UIHostingController(rootView: consoleLogView)

@@ -73,9 +73,6 @@ private struct CustomizationsBounceButtonStyle: ButtonStyle {
 }
 
 struct UserCustomizationsView: View {
-    @State private var selectedBackend: GatewayBackend = selectedGatewayBackendCache
-    @State private var useOnDeviceAnisette: Bool = UserDefaults.standard.useOnDeviceAnisette
-    @State private var showAnisetteRestartConfirmation: Bool = false
     @State private var customizeInfoPlist: Bool = UserDefaults.standard.customizeInfoPlist
     @State private var customizeAppId: Bool = UserDefaults.standard.customizeAppId
     @State private var customizeAppIcon: Bool = UserDefaults.standard.customizeAppIcon
@@ -85,31 +82,14 @@ struct UserCustomizationsView: View {
     @State private var isClearCustomizationsOnUninstallEnabled: Bool = UserDefaults.standard.isClearCustomizationsOnUninstallEnabled
     @State private var isAutoLaunchAppAfterInstallEnabled: Bool = UserDefaults.standard.isAutoLaunchAppAfterInstallEnabled
     @State private var autoFixAppGroupIDs: Bool = UserDefaults.standard.autoFixAppGroupIDs
-    @State private var pendingBackendOption: GatewayBackend? = nil
-    @State private var showBackendRestartConfirmation: Bool = false
     @State private var appVerificationDisabled: Bool = UserDefaults.standard.appVerificationDisabled
     @State private var isBundleIDVerificationEnabled: Bool = UserDefaults.standard.isBundleIDVerificationEnabled
     @State private var isiOSVersionVerificationEnabled: Bool = UserDefaults.standard.isiOSVersionVerificationEnabled
     @State private var isAppVersionVerificationEnabled: Bool = UserDefaults.standard.isAppVersionVerificationEnabled
     @State private var permissionCheckingDisabled: Bool = UserDefaults.standard.permissionCheckingDisabled
-    @State private var isCellularRefreshEnabled: Bool = UserDefaults.standard.isCellularRefreshEnabled
-    @State private var turnOnDataShortcutName: String = UserDefaults.standard.turnOnDataShortcutName
-    @State private var turnOffDataShortcutName: String = UserDefaults.standard.turnOffDataShortcutName
 
     @State private var isFreeAccount: Bool = false
     @State private var animateHero: Bool = false
-
-    struct EditDialogState: Identifiable {
-        let id = UUID()
-        let title: String
-        let message: String
-        let placeholder: String
-        let keyboardType: UIKeyboardType
-        let onSave: (String) -> Void
-    }
-
-    @State private var editDialog: EditDialogState? = nil
-    @State private var editingValueText: String = ""
 
     var body: some View {
         ScrollView(showsIndicators: false) {
@@ -122,20 +102,6 @@ struct UserCustomizationsView: View {
                     sectionHeader(title: "DỮ LIỆU ĐỊNH DANH ANISETTE", icon: "person.badge.shield.checkmark.fill")
                     
                     sectionCard {
-                        toggleRow(
-                            title: "Anisette trực tiếp trên thiết bị",
-                            subtitle: "Chạy trình giả lập định danh ngay trên máy thay vì dùng máy chủ từ xa",
-                            isOn: Binding(
-                                get: { useOnDeviceAnisette },
-                                set: { newValue in
-                                    useOnDeviceAnisette = newValue
-                                    showAnisetteRestartConfirmation = true
-                                }
-                            )
-                        )
-                        
-                        divider
-                        
                         NavigationLink(destination: AnisetteDataView()) {
                             HStack(spacing: 12) {
                                 VStack(alignment: .leading, spacing: 3) {
@@ -258,53 +224,6 @@ struct UserCustomizationsView: View {
                         .opacity(appVerificationDisabled ? 0.45 : 1.0)
                     }
                 }
-
-                // Section 4: LÀM MỚI QUA MẠNG DI ĐỘNG (4G/5G)
-                cellularRefreshShortcutsSection
-
-                // Section 5: NHÂN KẾT NỐI MINIMUXER
-                VStack(alignment: .leading, spacing: 10) {
-                    sectionHeader(title: "NHÂN KẾT NỐI MINIMUXER", icon: "cpu.fill")
-                    
-                    sectionCard {
-                        ForEach(GatewayBackend.allCases, id: \.self) { backend in
-                            SwiftUI.Button(action: {
-                                if selectedBackend != backend {
-                                    if UserDefaults.standard.isMinimuxerBackendHotswapEnabled {
-                                        applyBackendChange(backend, restartRequired: false)
-                                    } else {
-                                        pendingBackendOption = backend
-                                        showBackendRestartConfirmation = true
-                                    }
-                                }
-                            }) {
-                                HStack {
-                                    Text(localizedBackendTitle(backend.rawValue))
-                                        .font(.system(size: 15.5, weight: .bold))
-                                        .foregroundColor(CustomizationsCSSTheme.pureBlack)
-                                    Spacer()
-                                    if selectedBackend == backend {
-                                        Image(systemName: "checkmark.circle.fill")
-                                            .font(.system(size: 19, weight: .bold))
-                                            .foregroundColor(CustomizationsCSSTheme.blue)
-                                    } else {
-                                        Image(systemName: "circle")
-                                            .font(.system(size: 19, weight: .semibold))
-                                            .foregroundColor(CustomizationsCSSTheme.border)
-                                    }
-                                }
-                                .padding(.horizontal, 16)
-                                .padding(.vertical, 14)
-                                .contentShape(Rectangle())
-                            }
-                            .buttonStyle(CustomizationsBounceButtonStyle())
-                            
-                            if backend != GatewayBackend.allCases.last {
-                                divider
-                            }
-                        }
-                    }
-                }
             }
             .padding(.horizontal, 16)
             .padding(.top, 8)
@@ -320,55 +239,6 @@ struct UserCustomizationsView: View {
             withAnimation(.spring(response: 0.5, dampingFraction: 0.85)) {
                 animateHero = true
             }
-        }
-        .alert("Cần Khởi Động Lại", isPresented: $showAnisetteRestartConfirmation) {
-            SwiftUI.Button("Khởi động lại ngay", role: .destructive) {
-                Task {
-                    await AuthManager.shared.signOut(keepCertificate: true, keepAnisetteData: false)
-                    UserDefaults.standard.useOnDeviceAnisette = useOnDeviceAnisette
-                    exit(0)
-                }
-            }
-            SwiftUI.Button("Huỷ", role: .cancel) {
-                useOnDeviceAnisette = UserDefaults.standard.useOnDeviceAnisette
-            }
-        } message: {
-            Text("Việc thay đổi cấu hình Anisette sẽ làm mất hiệu lực dữ liệu Anisette hiện tại và tài khoản của bạn sẽ được đăng xuất.\n\nThao tác này yêu cầu khởi động lại ứng dụng, bạn có muốn tiếp tục không?")
-        }
-        .alert("Cần Khởi Động Lại", isPresented: $showBackendRestartConfirmation) {
-            SwiftUI.Button("Khởi động lại ngay", role: .destructive) {
-                if let newBackend = pendingBackendOption {
-                    applyBackendChange(newBackend, restartRequired: true)
-                }
-            }
-            SwiftUI.Button("Huỷ", role: .cancel) {
-                pendingBackendOption = nil
-            }
-        } message: {
-            Text("Thay đổi nhân kết nối Minimuxer yêu cầu khởi động lại SideStore. Nếu nhấn Huỷ, thay đổi sẽ không được lưu.")
-        }
-        .alert(
-            editDialog?.title ?? "",
-            isPresented: Binding<Bool>(
-                get: { editDialog != nil },
-                set: { if !$0 { editDialog = nil } }
-            )
-        ) {
-            TextField(editDialog?.placeholder ?? "", text: $editingValueText)
-                #if !os(tvOS)
-                .keyboardType(editDialog?.keyboardType ?? .default)
-                #endif
-            SwiftUI.Button("Lưu") {
-                if let dialog = editDialog {
-                    dialog.onSave(editingValueText)
-                }
-                editDialog = nil
-            }
-            SwiftUI.Button("Huỷ", role: .cancel) {
-                editDialog = nil
-            }
-        } message: {
-            Text(editDialog?.message ?? "")
         }
         .task {
             isFreeAccount = (try? await AuthManager.shared.getAuthenticatedTeam())?.type == .free
@@ -485,138 +355,6 @@ struct UserCustomizationsView: View {
         .padding(.horizontal, 16)
         .padding(.vertical, 11)
         .frame(minHeight: 52)
-    }
-
-    // MARK: - 📶 LÀM MỚI QUA MẠNG DI ĐỘNG (4G/5G)
-    @ViewBuilder
-    private var cellularRefreshShortcutsSection: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            sectionHeader(title: "LÀM MỚI QUA MẠNG DI ĐỘNG (4G/5G)", icon: "antenna.radiowaves.left.and.right")
-
-            sectionCard {
-                toggleRow(
-                    title: "Làm mới qua mạng di động (4G/5G)",
-                    subtitle: "Tự động bật/tắt dữ liệu di động qua ứng dụng Phím tắt trong quá trình gia hạn",
-                    isOn: Binding(
-                        get: { isCellularRefreshEnabled },
-                        set: { newValue in
-                            isCellularRefreshEnabled = newValue
-                            CellularRefreshManager.shared.setEnabled(newValue)
-                        }
-                    )
-                )
-
-                divider
-
-                VStack(alignment: .leading, spacing: 10) {
-                    Text("2 phím tắt cần thiết để làm mới ứng dụng qua 4G:")
-                        .font(.system(size: 13.5, weight: .bold))
-                        .foregroundColor(CustomizationsCSSTheme.pureBlack)
-
-                    HStack(spacing: 10) {
-                        shortcutBadgeButton(
-                            label: "Bật 4G",
-                            shortcutName: turnOnDataShortcutName.isEmpty ? AppConstants.Shortcuts.defaultTurnOnDataShortcutName : turnOnDataShortcutName,
-                            icon: "antenna.radiowaves.left.and.right",
-                            action: openTurnOnShortcutDialog
-                        )
-
-                        shortcutBadgeButton(
-                            label: "Tắt 4G",
-                            shortcutName: turnOffDataShortcutName.isEmpty ? AppConstants.Shortcuts.defaultTurnOffDataShortcutName : turnOffDataShortcutName,
-                            icon: "antenna.radiowaves.left.and.right.slash",
-                            action: openTurnOffShortcutDialog
-                        )
-                    }
-                }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 12)
-            }
-        }
-    }
-
-    private func shortcutBadgeButton(
-        label: String,
-        shortcutName: String,
-        icon: String,
-        action: @escaping () -> Void
-    ) -> some View {
-        SwiftUI.Button(action: action) {
-            HStack(spacing: 8) {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 7, style: .continuous)
-                        .fill(CustomizationsCSSTheme.blue.opacity(0.14))
-                        .frame(width: 26, height: 26)
-                    Image(systemName: icon)
-                        .font(.system(size: 12.5, weight: .bold))
-                        .foregroundColor(CustomizationsCSSTheme.blue)
-                }
-
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(label)
-                        .font(.system(size: 11, weight: .bold))
-                        .foregroundColor(CustomizationsCSSTheme.pureBlack)
-                        .lineLimit(1)
-
-                    Text(shortcutName)
-                        .font(.system(size: 13.5, weight: .bold))
-                        .foregroundColor(CustomizationsCSSTheme.blue)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.85)
-                }
-
-                Spacer(minLength: 2)
-
-                Image(systemName: "pencil")
-                    .font(.system(size: 11.5, weight: .bold))
-                    .foregroundColor(CustomizationsCSSTheme.purple)
-            }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 9)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(CustomizationsCSSTheme.light)
-            .clipShape(RoundedRectangle(cornerRadius: CustomizationsCSSTheme.innerCornerRadius, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: CustomizationsCSSTheme.innerCornerRadius, style: .continuous)
-                    .stroke(CustomizationsCSSTheme.innerBorder, lineWidth: 1.1)
-            )
-            .shadow(color: CustomizationsCSSTheme.purple.opacity(0.08), radius: 4, x: 0, y: 2)
-        }
-        .buttonStyle(CustomizationsBounceButtonStyle())
-    }
-
-    private func openTurnOnShortcutDialog() {
-        editingValueText = turnOnDataShortcutName
-        editDialog = EditDialogState(
-            title: "Tên phím tắt Bật mạng di động",
-            message: "Nhập tên chính xác của phím tắt Bật 4G trong ứng dụng Phím tắt (mặc định: TurnOnData)",
-            placeholder: AppConstants.Shortcuts.defaultTurnOnDataShortcutName,
-            keyboardType: .default,
-            onSave: { newValue in
-                let trimmed = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
-                let resolved = trimmed.isEmpty ? AppConstants.Shortcuts.defaultTurnOnDataShortcutName : trimmed
-                let sanitized = CellularRefreshManager.sanitizeShortcutName(resolved, fallback: AppConstants.Shortcuts.defaultTurnOnDataShortcutName)
-                turnOnDataShortcutName = sanitized
-                CellularRefreshManager.shared.setTurnOnDataShortcutName(sanitized)
-            }
-        )
-    }
-
-    private func openTurnOffShortcutDialog() {
-        editingValueText = turnOffDataShortcutName
-        editDialog = EditDialogState(
-            title: "Tên phím tắt Tắt mạng di động",
-            message: "Nhập tên chính xác của phím tắt Tắt 4G trong ứng dụng Phím tắt (mặc định: TurnOffData)",
-            placeholder: AppConstants.Shortcuts.defaultTurnOffDataShortcutName,
-            keyboardType: .default,
-            onSave: { newValue in
-                let trimmed = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
-                let resolved = trimmed.isEmpty ? AppConstants.Shortcuts.defaultTurnOffDataShortcutName : trimmed
-                let sanitized = CellularRefreshManager.sanitizeShortcutName(resolved, fallback: AppConstants.Shortcuts.defaultTurnOffDataShortcutName)
-                turnOffDataShortcutName = sanitized
-                CellularRefreshManager.shared.setTurnOffDataShortcutName(sanitized)
-            }
-        )
     }
 
     // MARK: - ⚙️ CÀI ĐẶT CHUNG
@@ -873,25 +611,6 @@ struct UserCustomizationsView: View {
         return rawTitle
     }
 
-    private func localizedBackendTitle(_ rawTitle: String) -> String {
-        let trimmed = rawTitle.trimmingCharacters(in: .whitespacesAndNewlines)
-        let dictionary: [String: String] = [
-            "Legacy": "Cổ điển (Legacy)",
-            "legacy": "Cổ điển (Legacy)",
-            "Modern": "Hiện đại (Modern)",
-            "modern": "Hiện đại (Modern)",
-            "Default": "Mặc định",
-            "Standard": "Tiêu chuẩn",
-            "Native": "Nguyên bản (Native)",
-            "Rust": "Nhân Rust",
-            "C": "Nhân C",
-            "Swift": "Nhân Swift",
-            "idevice": "Giao thức idevice",
-            "usbmuxd": "Giao thức usbmuxd"
-        ]
-        return dictionary[trimmed] ?? rawTitle
-    }
-
     // MARK: - 🛠️ CÁC HÀM XỬ LÝ LOGIC HỆ THỐNG
     private func presentResetAdiDialog() {
         guard let top = UIApplication.shared.topViewController() else { return }
@@ -924,17 +643,5 @@ struct UserCustomizationsView: View {
         alertController.addAction(cancelAction)
         alertController.addAction(resetAction)
         top.present(alertController, animated: true, completion: nil)
-    }
-
-    private func applyBackendChange(_ newBackend: GatewayBackend, restartRequired: Bool) {
-        selectedBackend = newBackend
-        selectedGatewayBackendCache = newBackend
-        UserDefaults.standard.minimuxerGatewayBackend = newBackend.rawValue
-        UserDefaults.standard.synchronize()
-        if restartRequired {
-            exit(0)
-        } else {
-            syncMinimuxerBackendFromUserDefaults()
-        }
     }
 }

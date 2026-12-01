@@ -873,10 +873,7 @@ private struct SettingsPairingSheetView: SwiftUI.View {
             icon: "iphone.radiowaves.left.and.right",
             color: CSSTheme.suiPrimary
         ) {
-            SwiftUI.Text("Tự tạo & kích hoạt Pairing trực tiếp không cần máy tính")
-                .font(.system(size: 15.5, weight: .bold))
-                .foregroundColor(CSSTheme.suiSecondary)
-
+           
             VStack(alignment: .leading, spacing: 10) {
                 SettingsGuideStepRow(
                     num: "1",
@@ -1034,9 +1031,7 @@ private struct SettingsPairingSheetView: SwiftUI.View {
             icon: "laptopcomputer.and.iphone",
             color: CSSTheme.suiSecondary
         ) {
-            SwiftUI.Text("Tạo hoặc nạp tệp Pairing chuẩn từ Windows / macOS / Linux")
-                .font(.system(size: 15.5, weight: .bold))
-                .foregroundColor(CSSTheme.suiSecondary)
+    
 
             HStack(alignment: .top, spacing: 8) {
                 SwiftUI.Image(systemName: "info.circle.fill")
@@ -1083,7 +1078,7 @@ private struct SettingsPairingSheetView: SwiftUI.View {
                     HStack(spacing: 8) {
                         SwiftUI.Image(systemName: "folder.fill.badge.plus")
                             .font(.system(size: 17, weight: .bold))
-                        SwiftUI.Text("Nhập tệp Pairing (Từ ứng dụng Tệp)")
+                        SwiftUI.Text("Nhập tệp Pairing")
                             .font(.system(size: 15, weight: .bold))
                     }
                     .foregroundColor(.white)

@@ -3,29 +3,24 @@
 //  UserCustomizationsView.swift
 //  SideStore
 //
-//  Created by Magesh K on 8/2/26.
-//  Copyright © 2026 SideStore. All rights reserved.
-//
 
 import SwiftUI
 import Minimuxer
 
-// MARK: - 🎨 BỘ GIAO DIỆN CHUẨN CSS THEME (ĐỒNG BỘ 100% VỚI TOÀN BỘ ỨNG DỤNG & CHỮ ĐEN TUYỀN)
 private enum CustomizationsCSSTheme {
     static let white = Color.white
-    static let pureBlack = Color.black                                               // #000000 (Chữ đen tuyền độ tương phản tuyệt đối)
-    static let light = Color(red: 245/255, green: 248/255, blue: 255/255)            // #f5f8ff (Đồng bộ innerRowBackground)
-    static let border = Color(red: 220/255, green: 226/255, blue: 236/255)           // #dce2ec (Viền chuẩn toàn hệ thống)
-    static let innerBorder = Color(red: 222/255, green: 229/255, blue: 240/255)      // #dee5f0
-    static let blue = Color(red: 0/255, green: 123/255, blue: 255/255)               // #007bff
-    static let purple = Color(red: 111/255, green: 66/255, blue: 193/255)            // #6f42c1
-    static let green = Color(red: 40/255, green: 167/255, blue: 69/255)              // #28a745
-    static let magenta = Color(red: 255/255, green: 0/255, blue: 255/255)            // #ff00ff
-    static let red = Color(red: 220/255, green: 53/255, blue: 69/255)                // #dc3545
-    static let darkText = Color.black                                                // #000000
-    static let secondaryText = Color.black                                           // #000000
+    static let pureBlack = Color.black
+    static let light = Color(red: 245/255, green: 248/255, blue: 255/255)
+    static let border = Color(red: 220/255, green: 226/255, blue: 236/255)
+    static let innerBorder = Color(red: 222/255, green: 229/255, blue: 240/255)
+    static let blue = Color(red: 0/255, green: 123/255, blue: 255/255)
+    static let purple = Color(red: 111/255, green: 66/255, blue: 193/255)
+    static let green = Color(red: 40/255, green: 167/255, blue: 69/255)
+    static let magenta = Color(red: 255/255, green: 0/255, blue: 255/255)
+    static let red = Color(red: 220/255, green: 53/255, blue: 69/255)
+    static let darkText = Color.black
+    static let secondaryText = Color.black
 
-    // Gradient Background (#f3e0ff -> #e0f7ff) giống hệt CSSGradientBackgroundView
     static let bgGradientStart = Color(red: 243/255, green: 224/255, blue: 255/255)
     static let bgGradientEnd = Color(red: 224/255, green: 247/255, blue: 255/255)
 
@@ -37,7 +32,6 @@ private enum CustomizationsCSSTheme {
         )
     }
 
-    // Hero Banner Gradient (rgba(0,123,255,.95) -> rgba(111,66,193,.92))
     static let heroStart = Color(red: 0/255, green: 123/255, blue: 255/255).opacity(0.95)
     static let heroEnd = Color(red: 111/255, green: 66/255, blue: 193/255).opacity(0.92)
 
@@ -62,7 +56,6 @@ private enum CustomizationsCSSTheme {
     static let cardShadow = Color(red: 0/255, green: 123/255, blue: 255/255).opacity(0.09)
 }
 
-// MARK: - Hiệu ứng nhấn nút thu nhỏ mượt mà chuẩn toàn hệ thống
 private struct CustomizationsBounceButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
@@ -94,10 +87,8 @@ struct UserCustomizationsView: View {
     var body: some View {
         ScrollView(showsIndicators: false) {
             VStack(alignment: .leading, spacing: 20) {
-                // Khối Hero Banner đồng bộ với Tab Cài đặt
                 heroBannerView
 
-                // Section 1: DỮ LIỆU ĐỊNH DANH ANISETTE
                 VStack(alignment: .leading, spacing: 10) {
                     sectionHeader(title: "DỮ LIỆU ĐỊNH DANH ANISETTE", icon: "person.badge.shield.checkmark.fill")
                     
@@ -163,10 +154,8 @@ struct UserCustomizationsView: View {
                     }
                 }
 
-                // Section 2: CÀI ĐẶT CHUNG
                 generalSection
 
-                // Section 3: XÁC MINH ỨNG DỤNG
                 VStack(alignment: .leading, spacing: 10) {
                     sectionHeader(title: "XÁC MINH ỨNG DỤNG", icon: "checkmark.shield.fill")
                     
@@ -245,7 +234,6 @@ struct UserCustomizationsView: View {
         }
     }
 
-    // MARK: - 🌈 HERO BANNER CHUẨN TAB CÀI ĐẶT (ĐỒNG BỘ KÍNH MỜ & VÒNG TRÒN TRANG TRÍ)
     private var heroBannerView: some View {
         ZStack(alignment: .topTrailing) {
             Circle()
@@ -292,7 +280,6 @@ struct UserCustomizationsView: View {
         .offset(y: animateHero ? 0 : -10)
     }
 
-    // MARK: - 🧩 THÀNH PHẦN GIAO DIỆN CHUẨN CSS TAB CÀI ĐẶT (ĐỒNG BỘ ICON BOX & GẠCH CHÂN GRADIENT 38x3.5PT)
 
     private func sectionHeader(title: String, icon: String) -> some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -357,7 +344,6 @@ struct UserCustomizationsView: View {
         .frame(minHeight: 52)
     }
 
-    // MARK: - ⚙️ CÀI ĐẶT CHUNG
     @ViewBuilder
     private var generalSection: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -422,7 +408,6 @@ struct UserCustomizationsView: View {
                 divider
                 */
                 
-                // Nút chọn Chế độ nhập tệp mặc định dạng Viên thuốc (Capsule) mở rộng chứa trọn 1 hàng tiếng Việt
                 HStack(spacing: 10) {
                     Text("Chế độ nhập tệp mặc định")
                         .font(.system(size: 15.5, weight: .bold))
@@ -529,7 +514,6 @@ struct UserCustomizationsView: View {
         }
     }
 
-    // Nhãn nút chọn kiểu viên thuốc tự động mở rộng chiều ngang để chứa trọn chữ tiếng Việt trên 1 hàng duy nhất
     private func capsuleMenuButtonLabel(text: String) -> some View {
         HStack(spacing: 6) {
             Text(text)
@@ -562,11 +546,9 @@ struct UserCustomizationsView: View {
             .padding(.horizontal, 20)
     }
 
-    // MARK: - 🌐 BỘ TỪ ĐIỂN VIỆT HÓA CÁC TÙY CHỌN TIẾNG ANH ĐỘNG TỪ HỆ THỐNG
     private func localizedOptionTitle(_ rawTitle: String) -> String {
         let trimmed = rawTitle.trimmingCharacters(in: .whitespacesAndNewlines)
         let dictionary: [String: String] = [
-            // AppExtensionCustomization & AppImportSourceMode
             "Prompt User": "Hỏi người dùng",
             "prompt user": "Hỏi người dùng",
             "Use Main Profile": "Dùng hồ sơ chính",
@@ -589,7 +571,6 @@ struct UserCustomizationsView: View {
             "Disabled": "Đã tắt",
             "Enabled": "Đã bật",
             
-            // AppImportSourceMode
             "Files": "Tệp (Files)",
             "File": "Tệp tin",
             "Files App": "Ứng dụng Tệp",
@@ -611,7 +592,6 @@ struct UserCustomizationsView: View {
         return rawTitle
     }
 
-    // MARK: - 🛠️ CÁC HÀM XỬ LÝ LOGIC HỆ THỐNG
     private func presentResetAdiDialog() {
         guard let top = UIApplication.shared.topViewController() else { return }
         let alertController = UIAlertController(

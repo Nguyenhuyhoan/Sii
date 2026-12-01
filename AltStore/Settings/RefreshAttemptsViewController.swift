@@ -3,38 +3,31 @@
 //  RefreshAttemptsViewController.swift
 //  AltStore
 //
-//  Created by Riley Testut on 7/31/19.
-//  Copyright © 2019 Riley Testut. All rights reserved.
-//
 
 @preconcurrency import UIKit
 import CoreData
 
-// MARK: - 🎨 BỘ GIAO DIỆN CHUẨN CSS THEME (ĐỒNG BỘ VỚI SETTINGS & CHỮ ĐEN TUYỀN)
 private struct CSSTheme {
     static let white = UIColor.white
-    static let pureBlack = UIColor.black // #000000 (Chữ đen tuyền)
-    static let light = UIColor(red: 248/255, green: 249/255, blue: 250/255, alpha: 1.0) // #f8f9fa
-    static let border = UIColor(red: 220/255, green: 226/255, blue: 236/255, alpha: 1.0) // #dce2ec
-    static let blue = UIColor(red: 0/255, green: 123/255, blue: 255/255, alpha: 1.0) // #007bff
-    static let purple = UIColor(red: 111/255, green: 66/255, blue: 193/255, alpha: 1.0) // #6f42c1
-    static let green = UIColor(red: 40/255, green: 167/255, blue: 69/255, alpha: 1.0) // #28a745
-    static let red = UIColor(red: 220/255, green: 53/255, blue: 69/255, alpha: 1.0) // #dc3545
-    static let magenta = UIColor(red: 255/255, green: 0/255, blue: 255/255, alpha: 1.0) // #ff00ff
-    static let dark = UIColor.black // #000000
+    static let pureBlack = UIColor.black
+    static let light = UIColor(red: 248/255, green: 249/255, blue: 250/255, alpha: 1.0)
+    static let border = UIColor(red: 220/255, green: 226/255, blue: 236/255, alpha: 1.0)
+    static let blue = UIColor(red: 0/255, green: 123/255, blue: 255/255, alpha: 1.0)
+    static let purple = UIColor(red: 111/255, green: 66/255, blue: 193/255, alpha: 1.0)
+    static let green = UIColor(red: 40/255, green: 167/255, blue: 69/255, alpha: 1.0)
+    static let red = UIColor(red: 220/255, green: 53/255, blue: 69/255, alpha: 1.0)
+    static let magenta = UIColor(red: 255/255, green: 0/255, blue: 255/255, alpha: 1.0)
+    static let dark = UIColor.black
 
-    // Gradient Background (#f3e0ff -> #e0f7ff)
     static let bgGradientStart = UIColor(red: 243/255, green: 224/255, blue: 255/255, alpha: 1.0).cgColor
     static let bgGradientEnd = UIColor(red: 224/255, green: 247/255, blue: 255/255, alpha: 1.0).cgColor
 
-    // Hero Gradient (rgba(0,123,255,.92) -> rgba(111,66,193,.88))
     static let heroStart = UIColor(red: 0/255, green: 123/255, blue: 255/255, alpha: 0.92).cgColor
     static let heroEnd = UIColor(red: 111/255, green: 66/255, blue: 193/255, alpha: 0.88).cgColor
 
     static let cornerRadius: CGFloat = 15.0
 }
 
-// MARK: - 🌈 LỚP NỀN GRADIENT CỐ ĐỊNH (KHÔNG BỊ TRẮNG HAY ĐEN KHI CUỘN/XOÁ)
 private final class CSSGradientBackgroundView: UIView {
     override class var layerClass: AnyClass {
         return CAGradientLayer.self
@@ -59,7 +52,6 @@ private final class CSSGradientBackgroundView: UIView {
     }
 }
 
-// MARK: - 📋 CELL HIỂN THỊ LỊCH SỬ LÀM MỚI (GIỮ NGUYÊN @IBOUTLET GỐC TRÁNH CRASH STORYBOARD)
 @objc(RefreshAttemptTableViewCell)
 private final class RefreshAttemptTableViewCell: UITableViewCell
 {
@@ -77,14 +69,10 @@ private final class RefreshAttemptTableViewCell: UITableViewCell
         self.contentView.backgroundColor = .clear
         self.selectionStyle = .none
 
-        // ✨ CĂN LỀ (PADDING) BÊN TRONG KHUNG CARD CHO CÁC CHỮ VÀ NGÀY THÁNG NĂM:
-        // Khung Card cách lề màn hình 16pt + thêm 16pt lề trong = 32pt hai bên trái/phải.
-        // Cách lề trên/dưới 14pt giúp nội dung và ngày tháng thoáng đãng, không bị sát viền.
         self.preservesSuperviewLayoutMargins = false
         self.contentView.preservesSuperviewLayoutMargins = false
         self.contentView.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 14, leading: 32, bottom: 14, trailing: 32)
 
-        // Khung Card màu trắng bên dưới nội dung
         cardBackgroundView.translatesAutoresizingMaskIntoConstraints = false
         cardBackgroundView.backgroundColor = CSSTheme.white
         cardBackgroundView.layer.masksToBounds = false
@@ -95,7 +83,6 @@ private final class RefreshAttemptTableViewCell: UITableViewCell
         cardBackgroundView.layer.shadowOpacity = 0.06
         self.contentView.insertSubview(cardBackgroundView, at: 0)
 
-        // Đường kẻ phân cách giữa các dòng trong Card (căn thẳng hàng với lề chữ 16pt bên trong Card)
         separatorLine.translatesAutoresizingMaskIntoConstraints = false
         separatorLine.backgroundColor = CSSTheme.border
         self.contentView.addSubview(separatorLine)
@@ -112,7 +99,6 @@ private final class RefreshAttemptTableViewCell: UITableViewCell
             separatorLine.heightAnchor.constraint(equalToConstant: 1.0)
         ])
 
-        // Làm đẹp các nhãn văn bản
         if let sLabel = self.successLabel {
             sLabel.font = UIFont.systemFont(ofSize: 12.5, weight: .bold)
             sLabel.layer.cornerRadius = 6
@@ -147,20 +133,17 @@ private final class RefreshAttemptTableViewCell: UITableViewCell
         cardBackgroundView.layer.maskedCorners = corners
         separatorLine.isHidden = (row >= totalRows - 1)
 
-        // Tăng thêm một chút khoảng đệm ở dòng đầu tiên và dòng cuối cùng của khung Card để bo góc đẹp hơn
         let topPadding: CGFloat = (row == 0) ? 16 : 13
         let bottomPadding: CGFloat = (row == totalRows - 1) ? 16 : 13
         self.contentView.directionalLayoutMargins = NSDirectionalEdgeInsets(top: topPadding, leading: 32, bottom: bottomPadding, trailing: 32)
     }
 }
 
-// MARK: - 🚀 CONTROLLER LỊCH SỬ LÀM MỚI ỨNG DỤNG
 final class RefreshAttemptsViewController: UITableViewController
 {
     private lazy var dataSource = self.makeDataSource()
     private var heroGradientLayer: CAGradientLayer?
 
-    // Nút Xoá Tất Cả cố định ở góc trên cùng bên phải
     private var floatingClearAllButton: UIButton?
 
     private lazy var dateFormatter: DateFormatter = {
@@ -180,12 +163,10 @@ final class RefreshAttemptsViewController: UITableViewController
     {
         super.viewDidLoad()
 
-        // Khóa cứng giao diện Light Mode để hệ thống không bao giờ đưa về nền đen
         self.overrideUserInterfaceStyle = .light
         self.view.overrideUserInterfaceStyle = .light
         self.tableView.overrideUserInterfaceStyle = .light
 
-        // Ẩn tiêu đề mặc định để đồng bộ giao diện tràn viền của Settings
         self.title = nil
         self.navigationItem.title = nil
         #if !os(tvOS)
@@ -195,7 +176,6 @@ final class RefreshAttemptsViewController: UITableViewController
         self.tableView.dataSource = self.dataSource
         self.dataSource.contentView = self.tableView
 
-        // Cho phép TableView tự tính toán chiều cao Cell mượt mà khi thêm lề trên/dưới
         self.tableView.rowHeight = UITableView.automaticDimension
         self.tableView.estimatedRowHeight = 76
 
@@ -205,7 +185,6 @@ final class RefreshAttemptsViewController: UITableViewController
             self.tableView.sectionHeaderTopPadding = 0
         }
 
-        // ✨ KÍCH HOẠT GIAO DIỆN CSS THEME ✨
         self.applySmartWebCSSTheme()
     }
 
@@ -236,19 +215,15 @@ final class RefreshAttemptsViewController: UITableViewController
     }
 }
 
-// MARK: - ✨ THIẾT KẾ GIAO DIỆN CSS & NÚT XOÁ TẤT CẢ CỐ ĐỊNH
 private extension RefreshAttemptsViewController
 {
     func applySmartWebCSSTheme() {
-        // 1. Khóa nền Gradient sáng cố định trong mọi trạng thái
         self.enforceBrightGradientBackground()
         self.tableView.separatorStyle = .none
 
-        // 2. Tạo khối Hero Banner phía trên
         setupCSSHeroBanner()
     }
 
-    /// Đảm bảo nền sáng Gradient luôn hiển thị 100%, kể cả khi xoá hết dữ liệu và PlaceholderView xuất hiện
     func enforceBrightGradientBackground() {
         let fallbackBrightColor = UIColor(red: 235/255, green: 238/255, blue: 255/255, alpha: 1.0)
         self.view.backgroundColor = fallbackBrightColor
@@ -275,12 +250,10 @@ private extension RefreshAttemptsViewController
         }
     }
 
-    /// Trang trí giao diện Placeholder (khi xóa hết lịch sử) nổi bật và hài hòa trên nền sáng CSS
     func styleBrightPlaceholderView(_ placeholderView: PlaceholderView) {
         placeholderView.overrideUserInterfaceStyle = .light
         placeholderView.backgroundColor = .clear
 
-        // Chèn lớp nền Gradient sáng vào tầng đáy của PlaceholderView
         let bgTag = 992211
         if placeholderView.viewWithTag(bgTag) == nil {
             let gradientBg = CSSGradientBackgroundView(frame: UIScreen.main.bounds)
@@ -289,7 +262,6 @@ private extension RefreshAttemptsViewController
             placeholderView.insertSubview(gradientBg, at: 0)
         }
 
-        // Chỉnh màu chữ và kiểu dáng rõ nét trên nền sáng
         placeholderView.textLabel.text = "✓ Chưa Có Lịch Sử Làm Mới"
         placeholderView.textLabel.textColor = CSSTheme.blue
         placeholderView.textLabel.font = UIFont.systemFont(ofSize: 19, weight: .heavy)
@@ -298,7 +270,6 @@ private extension RefreshAttemptsViewController
         placeholderView.detailTextLabel.textColor = CSSTheme.pureBlack
         placeholderView.detailTextLabel.font = UIFont.systemFont(ofSize: 14, weight: .semibold)
 
-        // Tạo khung Card trắng phía sau chữ để cụm thông báo nổi bật, sang trọng
         if let stackView = placeholderView.textLabel.superview {
             let cardTag = 992233
             if placeholderView.viewWithTag(cardTag) == nil {
@@ -394,7 +365,6 @@ private extension RefreshAttemptsViewController
         self.tableView.tableHeaderView = headerContainer
     }
 
-    // Tạo nút Xoá tất cả (Icon thùng rác) cố định góc trên cùng bên phải, đối xứng với nút Back bên trái
     func setupFloatingClearAllButton(show: Bool) {
         guard let hostView = self.navigationController?.view ?? self.view else { return }
 
@@ -407,7 +377,6 @@ private extension RefreshAttemptsViewController
             btn.tintColor = CSSTheme.red
             btn.backgroundColor = CSSTheme.white.withAlphaComponent(0.92)
 
-            // Kích thước tròn 34x34 đồng bộ với nút Back của SettingsViewController
             btn.layer.cornerRadius = 17
             btn.layer.borderWidth = 1.0
             btn.layer.borderColor = CSSTheme.border.cgColor
@@ -446,7 +415,6 @@ private extension RefreshAttemptsViewController
     }
 
     @objc func handleClearAllTapped() {
-        // Hiệu ứng nhấn nút
         if let btn = self.floatingClearAllButton {
             UIView.animate(withDuration: 0.1, animations: {
                 btn.transform = CGAffineTransform(scaleX: 0.88, y: 0.88)
@@ -499,7 +467,6 @@ private extension RefreshAttemptsViewController
     }
 }
 
-// MARK: - 📦 NGUỒN DỮ LIỆU & CẤU HÌNH TABLEVIEW
 private extension RefreshAttemptsViewController
 {
     func makeDataSource() -> FetchedResultsTableViewDataSource<RefreshAttempt>
@@ -512,7 +479,6 @@ private extension RefreshAttemptsViewController
         dataSource.cellConfigurationHandler = { [weak self] (cell, attempt, indexPath) in
             let cell = cell as! RefreshAttemptTableViewCell
 
-            // Thêm khoảng đệm nhẹ cho ngày tháng năm để nhìn cân đối hơn
             if let formattedDate = self?.dateFormatter.string(from: attempt.date) {
                 cell.dateLabel.text = formattedDate
             } else {
@@ -536,7 +502,6 @@ private extension RefreshAttemptsViewController
                 descriptionText = attempt.errorDescription ?? "Đã xảy ra lỗi không xác định trong quá trình làm mới."
             }
 
-            // Tạo khoảng cách dòng (lineSpacing) và chữ đen tuyền #000000 rõ nét
             let paragraphStyle = NSMutableParagraphStyle()
             paragraphStyle.lineSpacing = 3.0
             paragraphStyle.paragraphSpacingBefore = 2.0

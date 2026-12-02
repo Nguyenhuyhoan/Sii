@@ -31,6 +31,9 @@ private struct DiagnosticCSSTheme {
     static let heroStart = UIColor(red: 0/255, green: 123/255, blue: 255/255, alpha: 0.95).cgColor
     static let heroEnd = UIColor(red: 111/255, green: 66/255, blue: 193/255, alpha: 0.92).cgColor
 
+    static let redHeroStart = UIColor(red: 220/255, green: 53/255, blue: 69/255, alpha: 0.96).cgColor
+    static let redHeroEnd = UIColor(red: 232/255, green: 30/255, blue: 99/255, alpha: 0.92).cgColor
+
     static let cornerRadius: CGFloat = 18.0
 }
 
@@ -54,6 +57,562 @@ private final class DiagnosticGradientBackgroundView: UIView {
         gradientLayer.colors = [DiagnosticCSSTheme.bgGradientStart, DiagnosticCSSTheme.bgGradientEnd]
         gradientLayer.startPoint = CGPoint(x: 0.0, y: 0.0)
         gradientLayer.endPoint = CGPoint(x: 1.0, y: 1.0)
+    }
+}
+
+private struct AnisetteProbeCandidate: Sendable {
+    let name: String
+    let address: String
+    let latencyMs: Int
+    let hasMachineID: Bool
+
+    var hostDisplay: String {
+        URL(string: address)?.host ?? address
+    }
+
+    var displayLabel: String {
+        let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmedName.isEmpty || trimmedName.caseInsensitiveCompare(hostDisplay) == .orderedSame {
+            return hostDisplay
+        }
+        return "\(trimmedName) (\(hostDisplay))"
+    }
+}
+
+private enum AnisetteSmartScanner {
+    enum ProbeOutcome: Sendable {
+        case healthy(AnisetteProbeCandidate)
+        case offline
+        case unhealthy
+    }
+
+    @MainActor
+    static var currentConfiguredURL: String {
+        let defaults = UserDefaults.standard
+        let menuURL = defaults.menuAnisetteURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !defaults.textServer && !menuURL.isEmpty {
+            return menuURL
+        }
+        if let textInput = defaults.textInputAnisetteURL?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !textInput.isEmpty {
+            return textInput
+        }
+        if let custom = defaults.customAnisetteURL?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !custom.isEmpty {
+            return custom
+        }
+        if !menuURL.isEmpty {
+            return menuURL
+        }
+        return AppConstants.Anisette.Servers.defaultServerURL
+    }
+
+    @MainActor
+    static func applyServerURL(_ urlString: String) {
+        let trimmed = urlString.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        let defaults = UserDefaults.standard
+        defaults.useOnDeviceAnisette = false
+        defaults.textServer = false
+        defaults.menuAnisetteURL = trimmed
+        defaults.textInputAnisetteURL = trimmed
+        defaults.customAnisetteURL = trimmed
+    }
+
+    static func probeServer(name: String, address: String, timeout: TimeInterval = 6.5) async -> ProbeOutcome {
+        let trimmed = address.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let url = URL(string: trimmed) else { return .unhealthy }
+
+        var request = URLRequest(url: url)
+        request.httpMethod = "GET"
+        request.timeoutInterval = timeout
+        request.cachePolicy = .reloadIgnoringLocalAndRemoteCacheData
+        request.setValue("SideStore/1.0", forHTTPHeaderField: "User-Agent")
+
+        let start = Date()
+        do {
+            let (data, response) = try await URLSession.shared.data(for: request)
+            let elapsedMs = max(1, Int(Date().timeIntervalSince(start) * 1000))
+
+            guard let httpResponse = response as? HTTPURLResponse,
+                  (200...299).contains(httpResponse.statusCode),
+                  let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+                return .unhealthy
+            }
+
+            let md = (json["X-Apple-I-MD"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let mdm = (json["X-Apple-I-MD-M"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let machineID = (json["machineID"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+
+            guard !md.isEmpty && !mdm.isEmpty else {
+                return .unhealthy
+            }
+
+            return .healthy(
+                AnisetteProbeCandidate(
+                    name: name,
+                    address: trimmed,
+                    latencyMs: elapsedMs,
+                    hasMachineID: !machineID.isEmpty
+                )
+            )
+        } catch let urlError as URLError {
+            if urlError.code == .notConnectedToInternet || urlError.code == .dataNotAllowed {
+                return .offline
+            }
+            return .unhealthy
+        } catch {
+            return .unhealthy
+        }
+    }
+
+    @MainActor
+    static func collectAllAlternativeServers(excluding currentURL: String) async -> [(name: String, address: String)] {
+        var collected: [(name: String, address: String)] = []
+        var seen = Set<String>()
+
+        let normalizedCurrent = currentURL.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if !normalizedCurrent.isEmpty {
+            seen.insert(normalizedCurrent)
+        }
+
+        func appendCandidate(name: String, address: String) {
+            let trimmedAddr = address.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmedAddr.isEmpty, URL(string: trimmedAddr) != nil else { return }
+            let key = trimmedAddr.lowercased()
+            guard !seen.contains(key) else { return }
+            seen.insert(key)
+            let finalName = name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                ? (URL(string: trimmedAddr)?.host ?? trimmedAddr)
+                : name
+            collected.append((name: finalName, address: trimmedAddr))
+        }
+
+        if let remoteItems = try? await AnisetteServersManager.shared.syncWithRemote() {
+            for item in remoteItems where !item.isHidden {
+                appendCandidate(name: item.name, address: item.address)
+            }
+        }
+
+        let localItems = await AnisetteServersManager.shared.loadLocalServers()
+        for item in localItems where !item.isHidden {
+            appendCandidate(name: item.name, address: item.address)
+        }
+
+        appendCandidate(name: "SideStore (New)", address: AppConstants.Anisette.Servers.defaultServerURL)
+
+        return collected
+    }
+
+    @MainActor
+    static func scanHealthyAlternatives(excluding currentURL: String) async -> [AnisetteProbeCandidate] {
+        let candidates = await collectAllAlternativeServers(excluding: currentURL)
+        guard !candidates.isEmpty else { return [] }
+
+        let healthyList = await withTaskGroup(of: AnisetteProbeCandidate?.self, returning: [AnisetteProbeCandidate].self) { group in
+            for item in candidates {
+                group.addTask {
+                    let result = await probeServer(name: item.name, address: item.address, timeout: 6.0)
+                    if case .healthy(let okServer) = result {
+                        return okServer
+                    }
+                    return nil
+                }
+            }
+
+            var found: [AnisetteProbeCandidate] = []
+            for await res in group {
+                if let valid = res {
+                    found.append(valid)
+                }
+            }
+            return found
+        }
+
+        return healthyList.sorted { lhs, rhs in
+            let lhsRecommended = lhs.name.lowercased().contains("sidestore") && lhs.name.lowercased().contains("new")
+            let rhsRecommended = rhs.name.lowercased().contains("sidestore") && rhs.name.lowercased().contains("new")
+            if lhsRecommended != rhsRecommended {
+                return lhsRecommended
+            }
+            return lhs.latencyMs < rhs.latencyMs
+        }
+    }
+}
+
+@MainActor
+private final class AnisetteStartupAlertViewController: UIViewController
+{
+    enum AlertMode
+    {
+        case foundWorkingServers(failedHost: String, workingServers: [AnisetteProbeCandidate])
+        case allServersBlocked(failedHost: String)
+    }
+
+    private let mode: AlertMode
+    private let onPrimaryAction: () -> Void
+
+    private let dimView = UIView()
+    private let cardView = UIView()
+    private let headerView = UIView()
+    private let headerGradientLayer = CAGradientLayer()
+    private let primaryButton = UIButton(type: .system)
+    private let primaryButtonGradientLayer = CAGradientLayer()
+    private let cancelButton = UIButton(type: .system)
+
+    init(mode: AlertMode, onPrimaryAction: @escaping () -> Void)
+    {
+        self.mode = mode
+        self.onPrimaryAction = onPrimaryAction
+        super.init(nibName: nil, bundle: nil)
+        self.modalPresentationStyle = .overFullScreen
+        self.modalTransitionStyle = .crossDissolve
+    }
+
+    required init?(coder: NSCoder)
+    {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func viewDidLoad()
+    {
+        super.viewDidLoad()
+        self.overrideUserInterfaceStyle = .light
+        setupPopupUI()
+    }
+
+    override func viewWillAppear(_ animated: Bool)
+    {
+        super.viewWillAppear(animated)
+        cardView.alpha = 0
+        cardView.transform = CGAffineTransform(scaleX: 0.88, y: 0.88).translatedBy(x: 0, y: 12)
+        dimView.alpha = 0
+
+        UIView.animate(withDuration: 0.32, delay: 0, usingSpringWithDamping: 0.80, initialSpringVelocity: 0.6, options: .curveEaseOut) {
+            self.dimView.alpha = 1
+            self.cardView.alpha = 1
+            self.cardView.transform = .identity
+        }
+    }
+
+    override func viewDidLayoutSubviews()
+    {
+        super.viewDidLayoutSubviews()
+        headerGradientLayer.frame = headerView.bounds
+        primaryButtonGradientLayer.frame = primaryButton.bounds
+    }
+
+    private func setupPopupUI()
+    {
+        view.backgroundColor = .clear
+
+        dimView.translatesAutoresizingMaskIntoConstraints = false
+        dimView.backgroundColor = UIColor.black.withAlphaComponent(0.45)
+        let tapGesture = UITapGestureRecognizer(target: self, action: #selector(handleCancelTapped))
+        dimView.addGestureRecognizer(tapGesture)
+        view.addSubview(dimView)
+
+        cardView.translatesAutoresizingMaskIntoConstraints = false
+        cardView.backgroundColor = DiagnosticCSSTheme.white
+        cardView.layer.cornerRadius = 20
+        cardView.layer.masksToBounds = false
+        cardView.layer.borderWidth = 1.2
+        cardView.layer.borderColor = DiagnosticCSSTheme.border.cgColor
+        cardView.layer.shadowColor = UIColor.black.cgColor
+        cardView.layer.shadowOffset = CGSize(width: 0, height: 10)
+        cardView.layer.shadowRadius = 24
+        cardView.layer.shadowOpacity = 0.25
+        view.addSubview(cardView)
+
+        let cardClipView = UIView()
+        cardClipView.translatesAutoresizingMaskIntoConstraints = false
+        cardClipView.backgroundColor = .clear
+        cardClipView.layer.cornerRadius = 20
+        cardClipView.clipsToBounds = true
+        cardView.addSubview(cardClipView)
+
+        let isAllBlocked: Bool = {
+            if case .allServersBlocked = mode { return true }
+            return false
+        }()
+
+        headerView.translatesAutoresizingMaskIntoConstraints = false
+        headerGradientLayer.colors = isAllBlocked
+            ? [DiagnosticCSSTheme.redHeroStart, DiagnosticCSSTheme.redHeroEnd]
+            : [DiagnosticCSSTheme.heroStart, DiagnosticCSSTheme.heroEnd]
+        headerGradientLayer.startPoint = CGPoint(x: 0, y: 0)
+        headerGradientLayer.endPoint = CGPoint(x: 1, y: 1)
+        headerView.layer.insertSublayer(headerGradientLayer, at: 0)
+        cardClipView.addSubview(headerView)
+
+        let badgeBox = UIView()
+        badgeBox.translatesAutoresizingMaskIntoConstraints = false
+        badgeBox.backgroundColor = UIColor.white.withAlphaComponent(0.22)
+        badgeBox.layer.cornerRadius = 11
+        badgeBox.layer.borderWidth = 1.0
+        badgeBox.layer.borderColor = UIColor.white.withAlphaComponent(0.45).cgColor
+
+        let badgeIcon = UIImageView()
+        badgeIcon.translatesAutoresizingMaskIntoConstraints = false
+        let iconCfg = UIImage.SymbolConfiguration(pointSize: 16, weight: .bold)
+        badgeIcon.image = UIImage(
+            systemName: isAllBlocked ? "xmark.shield.fill" : "checkmark.shield.fill",
+            withConfiguration: iconCfg
+        )
+        badgeIcon.tintColor = isAllBlocked
+            ? UIColor(red: 255/255, green: 230/255, blue: 128/255, alpha: 1.0)
+            : UIColor(red: 140/255, green: 255/255, blue: 195/255, alpha: 1.0)
+        badgeBox.addSubview(badgeIcon)
+
+        let titleLabel = UILabel()
+        titleLabel.translatesAutoresizingMaskIntoConstraints = false
+        titleLabel.text = isAllBlocked ? "Máy Chủ Anisette Bị Chặn" : "Đã Tìm Thấy Máy Chủ Tốt"
+        titleLabel.font = UIFont.systemFont(ofSize: 17.5, weight: .heavy)
+        titleLabel.textColor = DiagnosticCSSTheme.white
+        titleLabel.numberOfLines = 1
+        titleLabel.adjustsFontSizeToFitWidth = true
+        titleLabel.minimumScaleFactor = 0.82
+
+        let headerStack = UIStackView(arrangedSubviews: [badgeBox, titleLabel])
+        headerStack.translatesAutoresizingMaskIntoConstraints = false
+        headerStack.axis = .horizontal
+        headerStack.alignment = .center
+        headerStack.spacing = 10
+        headerView.addSubview(headerStack)
+
+        let failedHost: String = {
+            switch mode {
+            case .foundWorkingServers(let host, _): return host
+            case .allServersBlocked(let host): return host
+            }
+        }()
+
+        let failedBox = makeInfoPillBox(
+            iconName: "xmark.octagon.fill",
+            text: "Đang lỗi: \(failedHost)",
+            accentColor: DiagnosticCSSTheme.red
+        )
+
+        var bodyArrangedViews: [UIView] = [failedBox]
+
+        let messageLabel = UILabel()
+        messageLabel.translatesAutoresizingMaskIntoConstraints = false
+        messageLabel.numberOfLines = 0
+
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.lineSpacing = 4.0
+        paragraph.alignment = .center
+
+        switch mode
+        {
+        case .foundWorkingServers(_, let workingServers):
+            if let best = workingServers.first {
+                let extraCount = workingServers.count - 1
+                let okTitle = extraCount > 0
+                    ? "Hoạt động tốt: \(best.displayLabel) (+\(extraCount) máy chủ khác)"
+                    : "Hoạt động tốt: \(best.displayLabel) • \(best.latencyMs)ms"
+                let okBox = makeInfoPillBox(
+                    iconName: "checkmark.circle.fill",
+                    text: okTitle,
+                    accentColor: DiagnosticCSSTheme.green
+                )
+                bodyArrangedViews.append(okBox)
+
+                let listSummary: String = {
+                    let topNames = workingServers.prefix(3).map { "• \($0.displayLabel)" }.joined(separator: "\n")
+                    return topNames
+                }()
+
+                let msgText = "Máy chủ hiện tại của bạn đang gặp sự cố, nhưng hệ thống đã tự động dò thấy máy chủ hoạt động ổn định:\n\(listSummary)\n\nNhấn \"Đổi ngay\" để chuyển sang máy chủ tốt nhất ngay lập tức!"
+                messageLabel.attributedText = NSAttributedString(
+                    string: msgText,
+                    attributes: [
+                        .font: UIFont.systemFont(ofSize: 13.5, weight: .semibold),
+                        .foregroundColor: DiagnosticCSSTheme.pureBlack,
+                        .paragraphStyle: paragraph
+                    ]
+                )
+            }
+
+            cancelButton.setTitle("Để sau", for: .normal)
+            primaryButton.setTitle("Đổi ngay", for: .normal)
+
+        case .allServersBlocked:
+            let noticeBox = makeInfoPillBox(
+                iconName: "wrench.and.screwdriver.fill",
+                text: "Theo dõi giải pháp tại Tab: Sửa lỗi",
+                accentColor: DiagnosticCSSTheme.orange
+            )
+            bodyArrangedViews.append(noticeBox)
+
+            let msgText = "Hệ thống đã tự động dò tất cả máy chủ Anisette nhưng hiện tại toàn bộ đều đã bị Apple chặn, tạm thời chưa thể Đăng nhập hoặc Làm mới ứng dụng.\n\nBạn hãy để ý Tab \"Sửa lỗi\" nhé, sẽ có cập nhật thông báo ngay khi có giải pháp mới!"
+            messageLabel.attributedText = NSAttributedString(
+                string: msgText,
+                attributes: [
+                    .font: UIFont.systemFont(ofSize: 13.5, weight: .semibold),
+                    .foregroundColor: DiagnosticCSSTheme.pureBlack,
+                    .paragraphStyle: paragraph
+                ]
+            )
+
+            cancelButton.setTitle("Đã hiểu", for: .normal)
+            primaryButton.setTitle("Mở Tab Sửa lỗi", for: .normal)
+        }
+
+        bodyArrangedViews.append(messageLabel)
+
+        cancelButton.translatesAutoresizingMaskIntoConstraints = false
+        cancelButton.titleLabel?.font = UIFont.systemFont(ofSize: 14, weight: .bold)
+        cancelButton.setTitleColor(DiagnosticCSSTheme.pureBlack.withAlphaComponent(0.75), for: .normal)
+        cancelButton.backgroundColor = DiagnosticCSSTheme.light
+        cancelButton.layer.cornerRadius = 12
+        cancelButton.layer.borderWidth = 1.0
+        cancelButton.layer.borderColor = DiagnosticCSSTheme.innerBorder.cgColor
+        cancelButton.addTarget(self, action: #selector(handleCancelTapped), for: .touchUpInside)
+
+        primaryButton.translatesAutoresizingMaskIntoConstraints = false
+        primaryButton.titleLabel?.font = UIFont.systemFont(ofSize: 14, weight: .heavy)
+        primaryButton.titleLabel?.adjustsFontSizeToFitWidth = true
+        primaryButton.titleLabel?.minimumScaleFactor = 0.85
+        primaryButton.setTitleColor(DiagnosticCSSTheme.white, for: .normal)
+        primaryButton.layer.cornerRadius = 12
+        primaryButton.layer.masksToBounds = false
+        primaryButton.layer.shadowColor = (isAllBlocked ? DiagnosticCSSTheme.red : DiagnosticCSSTheme.blue).cgColor
+        primaryButton.layer.shadowOffset = CGSize(width: 0, height: 4)
+        primaryButton.layer.shadowRadius = 8
+        primaryButton.layer.shadowOpacity = 0.28
+
+        primaryButtonGradientLayer.colors = isAllBlocked
+            ? [DiagnosticCSSTheme.redHeroStart, DiagnosticCSSTheme.redHeroEnd]
+            : [DiagnosticCSSTheme.heroStart, DiagnosticCSSTheme.heroEnd]
+        primaryButtonGradientLayer.startPoint = CGPoint(x: 0, y: 0.5)
+        primaryButtonGradientLayer.endPoint = CGPoint(x: 1, y: 0.5)
+        primaryButtonGradientLayer.cornerRadius = 12
+        primaryButton.layer.insertSublayer(primaryButtonGradientLayer, at: 0)
+        primaryButton.addTarget(self, action: #selector(handleConfirmTapped), for: .touchUpInside)
+
+        let buttonStack = UIStackView(arrangedSubviews: [cancelButton, primaryButton])
+        buttonStack.translatesAutoresizingMaskIntoConstraints = false
+        buttonStack.axis = .horizontal
+        buttonStack.distribution = .fillEqually
+        buttonStack.spacing = 10
+        bodyArrangedViews.append(buttonStack)
+
+        let bodyStack = UIStackView(arrangedSubviews: bodyArrangedViews)
+        bodyStack.translatesAutoresizingMaskIntoConstraints = false
+        bodyStack.axis = .vertical
+        bodyStack.spacing = 11
+        cardClipView.addSubview(bodyStack)
+
+        let preferredWidth = cardView.widthAnchor.constraint(equalToConstant: 348)
+        preferredWidth.priority = .defaultHigh
+
+        NSLayoutConstraint.activate([
+            dimView.topAnchor.constraint(equalTo: view.topAnchor),
+            dimView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            dimView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            dimView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+
+            cardView.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            cardView.centerYAnchor.constraint(equalTo: view.centerYAnchor),
+            cardView.leadingAnchor.constraint(greaterThanOrEqualTo: view.leadingAnchor, constant: 20),
+            cardView.trailingAnchor.constraint(lessThanOrEqualTo: view.trailingAnchor, constant: -20),
+            preferredWidth,
+
+            cardClipView.topAnchor.constraint(equalTo: cardView.topAnchor),
+            cardClipView.leadingAnchor.constraint(equalTo: cardView.leadingAnchor),
+            cardClipView.trailingAnchor.constraint(equalTo: cardView.trailingAnchor),
+            cardClipView.bottomAnchor.constraint(equalTo: cardView.bottomAnchor),
+
+            headerView.topAnchor.constraint(equalTo: cardClipView.topAnchor),
+            headerView.leadingAnchor.constraint(equalTo: cardClipView.leadingAnchor),
+            headerView.trailingAnchor.constraint(equalTo: cardClipView.trailingAnchor),
+
+            badgeBox.widthAnchor.constraint(equalToConstant: 32),
+            badgeBox.heightAnchor.constraint(equalToConstant: 32),
+
+            badgeIcon.centerXAnchor.constraint(equalTo: badgeBox.centerXAnchor),
+            badgeIcon.centerYAnchor.constraint(equalTo: badgeBox.centerYAnchor),
+
+            headerStack.topAnchor.constraint(equalTo: headerView.topAnchor, constant: 15),
+            headerStack.bottomAnchor.constraint(equalTo: headerView.bottomAnchor, constant: -15),
+            headerStack.centerXAnchor.constraint(equalTo: headerView.centerXAnchor),
+            headerStack.leadingAnchor.constraint(greaterThanOrEqualTo: headerView.leadingAnchor, constant: 16),
+            headerStack.trailingAnchor.constraint(lessThanOrEqualTo: headerView.trailingAnchor, constant: -16),
+
+            bodyStack.topAnchor.constraint(equalTo: headerView.bottomAnchor, constant: 15),
+            bodyStack.leadingAnchor.constraint(equalTo: cardClipView.leadingAnchor, constant: 16),
+            bodyStack.trailingAnchor.constraint(equalTo: cardClipView.trailingAnchor, constant: -16),
+            bodyStack.bottomAnchor.constraint(equalTo: cardClipView.bottomAnchor, constant: -16),
+
+            buttonStack.heightAnchor.constraint(equalToConstant: 44)
+        ])
+    }
+
+    private func makeInfoPillBox(iconName: String, text: String, accentColor: UIColor) -> UIView
+    {
+        let box = UIView()
+        box.translatesAutoresizingMaskIntoConstraints = false
+        box.backgroundColor = accentColor.withAlphaComponent(0.09)
+        box.layer.cornerRadius = 12
+        box.layer.borderWidth = 1.0
+        box.layer.borderColor = accentColor.withAlphaComponent(0.30).cgColor
+
+        let icon = UIImageView()
+        icon.translatesAutoresizingMaskIntoConstraints = false
+        let cfg = UIImage.SymbolConfiguration(pointSize: 13.5, weight: .bold)
+        icon.image = UIImage(systemName: iconName, withConfiguration: cfg)
+        icon.tintColor = accentColor
+
+        let label = UILabel()
+        label.translatesAutoresizingMaskIntoConstraints = false
+        label.text = text
+        label.font = UIFont.systemFont(ofSize: 12.5, weight: .bold)
+        label.textColor = accentColor
+        label.numberOfLines = 2
+        label.lineBreakMode = .byTruncatingMiddle
+
+        box.addSubview(icon)
+        box.addSubview(label)
+
+        NSLayoutConstraint.activate([
+            box.heightAnchor.constraint(greaterThanOrEqualToConstant: 36),
+
+            icon.leadingAnchor.constraint(equalTo: box.leadingAnchor, constant: 11),
+            icon.centerYAnchor.constraint(equalTo: box.centerYAnchor),
+            icon.widthAnchor.constraint(equalToConstant: 18),
+
+            label.topAnchor.constraint(equalTo: box.topAnchor, constant: 8),
+            label.bottomAnchor.constraint(equalTo: box.bottomAnchor, constant: -8),
+            label.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 8),
+            label.trailingAnchor.constraint(equalTo: box.trailingAnchor, constant: -11)
+        ])
+
+        return box
+    }
+
+    @objc private func handleCancelTapped()
+    {
+        dismissPopup(completion: nil)
+    }
+
+    @objc private func handleConfirmTapped()
+    {
+        let action = self.onPrimaryAction
+        dismissPopup {
+            action()
+        }
+    }
+
+    private func dismissPopup(completion: (() -> Void)?)
+    {
+        UIView.animate(withDuration: 0.2, animations: {
+            self.dimView.alpha = 0
+            self.cardView.alpha = 0
+            self.cardView.transform = CGAffineTransform(scaleX: 0.92, y: 0.92)
+        }, completion: { _ in
+            self.dismiss(animated: false, completion: completion)
+        })
     }
 }
 
@@ -105,6 +664,8 @@ final class TabBarController: UITabBarController, UITabBarControllerDelegate
 
     private var _viewDidAppear = false
 
+    private var _didCheckAnisetteOnLaunch = false
+
     private var sourcesViewController: SourcesViewController!
 
     required init?(coder aDecoder: NSCoder)
@@ -155,6 +716,12 @@ final class TabBarController: UITabBarController, UITabBarControllerDelegate
         {
             self.initialSegue = nil
             self.performSegue(withIdentifier: identifier, sender: sender)
+        }
+
+        if !_didCheckAnisetteOnLaunch
+        {
+            _didCheckAnisetteOnLaunch = true
+            self.checkAnisetteSilentlyOnLaunch()
         }
     }
 
@@ -257,6 +824,76 @@ private extension TabBarController
     {
         self.selectedIndex = Tab.settings.rawValue
         self.applyVietnameseTabBarItems()
+    }
+
+    func checkAnisetteSilentlyOnLaunch()
+    {
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 1_500_000_000)
+            guard let self else { return }
+
+            let defaults = UserDefaults.standard
+            if defaults.useOnDeviceAnisette {
+                return
+            }
+
+            let currentURLString = AnisetteSmartScanner.currentConfiguredURL
+            let currentHost = URL(string: currentURLString)?.host ?? currentURLString
+
+            let initialProbe = await AnisetteSmartScanner.probeServer(
+                name: currentHost,
+                address: currentURLString,
+                timeout: 7.5
+            )
+
+            switch initialProbe
+            {
+            case .healthy:
+                // Máy chủ hiện tại ổn định -> im lặng tuyệt đối
+                return
+
+            case .offline:
+                // Thiết bị đang không có mạng Internet -> không báo lỗi giả
+                return
+
+            case .unhealthy:
+                break
+            }
+
+            // Máy chủ hiện tại không ổn -> Tự động dò toàn bộ các máy chủ khác
+            let healthyAlternatives = await AnisetteSmartScanner.scanHealthyAlternatives(excluding: currentURLString)
+
+            guard self.view.window != nil, self.presentedViewController == nil else { return }
+
+            if let bestServer = healthyAlternatives.first
+            {
+                let popup = AnisetteStartupAlertViewController(
+                    mode: .foundWorkingServers(failedHost: currentHost, workingServers: healthyAlternatives)
+                ) { [weak self] in
+                    guard let self else { return }
+                    AnisetteSmartScanner.applyServerURL(bestServer.address)
+
+                    let toast = ToastView(
+                        text: "Đã đổi sang \(bestServer.displayLabel)",
+                        detailText: "Máy chủ Anisette mới đã sẵn sàng hoạt động"
+                    )
+                    toast.tintColor = DiagnosticCSSTheme.green
+                    toast.show(in: self.view)
+                }
+                self.present(popup, animated: false)
+            }
+            else
+            {
+                let popup = AnisetteStartupAlertViewController(
+                    mode: .allServersBlocked(failedHost: currentHost)
+                ) { [weak self] in
+                    guard let self else { return }
+                    self.selectedIndex = Tab.sources.rawValue
+                    self.applyVietnameseTabBarItems()
+                }
+                self.present(popup, animated: false)
+            }
+        }
     }
 }
 
@@ -1129,17 +1766,25 @@ final class SystemDiagnosticViewController: UIViewController
         }
 
         updateStep(2, state: .running("Đang kiểm tra gói dữ liệu bảo mật từ Máy chủ Anisette..."))
-        let anisetteResult = await checkAnisetteServerHealth()
-        switch anisetteResult
+        let anisetteOutcome = await checkAnisetteServerHealthWithAutoScan()
+        switch anisetteOutcome.state
         {
         case .success(let info):
             updateStep(2, state: .success(info))
         case .warning(let warn):
             updateStep(2, state: .warning(warn))
-            remediationTips.append("Cảnh báo Anisette: \(warn)")
+            if let tip = anisetteOutcome.remediationTip {
+                remediationTips.append(tip)
+            } else {
+                remediationTips.append("Cảnh báo Anisette: \(warn)")
+            }
         case .failure(let err):
             updateStep(2, state: .failure(err))
-            remediationTips.append("Lỗi Máy chủ Anisette: Máy chủ hiện tại không trả về đủ mã bảo mật (X-Apple-I-MD / machineID) để Làm mới App. Vui lòng vào tab Cài đặt -> Máy chủ Anisette để đổi sang máy chủ khác!")
+            if let tip = anisetteOutcome.remediationTip {
+                remediationTips.append(tip)
+            } else {
+                remediationTips.append("Lỗi Máy chủ Anisette: Vui lòng vào tab Cài đặt -> Máy chủ Anisette để kiểm tra hoặc theo dõi Tab Sửa lỗi!")
+            }
         default:
             break
         }
@@ -1285,67 +1930,51 @@ final class SystemDiagnosticViewController: UIViewController
         #endif
     }
 
-    private func checkAnisetteServerHealth() async -> CheckState
+    private func checkAnisetteServerHealthWithAutoScan() async -> (state: CheckState, remediationTip: String?)
     {
         let defaults = UserDefaults.standard
-        let candidateURLString: String = {
-            if defaults.textServer,
-               let custom = defaults.textInputAnisetteURL?.trimmingCharacters(in: .whitespacesAndNewlines),
-               !custom.isEmpty {
-                return custom
-            }
-            if let customURL = defaults.customAnisetteURL?.trimmingCharacters(in: .whitespacesAndNewlines),
-               !customURL.isEmpty {
-                return customURL
-            }
-            let menuURL = defaults.menuAnisetteURL.trimmingCharacters(in: .whitespacesAndNewlines)
-            return menuURL.isEmpty ? AppConstants.Anisette.Servers.defaultServerURL : menuURL
-        }()
+        let currentURLString = AnisetteSmartScanner.currentConfiguredURL
+        let currentHost = URL(string: currentURLString)?.host ?? currentURLString
 
-        guard let url = URL(string: candidateURLString) else {
-            return .failure("❌ Địa chỉ Máy chủ Anisette không hợp lệ: \(candidateURLString)")
-        }
+        let primaryProbe = await AnisetteSmartScanner.probeServer(
+            name: currentHost,
+            address: currentURLString,
+            timeout: 8.0
+        )
 
-        var request = URLRequest(url: url)
-        request.httpMethod = "GET"
-        request.timeoutInterval = 8.0
-        request.cachePolicy = .reloadIgnoringLocalAndRemoteCacheData
-
-        let startTime = Date()
-        do
+        switch primaryProbe
         {
-            let (data, response) = try await URLSession.shared.data(for: request)
-            let elapsedMs = Int(Date().timeIntervalSince(startTime) * 1000)
+        case .healthy(let okServer):
+            let modeNote = defaults.useOnDeviceAnisette ? " [Anisette Nội bộ + \(okServer.hostDisplay)]" : " [\(okServer.hostDisplay)]"
+            let extraCheck = okServer.hasMachineID ? "Đủ MD/MD-M/machineID" : "Đủ MD/MD-M"
+            return (.success("✅ Rất tốt (\(extraCheck) - \(okServer.latencyMs)ms)\(modeNote)"), nil)
 
-            guard let httpResponse = response as? HTTPURLResponse,
-                  (200...299).contains(httpResponse.statusCode) else {
-                let code = (response as? HTTPURLResponse)?.statusCode ?? -1
-                return .failure("❌ Máy chủ Anisette phản hồi lỗi HTTP \(code) (\(url.host ?? candidateURLString)). Vui lòng đổi máy chủ khác!")
-            }
-
-            guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-                return .failure("❌ Máy chủ Anisette đang lỗi dữ liệu (Không trả về định dạng JSON hợp lệ).")
-            }
-
-            let md = (json["X-Apple-I-MD"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            let mdm = (json["X-Apple-I-MD-M"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            let machineID = (json["machineID"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-
-            guard !md.isEmpty && !mdm.isEmpty else {
-                return .failure("❌ Máy chủ Anisette đang lỗi dữ liệu (Dù máy chủ vẫn mở nhưng thiếu mã X-Apple-I-MD / X-Apple-I-MD-M, không thể dùng để Refresh). Vui lòng vào Cài đặt -> Máy chủ Anisette đổi máy chủ khác!")
-            }
-
-            let hostName = url.host ?? candidateURLString
-            let modeNote = defaults.useOnDeviceAnisette ? " [Đang bật Anisette Nội bộ + Server \(hostName)]" : " [\(hostName)]"
-            let extraCheck = !machineID.isEmpty ? "Đủ MD/MD-M/machineID" : "Đủ MD/MD-M"
-            return .success("✅ Rất tốt (\(extraCheck) - \(elapsedMs)ms)\(modeNote)")
-        }
-        catch
-        {
+        case .offline:
             if defaults.useOnDeviceAnisette {
-                return .warning("⚠️ Không kết nối được máy chủ phụ (\(url.host ?? "Anisette")), nhưng máy đang bật chế độ Anisette Nội bộ (On-Device).")
+                return (.warning("⚠️ Máy đang ngoại tuyến, nhưng đang bật chế độ Anisette Nội bộ (On-Device)."), nil)
             }
-            return .failure("❌ Không thể kết nối tới Máy chủ Anisette (\(url.host ?? candidateURLString)). Vui lòng kiểm tra mạng hoặc đổi máy chủ khác!")
+            return (
+                .failure("❌ Không có kết nối mạng Internet để kiểm tra Máy chủ Anisette (\(currentHost))."),
+                "Không có mạng Internet: Hãy bật Wi-Fi hoặc Dữ liệu di động (4G/5G) trước khi kiểm tra Máy chủ Anisette."
+            )
+
+        case .unhealthy:
+            updateStep(2, state: .running("Máy chủ \(currentHost) đang lỗi -> Đang tự động dò tất cả máy chủ Anisette khác..."))
+            let workingServers = await AnisetteSmartScanner.scanHealthyAlternatives(excluding: currentURLString)
+
+            if let best = workingServers.first {
+                let goodNames = workingServers.prefix(3).map { $0.displayLabel }.joined(separator: ", ")
+                let errText = "❌ Máy chủ hiện tại (\(currentHost)) đang lỗi! Hệ thống dò thấy máy chủ OK: \(goodNames)."
+                let tipText = "Đổi Máy chủ Anisette: Máy chủ \(currentHost) hiện không phản hồi mã bảo mật, nhưng máy chủ [\(best.displayLabel)] đang hoạt động rất tốt (\(best.latencyMs)ms). Bạn hãy vào Tab Cài đặt -> Máy chủ Anisette và chọn [\(best.name)] nhé!"
+                return (.failure(errText), tipText)
+            } else {
+                if defaults.useOnDeviceAnisette {
+                    return (.warning("⚠️ Toàn bộ máy chủ công cộng hiện không phản hồi, nhưng máy đang bật Anisette Nội bộ."), nil)
+                }
+                let errText = "❌ Tất cả máy chủ Anisette hiện tại đều đã bị Apple chặn! Hãy theo dõi Tab Sửa lỗi để nhận cập nhật giải pháp mới."
+                let tipText = "Tất cả máy chủ Anisette đã bị Apple chặn: Hệ thống đã tự động quét toàn bộ danh sách nhưng hiện chưa có máy chủ nào phản hồi mã bảo mật. Bạn vui lòng để ý Tab \"Sửa lỗi\" nhé, sẽ có cập nhật ngay khi có giải pháp mới!"
+                return (.failure(errText), tipText)
+            }
         }
     }
 

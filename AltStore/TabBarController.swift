@@ -89,21 +89,29 @@ private enum AnisetteSmartScanner {
     @MainActor
     static var currentConfiguredURL: String {
         let defaults = UserDefaults.standard
-        let menuURL = defaults.menuAnisetteURL.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        let menuRaw: String? = defaults.menuAnisetteURL
+        let menuURL = (menuRaw ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         if !defaults.textServer && !menuURL.isEmpty {
             return menuURL
         }
-        if let textInput = defaults.textInputAnisetteURL?.trimmingCharacters(in: .whitespacesAndNewlines),
+
+        let textInputRaw: String? = defaults.textInputAnisetteURL
+        if let textInput = textInputRaw?.trimmingCharacters(in: .whitespacesAndNewlines),
            !textInput.isEmpty {
             return textInput
         }
-        if let custom = defaults.customAnisetteURL?.trimmingCharacters(in: .whitespacesAndNewlines),
+
+        let customRaw: String? = defaults.customAnisetteURL
+        if let custom = customRaw?.trimmingCharacters(in: .whitespacesAndNewlines),
            !custom.isEmpty {
             return custom
         }
+
         if !menuURL.isEmpty {
             return menuURL
         }
+
         return AppConstants.Anisette.Servers.defaultServerURL
     }
 
@@ -116,10 +124,9 @@ private enum AnisetteSmartScanner {
         defaults.textServer = false
         defaults.menuAnisetteURL = trimmed
         defaults.textInputAnisetteURL = trimmed
-        defaults.customAnisetteURL = trimmed
     }
 
-    static func probeServer(name: String, address: String, timeout: TimeInterval = 6.5) async -> ProbeOutcome {
+    nonisolated static func probeServer(name: String, address: String, timeout: TimeInterval = 6.5) async -> ProbeOutcome {
         let trimmed = address.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let url = URL(string: trimmed) else { return .unhealthy }
 
@@ -211,8 +218,10 @@ private enum AnisetteSmartScanner {
 
         let healthyList = await withTaskGroup(of: AnisetteProbeCandidate?.self, returning: [AnisetteProbeCandidate].self) { group in
             for item in candidates {
+                let serverName = item.name
+                let serverAddress = item.address
                 group.addTask {
-                    let result = await probeServer(name: item.name, address: item.address, timeout: 6.0)
+                    let result = await AnisetteSmartScanner.probeServer(name: serverName, address: serverAddress, timeout: 6.0)
                     if case .healthy(let okServer) = result {
                         return okServer
                     }
@@ -418,10 +427,7 @@ private final class AnisetteStartupAlertViewController: UIViewController
                 )
                 bodyArrangedViews.append(okBox)
 
-                let listSummary: String = {
-                    let topNames = workingServers.prefix(3).map { "• \($0.displayLabel)" }.joined(separator: "\n")
-                    return topNames
-                }()
+                let listSummary = workingServers.prefix(3).map { "• \($0.displayLabel)" }.joined(separator: "\n")
 
                 let msgText = "Máy chủ hiện tại của bạn đang gặp sự cố, nhưng hệ thống đã tự động dò thấy máy chủ hoạt động ổn định:\n\(listSummary)\n\nNhấn \"Đổi ngay\" để chuyển sang máy chủ tốt nhất ngay lập tức!"
                 messageLabel.attributedText = NSAttributedString(
@@ -826,6 +832,87 @@ private extension TabBarController
         self.applyVietnameseTabBarItems()
     }
 
+    func showSwitchSuccessBanner(serverLabel: String)
+    {
+        let banner = UIView()
+        banner.translatesAutoresizingMaskIntoConstraints = false
+        banner.backgroundColor = DiagnosticCSSTheme.white
+        banner.layer.cornerRadius = 16
+        banner.layer.borderWidth = 1.2
+        banner.layer.borderColor = DiagnosticCSSTheme.green.withAlphaComponent(0.45).cgColor
+        banner.layer.shadowColor = UIColor.black.cgColor
+        banner.layer.shadowOffset = CGSize(width: 0, height: 6)
+        banner.layer.shadowRadius = 14
+        banner.layer.shadowOpacity = 0.18
+
+        let iconView = UIImageView()
+        iconView.translatesAutoresizingMaskIntoConstraints = false
+        let cfg = UIImage.SymbolConfiguration(pointSize: 20, weight: .bold)
+        iconView.image = UIImage(systemName: "checkmark.circle.fill", withConfiguration: cfg)
+        iconView.tintColor = DiagnosticCSSTheme.green
+
+        let titleLabel = UILabel()
+        titleLabel.translatesAutoresizingMaskIntoConstraints = false
+        titleLabel.text = "Đã đổi sang \(serverLabel)"
+        titleLabel.font = UIFont.systemFont(ofSize: 13.5, weight: .heavy)
+        titleLabel.textColor = DiagnosticCSSTheme.pureBlack
+        titleLabel.numberOfLines = 1
+        titleLabel.lineBreakMode = .byTruncatingTail
+
+        let subLabel = UILabel()
+        subLabel.translatesAutoresizingMaskIntoConstraints = false
+        subLabel.text = "Máy chủ Anisette mới đã sẵn sàng hoạt động"
+        subLabel.font = UIFont.systemFont(ofSize: 12, weight: .semibold)
+        subLabel.textColor = DiagnosticCSSTheme.green
+        subLabel.numberOfLines = 1
+
+        let textStack = UIStackView(arrangedSubviews: [titleLabel, subLabel])
+        textStack.translatesAutoresizingMaskIntoConstraints = false
+        textStack.axis = .vertical
+        textStack.spacing = 2
+
+        let hStack = UIStackView(arrangedSubviews: [iconView, textStack])
+        hStack.translatesAutoresizingMaskIntoConstraints = false
+        hStack.axis = .horizontal
+        hStack.alignment = .center
+        hStack.spacing = 10
+        banner.addSubview(hStack)
+
+        self.view.addSubview(banner)
+
+        NSLayoutConstraint.activate([
+            iconView.widthAnchor.constraint(equalToConstant: 24),
+            iconView.heightAnchor.constraint(equalToConstant: 24),
+
+            hStack.topAnchor.constraint(equalTo: banner.topAnchor, constant: 11),
+            hStack.bottomAnchor.constraint(equalTo: banner.bottomAnchor, constant: -11),
+            hStack.leadingAnchor.constraint(equalTo: banner.leadingAnchor, constant: 14),
+            hStack.trailingAnchor.constraint(equalTo: banner.trailingAnchor, constant: -14),
+
+            banner.topAnchor.constraint(equalTo: self.view.safeAreaLayoutGuide.topAnchor, constant: 8),
+            banner.centerXAnchor.constraint(equalTo: self.view.centerXAnchor),
+            banner.leadingAnchor.constraint(greaterThanOrEqualTo: self.view.leadingAnchor, constant: 16),
+            banner.trailingAnchor.constraint(lessThanOrEqualTo: self.view.trailingAnchor, constant: -16)
+        ])
+
+        banner.alpha = 0
+        banner.transform = CGAffineTransform(translationX: 0, y: -20)
+
+        UIView.animate(withDuration: 0.32, delay: 0, usingSpringWithDamping: 0.78, initialSpringVelocity: 0.6, options: .curveEaseOut) {
+            banner.alpha = 1
+            banner.transform = .identity
+        }
+
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3.2) {
+            UIView.animate(withDuration: 0.25, animations: {
+                banner.alpha = 0
+                banner.transform = CGAffineTransform(translationX: 0, y: -20)
+            }, completion: { _ in
+                banner.removeFromSuperview()
+            })
+        }
+    }
+
     func checkAnisetteSilentlyOnLaunch()
     {
         Task { @MainActor [weak self] in
@@ -872,13 +959,7 @@ private extension TabBarController
                 ) { [weak self] in
                     guard let self else { return }
                     AnisetteSmartScanner.applyServerURL(bestServer.address)
-
-                    let toast = ToastView(
-                        text: "Đã đổi sang \(bestServer.displayLabel)",
-                        detailText: "Máy chủ Anisette mới đã sẵn sàng hoạt động"
-                    )
-                    toast.tintColor = DiagnosticCSSTheme.green
-                    toast.show(in: self.view)
+                    self.showSwitchSuccessBanner(serverLabel: bestServer.displayLabel)
                 }
                 self.present(popup, animated: false)
             }

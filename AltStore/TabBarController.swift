@@ -13,6 +13,7 @@ import SideSign
 private struct DiagnosticCSSTheme {
     static let white = UIColor.white
     static let pureBlack = UIColor.black
+    static let slateText = UIColor(red: 33/255, green: 41/255, blue: 54/255, alpha: 1.0)
     static let light = UIColor(red: 245/255, green: 248/255, blue: 255/255, alpha: 1.0)
     static let border = UIColor(red: 220/255, green: 226/255, blue: 236/255, alpha: 1.0)
     static let innerBorder = UIColor(red: 222/255, green: 229/255, blue: 240/255, alpha: 1.0)
@@ -21,18 +22,18 @@ private struct DiagnosticCSSTheme {
     static let indigo = UIColor(red: 88/255, green: 86/255, blue: 214/255, alpha: 1.0)
     static let teal = UIColor(red: 23/255, green: 162/255, blue: 184/255, alpha: 1.0)
     static let orange = UIColor(red: 253/255, green: 126/255, blue: 20/255, alpha: 1.0)
-    static let green = UIColor(red: 40/255, green: 167/255, blue: 69/255, alpha: 1.0)
+    static let green = UIColor(red: 34/255, green: 168/255, blue: 75/255, alpha: 1.0)
     static let red = UIColor(red: 220/255, green: 53/255, blue: 69/255, alpha: 1.0)
     static let magenta = UIColor(red: 232/255, green: 30/255, blue: 99/255, alpha: 1.0)
 
     static let bgGradientStart = UIColor(red: 243/255, green: 224/255, blue: 255/255, alpha: 1.0).cgColor
     static let bgGradientEnd = UIColor(red: 224/255, green: 247/255, blue: 255/255, alpha: 1.0).cgColor
 
-    static let heroStart = UIColor(red: 0/255, green: 123/255, blue: 255/255, alpha: 0.95).cgColor
-    static let heroEnd = UIColor(red: 111/255, green: 66/255, blue: 193/255, alpha: 0.92).cgColor
+    static let heroStart = UIColor(red: 0/255, green: 123/255, blue: 255/255, alpha: 0.96).cgColor
+    static let heroEnd = UIColor(red: 111/255, green: 66/255, blue: 193/255, alpha: 0.94).cgColor
 
     static let redHeroStart = UIColor(red: 220/255, green: 53/255, blue: 69/255, alpha: 0.96).cgColor
-    static let redHeroEnd = UIColor(red: 232/255, green: 30/255, blue: 99/255, alpha: 0.92).cgColor
+    static let redHeroEnd = UIColor(red: 232/255, green: 30/255, blue: 99/255, alpha: 0.94).cgColor
 
     static let cornerRadius: CGFloat = 18.0
 }
@@ -57,6 +58,96 @@ private final class DiagnosticGradientBackgroundView: UIView {
         gradientLayer.colors = [DiagnosticCSSTheme.bgGradientStart, DiagnosticCSSTheme.bgGradientEnd]
         gradientLayer.startPoint = CGPoint(x: 0.0, y: 0.0)
         gradientLayer.endPoint = CGPoint(x: 1.0, y: 1.0)
+    }
+}
+
+private final class PopupGradientView: UIView {
+    override class var layerClass: AnyClass {
+        return CAGradientLayer.self
+    }
+
+    func applyGradient(colors: [CGColor], startPoint: CGPoint = CGPoint(x: 0, y: 0), endPoint: CGPoint = CGPoint(x: 1, y: 1)) {
+        guard let gradient = self.layer as? CAGradientLayer else { return }
+        gradient.colors = colors
+        gradient.startPoint = startPoint
+        gradient.endPoint = endPoint
+    }
+}
+
+private final class PopupGradientButton: UIControl {
+    override class var layerClass: AnyClass {
+        return CAGradientLayer.self
+    }
+
+    private let iconImageView = UIImageView()
+    private let titleLabel = UILabel()
+    private let contentStack = UIStackView()
+
+    init(title: String, symbolName: String, colors: [CGColor], shadowColor: UIColor) {
+        super.init(frame: .zero)
+        setupButton(title: title, symbolName: symbolName, colors: colors, shadowColor: shadowColor)
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    private func setupButton(title: String, symbolName: String, colors: [CGColor], shadowColor: UIColor) {
+        self.translatesAutoresizingMaskIntoConstraints = false
+        self.layer.cornerRadius = 13
+        self.layer.masksToBounds = false
+        self.layer.borderWidth = 1.2
+        self.layer.borderColor = UIColor.white.withAlphaComponent(0.45).cgColor
+        self.layer.shadowColor = shadowColor.cgColor
+        self.layer.shadowOffset = CGSize(width: 0, height: 4)
+        self.layer.shadowRadius = 8
+        self.layer.shadowOpacity = 0.32
+
+        if let gradient = self.layer as? CAGradientLayer {
+            gradient.colors = colors
+            gradient.startPoint = CGPoint(x: 0, y: 0.5)
+            gradient.endPoint = CGPoint(x: 1, y: 0.5)
+            gradient.cornerRadius = 13
+        }
+
+        let symCfg = UIImage.SymbolConfiguration(pointSize: 13.5, weight: .bold)
+        iconImageView.image = UIImage(systemName: symbolName, withConfiguration: symCfg)
+        iconImageView.tintColor = DiagnosticCSSTheme.white
+        iconImageView.contentMode = .scaleAspectFit
+        iconImageView.isUserInteractionEnabled = false
+
+        titleLabel.text = title
+        titleLabel.font = UIFont.systemFont(ofSize: 14.5, weight: .heavy)
+        titleLabel.textColor = DiagnosticCSSTheme.white
+        titleLabel.numberOfLines = 1
+        titleLabel.adjustsFontSizeToFitWidth = true
+        titleLabel.minimumScaleFactor = 0.82
+        titleLabel.isUserInteractionEnabled = false
+
+        contentStack.addArrangedSubview(iconImageView)
+        contentStack.addArrangedSubview(titleLabel)
+        contentStack.axis = .horizontal
+        contentStack.alignment = .center
+        contentStack.spacing = 6
+        contentStack.translatesAutoresizingMaskIntoConstraints = false
+        contentStack.isUserInteractionEnabled = false
+        addSubview(contentStack)
+
+        NSLayoutConstraint.activate([
+            contentStack.centerXAnchor.constraint(equalTo: centerXAnchor),
+            contentStack.centerYAnchor.constraint(equalTo: centerYAnchor),
+            contentStack.leadingAnchor.constraint(greaterThanOrEqualTo: leadingAnchor, constant: 10),
+            contentStack.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -10)
+        ])
+    }
+
+    override var isHighlighted: Bool {
+        didSet {
+            UIView.animate(withDuration: 0.14) {
+                self.transform = self.isHighlighted ? CGAffineTransform(scaleX: 0.96, y: 0.96) : .identity
+                self.alpha = self.isHighlighted ? 0.88 : 1.0
+            }
+        }
     }
 }
 
@@ -263,11 +354,6 @@ private final class AnisetteStartupAlertViewController: UIViewController
 
     private let dimView = UIView()
     private let cardView = UIView()
-    private let headerView = UIView()
-    private let headerGradientLayer = CAGradientLayer()
-    private let primaryButton = UIButton(type: .system)
-    private let primaryButtonGradientLayer = CAGradientLayer()
-    private let cancelButton = UIButton(type: .system)
 
     init(mode: AlertMode, onPrimaryAction: @escaping () -> Void)
     {
@@ -294,21 +380,14 @@ private final class AnisetteStartupAlertViewController: UIViewController
     {
         super.viewWillAppear(animated)
         cardView.alpha = 0
-        cardView.transform = CGAffineTransform(scaleX: 0.88, y: 0.88).translatedBy(x: 0, y: 12)
+        cardView.transform = CGAffineTransform(scaleX: 0.90, y: 0.90).translatedBy(x: 0, y: 12)
         dimView.alpha = 0
 
-        UIView.animate(withDuration: 0.32, delay: 0, usingSpringWithDamping: 0.80, initialSpringVelocity: 0.6, options: .curveEaseOut) {
+        UIView.animate(withDuration: 0.34, delay: 0, usingSpringWithDamping: 0.82, initialSpringVelocity: 0.55, options: .curveEaseOut) {
             self.dimView.alpha = 1
             self.cardView.alpha = 1
             self.cardView.transform = .identity
         }
-    }
-
-    override func viewDidLayoutSubviews()
-    {
-        super.viewDidLayoutSubviews()
-        headerGradientLayer.frame = headerView.bounds
-        primaryButtonGradientLayer.frame = primaryButton.bounds
     }
 
     private func setupPopupUI()
@@ -316,27 +395,27 @@ private final class AnisetteStartupAlertViewController: UIViewController
         view.backgroundColor = .clear
 
         dimView.translatesAutoresizingMaskIntoConstraints = false
-        dimView.backgroundColor = UIColor.black.withAlphaComponent(0.45)
+        dimView.backgroundColor = UIColor.black.withAlphaComponent(0.48)
         let tapGesture = UITapGestureRecognizer(target: self, action: #selector(handleCancelTapped))
         dimView.addGestureRecognizer(tapGesture)
         view.addSubview(dimView)
 
         cardView.translatesAutoresizingMaskIntoConstraints = false
         cardView.backgroundColor = DiagnosticCSSTheme.white
-        cardView.layer.cornerRadius = 20
+        cardView.layer.cornerRadius = 22
         cardView.layer.masksToBounds = false
-        cardView.layer.borderWidth = 1.2
+        cardView.layer.borderWidth = 1.4
         cardView.layer.borderColor = DiagnosticCSSTheme.border.cgColor
         cardView.layer.shadowColor = UIColor.black.cgColor
-        cardView.layer.shadowOffset = CGSize(width: 0, height: 10)
-        cardView.layer.shadowRadius = 24
-        cardView.layer.shadowOpacity = 0.25
+        cardView.layer.shadowOffset = CGSize(width: 0, height: 12)
+        cardView.layer.shadowRadius = 28
+        cardView.layer.shadowOpacity = 0.28
         view.addSubview(cardView)
 
         let cardClipView = UIView()
         cardClipView.translatesAutoresizingMaskIntoConstraints = false
-        cardClipView.backgroundColor = .clear
-        cardClipView.layer.cornerRadius = 20
+        cardClipView.backgroundColor = DiagnosticCSSTheme.white
+        cardClipView.layer.cornerRadius = 22
         cardClipView.clipsToBounds = true
         cardView.addSubview(cardClipView)
 
@@ -345,50 +424,61 @@ private final class AnisetteStartupAlertViewController: UIViewController
             return false
         }()
 
+        // MARK: - 1. Thanh Tiêu Đề Đầu Bảng (Icon tích xanh + chữ "Lỗi Máy Chủ" ngang hàng)
+        let headerView = PopupGradientView()
         headerView.translatesAutoresizingMaskIntoConstraints = false
-        headerGradientLayer.colors = isAllBlocked
-            ? [DiagnosticCSSTheme.redHeroStart, DiagnosticCSSTheme.redHeroEnd]
-            : [DiagnosticCSSTheme.heroStart, DiagnosticCSSTheme.heroEnd]
-        headerGradientLayer.startPoint = CGPoint(x: 0, y: 0)
-        headerGradientLayer.endPoint = CGPoint(x: 1, y: 1)
-        headerView.layer.insertSublayer(headerGradientLayer, at: 0)
+        headerView.applyGradient(
+            colors: isAllBlocked
+                ? [DiagnosticCSSTheme.redHeroStart, DiagnosticCSSTheme.redHeroEnd]
+                : [DiagnosticCSSTheme.heroStart, DiagnosticCSSTheme.heroEnd],
+            startPoint: CGPoint(x: 0, y: 0),
+            endPoint: CGPoint(x: 1, y: 1)
+        )
         cardClipView.addSubview(headerView)
 
-        let badgeBox = UIView()
-        badgeBox.translatesAutoresizingMaskIntoConstraints = false
-        badgeBox.backgroundColor = UIColor.white.withAlphaComponent(0.22)
-        badgeBox.layer.cornerRadius = 11
-        badgeBox.layer.borderWidth = 1.0
-        badgeBox.layer.borderColor = UIColor.white.withAlphaComponent(0.45).cgColor
+        let headerBottomDivider = UIView()
+        headerBottomDivider.translatesAutoresizingMaskIntoConstraints = false
+        headerBottomDivider.backgroundColor = UIColor.white.withAlphaComponent(0.25)
+        headerView.addSubview(headerBottomDivider)
 
-        let badgeIcon = UIImageView()
-        badgeIcon.translatesAutoresizingMaskIntoConstraints = false
-        let iconCfg = UIImage.SymbolConfiguration(pointSize: 16, weight: .bold)
-        badgeIcon.image = UIImage(
-            systemName: isAllBlocked ? "xmark.shield.fill" : "checkmark.shield.fill",
-            withConfiguration: iconCfg
-        )
-        badgeIcon.tintColor = isAllBlocked
-            ? UIColor(red: 255/255, green: 230/255, blue: 128/255, alpha: 1.0)
-            : UIColor(red: 140/255, green: 255/255, blue: 195/255, alpha: 1.0)
-        badgeBox.addSubview(badgeIcon)
+        let iconCircleView = UIView()
+        iconCircleView.translatesAutoresizingMaskIntoConstraints = false
+        iconCircleView.backgroundColor = DiagnosticCSSTheme.white
+        iconCircleView.layer.cornerRadius = 17
+        iconCircleView.layer.borderWidth = 1.5
+        iconCircleView.layer.borderColor = DiagnosticCSSTheme.green.withAlphaComponent(0.35).cgColor
+        iconCircleView.layer.shadowColor = UIColor.black.cgColor
+        iconCircleView.layer.shadowOffset = CGSize(width: 0, height: 2)
+        iconCircleView.layer.shadowRadius = 4
+        iconCircleView.layer.shadowOpacity = 0.16
 
-        let titleLabel = UILabel()
-        titleLabel.translatesAutoresizingMaskIntoConstraints = false
-        titleLabel.text = isAllBlocked ? "Máy Chủ Anisette Bị Chặn" : "Đã Tìm Thấy Máy Chủ Tốt"
-        titleLabel.font = UIFont.systemFont(ofSize: 17.5, weight: .heavy)
-        titleLabel.textColor = DiagnosticCSSTheme.white
-        titleLabel.numberOfLines = 1
-        titleLabel.adjustsFontSizeToFitWidth = true
-        titleLabel.minimumScaleFactor = 0.82
+        let headerCheckIcon = UIImageView()
+        headerCheckIcon.translatesAutoresizingMaskIntoConstraints = false
+        let iconCfg = UIImage.SymbolConfiguration(pointSize: 18, weight: .bold)
+        headerCheckIcon.image = UIImage(systemName: "checkmark.shield.fill", withConfiguration: iconCfg)
+        headerCheckIcon.tintColor = DiagnosticCSSTheme.green
+        headerCheckIcon.contentMode = .scaleAspectFit
+        iconCircleView.addSubview(headerCheckIcon)
 
-        let headerStack = UIStackView(arrangedSubviews: [badgeBox, titleLabel])
-        headerStack.translatesAutoresizingMaskIntoConstraints = false
-        headerStack.axis = .horizontal
-        headerStack.alignment = .center
-        headerStack.spacing = 10
-        headerView.addSubview(headerStack)
+        let headerTitleLabel = UILabel()
+        headerTitleLabel.translatesAutoresizingMaskIntoConstraints = false
+        headerTitleLabel.text = "Lỗi Máy Chủ"
+        headerTitleLabel.font = UIFont.systemFont(ofSize: 20, weight: .heavy)
+        headerTitleLabel.textColor = DiagnosticCSSTheme.white
+        headerTitleLabel.numberOfLines = 1
+        headerTitleLabel.layer.shadowColor = UIColor.black.cgColor
+        headerTitleLabel.layer.shadowOffset = CGSize(width: 0, height: 1.5)
+        headerTitleLabel.layer.shadowRadius = 3
+        headerTitleLabel.layer.shadowOpacity = 0.25
 
+        let headerTitleStack = UIStackView(arrangedSubviews: [iconCircleView, headerTitleLabel])
+        headerTitleStack.translatesAutoresizingMaskIntoConstraints = false
+        headerTitleStack.axis = .horizontal
+        headerTitleStack.alignment = .center
+        headerTitleStack.spacing = 10
+        headerView.addSubview(headerTitleStack)
+
+        // MARK: - 2. Hộp Trạng Thái & Nội Dung (Canh trái + Cách lề đầu dòng mỗi dòng)
         let failedHost: String = {
             switch mode {
             case .foundWorkingServers(let host, _): return host
@@ -396,112 +486,153 @@ private final class AnisetteStartupAlertViewController: UIViewController
             }
         }()
 
-        let failedBox = makeInfoPillBox(
+        let failedBox = makeStatusRowBox(
             iconName: "xmark.octagon.fill",
-            text: "Đang lỗi: \(failedHost)",
+            badgeTitle: "Đang lỗi:",
+            valueText: failedHost,
             accentColor: DiagnosticCSSTheme.red
         )
 
         var bodyArrangedViews: [UIView] = [failedBox]
 
+        let contentCardBox = UIView()
+        contentCardBox.translatesAutoresizingMaskIntoConstraints = false
+        contentCardBox.backgroundColor = DiagnosticCSSTheme.light
+        contentCardBox.layer.cornerRadius = 14
+        contentCardBox.layer.borderWidth = 1.1
+        contentCardBox.layer.borderColor = DiagnosticCSSTheme.innerBorder.cgColor
+
         let messageLabel = UILabel()
         messageLabel.translatesAutoresizingMaskIntoConstraints = false
         messageLabel.numberOfLines = 0
+        contentCardBox.addSubview(messageLabel)
 
-        let paragraph = NSMutableParagraphStyle()
-        paragraph.lineSpacing = 4.0
-        paragraph.alignment = .center
+        let cancelTitle: String
+        let primaryTitle: String
+        let primaryIcon: String
 
         switch mode
         {
         case .foundWorkingServers(_, let workingServers):
             if let best = workingServers.first {
                 let extraCount = workingServers.count - 1
-                let okTitle = extraCount > 0
-                    ? "Hoạt động tốt: \(best.displayLabel) (+\(extraCount) máy chủ khác)"
-                    : "Hoạt động tốt: \(best.displayLabel) • \(best.latencyMs)ms"
-                let okBox = makeInfoPillBox(
+                let okText = extraCount > 0
+                    ? "\(best.displayLabel) (+\(extraCount) máy chủ khác)"
+                    : "\(best.displayLabel) • \(best.latencyMs)ms"
+
+                let okBox = makeStatusRowBox(
                     iconName: "checkmark.circle.fill",
-                    text: okTitle,
+                    badgeTitle: "Tốt nhất:",
+                    valueText: okText,
                     accentColor: DiagnosticCSSTheme.green
                 )
                 bodyArrangedViews.append(okBox)
 
-                let listSummary = workingServers.prefix(3).map { "• \($0.displayLabel)" }.joined(separator: "\n")
+                var lines: [AlertLineSpec] = [
+                    AlertLineSpec(
+                        text: "Máy chủ Anisette hiện tại của bạn đang gặp sự cố kết nối hoặc tạm thời không phản hồi mã bảo mật.",
+                        isBullet: false,
+                        isBoldHighlight: false
+                    ),
+                    AlertLineSpec(
+                        text: "Hệ thống đã tự động dò quét và tìm thấy máy chủ hoạt động ổn định:",
+                        isBullet: false,
+                        isBoldHighlight: false
+                    )
+                ]
 
-                let msgText = "Máy chủ hiện tại của bạn đang gặp sự cố, nhưng hệ thống đã tự động dò thấy máy chủ hoạt động ổn định:\n\(listSummary)\n\nNhấn \"Đổi ngay\" để chuyển sang máy chủ tốt nhất ngay lập tức!"
-                messageLabel.attributedText = NSAttributedString(
-                    string: msgText,
-                    attributes: [
-                        .font: UIFont.systemFont(ofSize: 13.5, weight: .semibold),
-                        .foregroundColor: DiagnosticCSSTheme.pureBlack,
-                        .paragraphStyle: paragraph
-                    ]
+                for srv in workingServers.prefix(3) {
+                    lines.append(
+                        AlertLineSpec(
+                            text: "• \(srv.displayLabel) (\(srv.latencyMs)ms)",
+                            isBullet: true,
+                            isBoldHighlight: true
+                        )
+                    )
+                }
+
+                lines.append(
+                    AlertLineSpec(
+                        text: "Nhấn nút \"Đổi Ngay\" bên dưới để tự động chuyển sang máy chủ tốt nhất ngay lập tức!",
+                        isBullet: false,
+                        isBoldHighlight: true
+                    )
                 )
+
+                messageLabel.attributedText = buildIndentedLeftAlignedText(lines: lines)
             }
 
-            cancelButton.setTitle("Để sau", for: .normal)
-            primaryButton.setTitle("Đổi ngay", for: .normal)
+            cancelTitle = "Để Sau"
+            primaryTitle = "Đổi Ngay"
+            primaryIcon = "bolt.horizontal.circle.fill"
 
         case .allServersBlocked:
-            let noticeBox = makeInfoPillBox(
+            let noticeBox = makeStatusRowBox(
                 iconName: "wrench.and.screwdriver.fill",
-                text: "Theo dõi giải pháp tại Tab: Sửa lỗi",
+                badgeTitle: "Giải pháp:",
+                valueText: "Theo dõi cập nhật tại Tab Sửa lỗi",
                 accentColor: DiagnosticCSSTheme.orange
             )
             bodyArrangedViews.append(noticeBox)
 
-            let msgText = "Hệ thống đã tự động dò tất cả máy chủ Anisette nhưng hiện tại toàn bộ đều đã bị Apple chặn, tạm thời chưa thể Đăng nhập hoặc Làm mới ứng dụng.\n\nBạn hãy để ý Tab \"Sửa lỗi\" nhé, sẽ có cập nhật thông báo ngay khi có giải pháp mới!"
-            messageLabel.attributedText = NSAttributedString(
-                string: msgText,
-                attributes: [
-                    .font: UIFont.systemFont(ofSize: 13.5, weight: .semibold),
-                    .foregroundColor: DiagnosticCSSTheme.pureBlack,
-                    .paragraphStyle: paragraph
-                ]
-            )
+            let lines: [AlertLineSpec] = [
+                AlertLineSpec(
+                    text: "Hệ thống đã tự động kiểm tra toàn bộ danh sách máy chủ Anisette nhưng tất cả đều đang bị Apple chặn.",
+                    isBullet: false,
+                    isBoldHighlight: false
+                ),
+                AlertLineSpec(
+                    text: "Hiện tại thiết bị tạm thời chưa thể Đăng nhập tài khoản hoặc Làm mới ứng dụng.",
+                    isBullet: false,
+                    isBoldHighlight: false
+                ),
+                AlertLineSpec(
+                    text: "Bạn vui lòng theo dõi tại Tab \"Sửa lỗi\", hệ thống sẽ thông báo ngay khi có máy chủ hoặc giải pháp mới!",
+                    isBullet: false,
+                    isBoldHighlight: true
+                )
+            ]
+            messageLabel.attributedText = buildIndentedLeftAlignedText(lines: lines)
 
-            cancelButton.setTitle("Đã hiểu", for: .normal)
-            primaryButton.setTitle("Mở Tab Sửa lỗi", for: .normal)
+            cancelTitle = "Đóng"
+            primaryTitle = "Mở Sửa Lỗi"
+            primaryIcon = "wrench.and.screwdriver.fill"
         }
 
-        bodyArrangedViews.append(messageLabel)
+        bodyArrangedViews.append(contentCardBox)
 
+        // MARK: - 3. Hàng Nút Bấm ("Để Sau" & "Đổi Ngay" có khung viền và nền nổi khối rõ ràng)
+        let cancelButton = UIButton(type: .system)
         cancelButton.translatesAutoresizingMaskIntoConstraints = false
-        cancelButton.titleLabel?.font = UIFont.systemFont(ofSize: 14, weight: .bold)
-        cancelButton.setTitleColor(DiagnosticCSSTheme.pureBlack.withAlphaComponent(0.75), for: .normal)
-        cancelButton.backgroundColor = DiagnosticCSSTheme.light
-        cancelButton.layer.cornerRadius = 12
-        cancelButton.layer.borderWidth = 1.0
-        cancelButton.layer.borderColor = DiagnosticCSSTheme.innerBorder.cgColor
+        cancelButton.setTitle(cancelTitle, for: .normal)
+        cancelButton.titleLabel?.font = UIFont.systemFont(ofSize: 14.5, weight: .bold)
+        cancelButton.setTitleColor(DiagnosticCSSTheme.slateText, for: .normal)
+        cancelButton.backgroundColor = UIColor(red: 238/255, green: 243/255, blue: 252/255, alpha: 1.0)
+        cancelButton.layer.cornerRadius = 13
+        cancelButton.layer.borderWidth = 1.3
+        cancelButton.layer.borderColor = UIColor(red: 202/255, green: 212/255, blue: 228/255, alpha: 1.0).cgColor
         cancelButton.addTarget(self, action: #selector(handleCancelTapped), for: .touchUpInside)
 
-        primaryButton.translatesAutoresizingMaskIntoConstraints = false
-        primaryButton.titleLabel?.font = UIFont.systemFont(ofSize: 14, weight: .heavy)
-        primaryButton.titleLabel?.adjustsFontSizeToFitWidth = true
-        primaryButton.titleLabel?.minimumScaleFactor = 0.85
-        primaryButton.setTitleColor(DiagnosticCSSTheme.white, for: .normal)
-        primaryButton.layer.cornerRadius = 12
-        primaryButton.layer.masksToBounds = false
-        primaryButton.layer.shadowColor = (isAllBlocked ? DiagnosticCSSTheme.red : DiagnosticCSSTheme.blue).cgColor
-        primaryButton.layer.shadowOffset = CGSize(width: 0, height: 4)
-        primaryButton.layer.shadowRadius = 8
-        primaryButton.layer.shadowOpacity = 0.28
-
-        primaryButtonGradientLayer.colors = isAllBlocked
+        let primaryColors: [CGColor] = isAllBlocked
             ? [DiagnosticCSSTheme.redHeroStart, DiagnosticCSSTheme.redHeroEnd]
-            : [DiagnosticCSSTheme.heroStart, DiagnosticCSSTheme.heroEnd]
-        primaryButtonGradientLayer.startPoint = CGPoint(x: 0, y: 0.5)
-        primaryButtonGradientLayer.endPoint = CGPoint(x: 1, y: 0.5)
-        primaryButtonGradientLayer.cornerRadius = 12
-        primaryButton.layer.insertSublayer(primaryButtonGradientLayer, at: 0)
+            : [
+                UIColor(red: 0/255, green: 122/255, blue: 255/255, alpha: 1.0).cgColor,
+                UIColor(red: 94/255, green: 62/255, blue: 208/255, alpha: 1.0).cgColor
+            ]
+
+        let primaryButton = PopupGradientButton(
+            title: primaryTitle,
+            symbolName: primaryIcon,
+            colors: primaryColors,
+            shadowColor: isAllBlocked ? DiagnosticCSSTheme.red : DiagnosticCSSTheme.blue
+        )
         primaryButton.addTarget(self, action: #selector(handleConfirmTapped), for: .touchUpInside)
 
         let buttonStack = UIStackView(arrangedSubviews: [cancelButton, primaryButton])
         buttonStack.translatesAutoresizingMaskIntoConstraints = false
         buttonStack.axis = .horizontal
         buttonStack.distribution = .fillEqually
-        buttonStack.spacing = 10
+        buttonStack.spacing = 11
         bodyArrangedViews.append(buttonStack)
 
         let bodyStack = UIStackView(arrangedSubviews: bodyArrangedViews)
@@ -510,7 +641,7 @@ private final class AnisetteStartupAlertViewController: UIViewController
         bodyStack.spacing = 11
         cardClipView.addSubview(bodyStack)
 
-        let preferredWidth = cardView.widthAnchor.constraint(equalToConstant: 348)
+        let preferredWidth = cardView.widthAnchor.constraint(equalToConstant: 352)
         preferredWidth.priority = .defaultHigh
 
         NSLayoutConstraint.activate([
@@ -521,8 +652,8 @@ private final class AnisetteStartupAlertViewController: UIViewController
 
             cardView.centerXAnchor.constraint(equalTo: view.centerXAnchor),
             cardView.centerYAnchor.constraint(equalTo: view.centerYAnchor),
-            cardView.leadingAnchor.constraint(greaterThanOrEqualTo: view.leadingAnchor, constant: 20),
-            cardView.trailingAnchor.constraint(lessThanOrEqualTo: view.trailingAnchor, constant: -20),
+            cardView.leadingAnchor.constraint(greaterThanOrEqualTo: view.leadingAnchor, constant: 18),
+            cardView.trailingAnchor.constraint(lessThanOrEqualTo: view.trailingAnchor, constant: -18),
             preferredWidth,
 
             cardClipView.topAnchor.constraint(equalTo: cardView.topAnchor),
@@ -534,59 +665,134 @@ private final class AnisetteStartupAlertViewController: UIViewController
             headerView.leadingAnchor.constraint(equalTo: cardClipView.leadingAnchor),
             headerView.trailingAnchor.constraint(equalTo: cardClipView.trailingAnchor),
 
-            badgeBox.widthAnchor.constraint(equalToConstant: 32),
-            badgeBox.heightAnchor.constraint(equalToConstant: 32),
+            headerBottomDivider.leadingAnchor.constraint(equalTo: headerView.leadingAnchor),
+            headerBottomDivider.trailingAnchor.constraint(equalTo: headerView.trailingAnchor),
+            headerBottomDivider.bottomAnchor.constraint(equalTo: headerView.bottomAnchor),
+            headerBottomDivider.heightAnchor.constraint(equalToConstant: 1),
 
-            badgeIcon.centerXAnchor.constraint(equalTo: badgeBox.centerXAnchor),
-            badgeIcon.centerYAnchor.constraint(equalTo: badgeBox.centerYAnchor),
+            iconCircleView.widthAnchor.constraint(equalToConstant: 34),
+            iconCircleView.heightAnchor.constraint(equalToConstant: 34),
 
-            headerStack.topAnchor.constraint(equalTo: headerView.topAnchor, constant: 15),
-            headerStack.bottomAnchor.constraint(equalTo: headerView.bottomAnchor, constant: -15),
-            headerStack.centerXAnchor.constraint(equalTo: headerView.centerXAnchor),
-            headerStack.leadingAnchor.constraint(greaterThanOrEqualTo: headerView.leadingAnchor, constant: 16),
-            headerStack.trailingAnchor.constraint(lessThanOrEqualTo: headerView.trailingAnchor, constant: -16),
+            headerCheckIcon.centerXAnchor.constraint(equalTo: iconCircleView.centerXAnchor),
+            headerCheckIcon.centerYAnchor.constraint(equalTo: iconCircleView.centerYAnchor),
 
-            bodyStack.topAnchor.constraint(equalTo: headerView.bottomAnchor, constant: 15),
+            headerTitleStack.topAnchor.constraint(equalTo: headerView.topAnchor, constant: 15),
+            headerTitleStack.bottomAnchor.constraint(equalTo: headerView.bottomAnchor, constant: -15),
+            headerTitleStack.centerXAnchor.constraint(equalTo: headerView.centerXAnchor),
+            headerTitleStack.leadingAnchor.constraint(greaterThanOrEqualTo: headerView.leadingAnchor, constant: 16),
+            headerTitleStack.trailingAnchor.constraint(lessThanOrEqualTo: headerView.trailingAnchor, constant: -16),
+
+            messageLabel.topAnchor.constraint(equalTo: contentCardBox.topAnchor, constant: 12),
+            messageLabel.bottomAnchor.constraint(equalTo: contentCardBox.bottomAnchor, constant: -12),
+            messageLabel.leadingAnchor.constraint(equalTo: contentCardBox.leadingAnchor, constant: 13),
+            messageLabel.trailingAnchor.constraint(equalTo: contentCardBox.trailingAnchor, constant: -13),
+
+            bodyStack.topAnchor.constraint(equalTo: headerView.bottomAnchor, constant: 14),
             bodyStack.leadingAnchor.constraint(equalTo: cardClipView.leadingAnchor, constant: 16),
             bodyStack.trailingAnchor.constraint(equalTo: cardClipView.trailingAnchor, constant: -16),
             bodyStack.bottomAnchor.constraint(equalTo: cardClipView.bottomAnchor, constant: -16),
 
-            buttonStack.heightAnchor.constraint(equalToConstant: 44)
+            buttonStack.heightAnchor.constraint(equalToConstant: 46)
         ])
     }
 
-    private func makeInfoPillBox(iconName: String, text: String, accentColor: UIColor) -> UIView
+    private struct AlertLineSpec {
+        let text: String
+        let isBullet: Bool
+        let isBoldHighlight: Bool
+    }
+
+    private func buildIndentedLeftAlignedText(lines: [AlertLineSpec]) -> NSAttributedString
+    {
+        let result = NSMutableAttributedString()
+
+        for (index, item) in lines.enumerated() {
+            let style = NSMutableParagraphStyle()
+            style.alignment = .left
+            style.lineSpacing = 3.5
+
+            if item.isBullet {
+                // Dòng danh sách máy chủ: cách đầu dòng sâu hơn và giữ thẳng hàng khi xuống dòng
+                style.firstLineHeadIndent = 16.0
+                style.headIndent = 26.0
+                style.paragraphSpacing = 4.0
+            } else {
+                // Dòng văn bản thường: mỗi đoạn đều thụt đầu dòng 1 khoảng và canh lề trái
+                style.firstLineHeadIndent = 12.0
+                style.headIndent = 0.0
+                style.paragraphSpacing = 7.0
+            }
+
+            let font: UIFont = item.isBoldHighlight
+                ? UIFont.systemFont(ofSize: 13.5, weight: .bold)
+                : UIFont.systemFont(ofSize: 13.5, weight: .medium)
+
+            let textColor: UIColor = item.isBullet
+                ? DiagnosticCSSTheme.blue
+                : DiagnosticCSSTheme.slateText
+
+            let suffix = (index < lines.count - 1) ? "\n" : ""
+            let chunk = NSAttributedString(
+                string: item.text + suffix,
+                attributes: [
+                    .font: font,
+                    .foregroundColor: textColor,
+                    .paragraphStyle: style
+                ]
+            )
+            result.append(chunk)
+        }
+
+        return result
+    }
+
+    private func makeStatusRowBox(iconName: String, badgeTitle: String, valueText: String, accentColor: UIColor) -> UIView
     {
         let box = UIView()
         box.translatesAutoresizingMaskIntoConstraints = false
         box.backgroundColor = accentColor.withAlphaComponent(0.09)
         box.layer.cornerRadius = 12
-        box.layer.borderWidth = 1.0
-        box.layer.borderColor = accentColor.withAlphaComponent(0.30).cgColor
+        box.layer.borderWidth = 1.1
+        box.layer.borderColor = accentColor.withAlphaComponent(0.32).cgColor
 
         let icon = UIImageView()
         icon.translatesAutoresizingMaskIntoConstraints = false
-        let cfg = UIImage.SymbolConfiguration(pointSize: 13.5, weight: .bold)
+        let cfg = UIImage.SymbolConfiguration(pointSize: 14.5, weight: .bold)
         icon.image = UIImage(systemName: iconName, withConfiguration: cfg)
         icon.tintColor = accentColor
+        icon.contentMode = .scaleAspectFit
 
         let label = UILabel()
         label.translatesAutoresizingMaskIntoConstraints = false
-        label.text = text
-        label.font = UIFont.systemFont(ofSize: 12.5, weight: .bold)
-        label.textColor = accentColor
         label.numberOfLines = 2
         label.lineBreakMode = .byTruncatingMiddle
+
+        let attr = NSMutableAttributedString(
+            string: "\(badgeTitle) ",
+            attributes: [
+                .font: UIFont.systemFont(ofSize: 12.5, weight: .heavy),
+                .foregroundColor: accentColor
+            ]
+        )
+        attr.append(NSAttributedString(
+            string: valueText,
+            attributes: [
+                .font: UIFont.systemFont(ofSize: 12.5, weight: .bold),
+                .foregroundColor: DiagnosticCSSTheme.slateText
+            ]
+        ))
+        label.attributedText = attr
 
         box.addSubview(icon)
         box.addSubview(label)
 
         NSLayoutConstraint.activate([
-            box.heightAnchor.constraint(greaterThanOrEqualToConstant: 36),
+            box.heightAnchor.constraint(greaterThanOrEqualToConstant: 38),
 
             icon.leadingAnchor.constraint(equalTo: box.leadingAnchor, constant: 11),
             icon.centerYAnchor.constraint(equalTo: box.centerYAnchor),
             icon.widthAnchor.constraint(equalToConstant: 18),
+            icon.heightAnchor.constraint(equalToConstant: 18),
 
             label.topAnchor.constraint(equalTo: box.topAnchor, constant: 8),
             label.bottomAnchor.constraint(equalTo: box.bottomAnchor, constant: -8),
@@ -838,8 +1044,8 @@ private extension TabBarController
         banner.translatesAutoresizingMaskIntoConstraints = false
         banner.backgroundColor = DiagnosticCSSTheme.white
         banner.layer.cornerRadius = 16
-        banner.layer.borderWidth = 1.2
-        banner.layer.borderColor = DiagnosticCSSTheme.green.withAlphaComponent(0.45).cgColor
+        banner.layer.borderWidth = 1.3
+        banner.layer.borderColor = DiagnosticCSSTheme.green.withAlphaComponent(0.48).cgColor
         banner.layer.shadowColor = UIColor.black.cgColor
         banner.layer.shadowOffset = CGSize(width: 0, height: 6)
         banner.layer.shadowRadius = 14

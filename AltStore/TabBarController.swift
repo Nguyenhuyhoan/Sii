@@ -312,7 +312,7 @@ private enum AnisetteSmartScanner {
                 let serverName = item.name
                 let serverAddress = item.address
                 group.addTask {
-                    let result = await AnisetteSmartScanner.probeServer(name: serverName, address: serverAddress, timeout: 6.0)
+                    let result = await AnisetteSmartScanner.probeServer(name: serverName, address: serverAddress, timeout: 4.0)
                     if case .healthy(let okServer) = result {
                         return okServer
                     }
@@ -1122,7 +1122,7 @@ private extension TabBarController
     func checkAnisetteSilentlyOnLaunch()
     {
         Task { @MainActor [weak self] in
-            try? await Task.sleep(nanoseconds: 1_500_000_000)
+            try? await Task.sleep(nanoseconds: 500_000_000)
             guard let self else { return }
 
             let defaults = UserDefaults.standard
@@ -1136,7 +1136,7 @@ private extension TabBarController
             let initialProbe = await AnisetteSmartScanner.probeServer(
                 name: currentHost,
                 address: currentURLString,
-                timeout: 7.5
+                timeout: 4.0
             )
 
             switch initialProbe

@@ -529,8 +529,8 @@ final class SystemDiagnosticEngine
     }
 
     private struct PreparedAnisetteRequestConfig {
-        let identifier: String
-        let headers: [String: String]
+        let identifier: UUID
+        let headers: AnisetteRequestHeaders
     }
 
     private enum SingleServerCheckOutcome: Sendable {
@@ -1747,7 +1747,6 @@ private func makeHealthyServerActionButton(
     let titleLine = "\(prefixTitle): \(server.name) • \(server.pingMs)ms\(badgeSuffix)"
     let subLine = server.address
 
-    // Đồng bộ nền xanh dương & chữ trắng giống hệt nút hành động chính của bảng thông báo
     let bgColor = DiagnosticCSSTheme.blue
     let fgColor = DiagnosticCSSTheme.white
 
@@ -1847,7 +1846,6 @@ private final class SystemDiagnosticStartupPopupViewController: UIViewController
         cardView.layer.borderColor = UIColor.white.withAlphaComponent(0.88).cgColor
         view.addSubview(cardView)
 
-        // Header dùng DiagnosticHeroGradientView (layer gốc là CAGradientLayer -> không bao giờ che mất tiêu đề)
         let headerBox = DiagnosticHeroGradientView()
         headerBox.translatesAutoresizingMaskIntoConstraints = false
 
@@ -1908,7 +1906,6 @@ private final class SystemDiagnosticStartupPopupViewController: UIViewController
         bodyStack.spacing = 10
         scroll.addSubview(bodyStack)
 
-        // Chỉ hiển thị duy nhất khung kiểm tra Máy chủ Anisette
         if let anisetteCard = makeAnisetteScanHighlightView() {
             bodyStack.addArrangedSubview(anisetteCard)
         }
@@ -2038,7 +2035,6 @@ private final class SystemDiagnosticStartupPopupViewController: UIViewController
             return nil
 
         case .currentFailedFoundAlternatives(let failedName, _, let healthyList, let scannedCount):
-            // Đảm bảo sắp xếp máy chủ theo ping thấp nhất lên đầu
             let sortedHealthy = healthyList.sorted { $0.pingMs < $1.pingMs }
             self.healthyServersList = sortedHealthy
 
@@ -2182,7 +2178,6 @@ private final class SystemDiagnosticStartupPopupViewController: UIViewController
         self.dismiss(animated: true)
     }
 
-    /// Nút "Đổi Máy Chủ": Tự động chọn ngay máy chủ tốt có ping thấp nhất
     @objc private func handlePrimaryActionTapped(_ sender: UIButton)
     {
         if let lowestPingServer = healthyServersList.min(by: { $0.pingMs < $1.pingMs }) {

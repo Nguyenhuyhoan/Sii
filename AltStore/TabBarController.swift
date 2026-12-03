@@ -1,5 +1,4 @@
 
-
 //  AltStore/TabBarController.swift
 //  TabBarController.swift
 //  AltStore
@@ -9,7 +8,7 @@
 import CoreData
 import Darwin
 import Minimuxer
-import SideSign
+@preconcurrency import SideSign
 
 extension Notification.Name {
     static let anisetteActiveServerDidChange = Notification.Name("SideStore.AnisetteActiveServerDidChange")
@@ -1052,9 +1051,9 @@ final class SystemDiagnosticEngine
     /// Tải mã bảo mật Anisette có giới hạn thời gian cứng (tránh bị treo bởi máy chủ chết nửa vời)
     private nonisolated static func fetchAnisetteFast(
         url: URL,
-        identifier: String,
+        identifier: UUID,
         existingBlob: Data?,
-        headers: [String: String],
+        headers: AnisetteRequestHeaders,
         timeout: TimeInterval = 3.2
     ) async throws -> (data: ALTAnisetteData, newBlob: Data?, anisetteMs: Int) {
         let t0 = Date()
@@ -1111,9 +1110,9 @@ final class SystemDiagnosticEngine
     /// Kiểm tra nhanh 1 máy chủ (hỗ trợ chạy song song nhiều máy chủ cùng lúc mà không bị nghẽn MainActor)
     private nonisolated static func evaluateSingleAnisetteServerFast(
         url: URL,
-        identifier: String,
+        identifier: UUID,
         existingBlob: Data?,
-        headers: [String: String],
+        headers: AnisetteRequestHeaders,
         authContext: AppleAuthDiagnosticContext?,
         knownPortalTarget: PortalTargetPair?,
         allowDeviceAutoRegisterOn8220: Bool,
@@ -2330,7 +2329,7 @@ private final class DiagnosticPrimaryGradientButton: UIButton {
         self.layer.shadowOffset = CGSize(width: 0, height: 5)
         self.layer.shadowRadius = 12
         self.layer.shadowOpacity = 0.32
-        self.exclusiveTouch = true
+        self.isExclusiveTouch = true
     }
 
     override var isHighlighted: Bool {

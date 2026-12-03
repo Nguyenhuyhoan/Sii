@@ -528,11 +528,6 @@ final class SystemDiagnosticEngine
         let candidates: [InstalledAppCandidate]
     }
 
-    private struct PreparedAnisetteRequestConfig {
-        let identifier: UUID
-        let headers: AnisetteRequestHeaders
-    }
-
     private enum SingleServerCheckOutcome: Sendable {
         case healthy(pingMs: Int, totalMs: Int, testedAppName: String)
         case aliveButNoAppleAccount(pingMs: Int)
@@ -542,7 +537,7 @@ final class SystemDiagnosticEngine
     }
 
     private var activeScanAuthContext: PreparedAppleAuthContext?
-    private var activeScanRequestConfig: PreparedAnisetteRequestConfig?
+    private var activeAnisetteFetcher: (@MainActor (URL) async throws -> ALTAnisetteData)?
 
     private init() {}
 
@@ -1155,7 +1150,7 @@ final class SystemDiagnosticEngine
         guard !Task.isCancelled else {
             return .deadServer(detail: "Đã dừng kiểm tra")
         }
-        guard let reqConfig = activeScanRequestConfig else {
+        guard let fetcher = activeAnisetteFetcher else {
             return .deadServer(detail: "Thiếu cấu hình kiểm tra")
         }
 
@@ -1166,27 +1161,7 @@ final class SystemDiagnosticEngine
         do {
             anisetteData = try await withSerializedAnisetteFetch {
                 try await self.runMainActorWithTimeout(seconds: anisetteTimeout) {
-                    SideSign.AnisetteDataManager.shared.clearCache()
-                    let existingBlob = AnisetteConfigManager.shared.anisetteAdiBlob.flatMap { Data(base64Encoded: $0) }
-                    let (fetchedData, newAdiBlob) = try await SideSign.AnisetteDataManager.shared.fetchAnisetteDataWithFailover(
-                        servers: [url],
-                        startIndex: 0,
-                        identifier: reqConfig.identifier,
-                        existingAdiBlob: existingBlob,
-                        headers: reqConfig.headers,
-                        onError: { error in
-                            if let anisetteError = error as? SideSign.AnisetteError,
-                               case .outdatedV1Server = anisetteError {
-                                return true
-                            }
-                            return false
-                        },
-                        onSuccess: { _ in }
-                    )
-                    if let freshBlob = newAdiBlob {
-                        AnisetteConfigManager.shared.anisetteAdiBlob = freshBlob.base64EncodedString()
-                    }
-                    return fetchedData
+                    try await fetcher(url)
                 }
             }
         } catch is CancellationError {
@@ -1286,10 +1261,32 @@ final class SystemDiagnosticEngine
             )
         }()
 
-        activeScanRequestConfig = PreparedAnisetteRequestConfig(identifier: identifier, headers: headers)
+        activeAnisetteFetcher = { @MainActor url in
+            SideSign.AnisetteDataManager.shared.clearCache()
+            let existingBlob = AnisetteConfigManager.shared.anisetteAdiBlob.flatMap { Data(base64Encoded: $0) }
+            let (fetchedData, newAdiBlob) = try await SideSign.AnisetteDataManager.shared.fetchAnisetteDataWithFailover(
+                servers: [url],
+                startIndex: 0,
+                identifier: identifier,
+                existingAdiBlob: existingBlob,
+                headers: headers,
+                onError: { error in
+                    if let anisetteError = error as? SideSign.AnisetteError,
+                       case .outdatedV1Server = anisetteError {
+                        return true
+                    }
+                    return false
+                },
+                onSuccess: { _ in }
+            )
+            if let freshBlob = newAdiBlob {
+                AnisetteConfigManager.shared.anisetteAdiBlob = freshBlob.base64EncodedString()
+            }
+            return fetchedData
+        }
         activeScanAuthContext = appleAuthContext
         defer {
-            activeScanRequestConfig = nil
+            activeAnisetteFetcher = nil
             activeScanAuthContext = nil
         }
 

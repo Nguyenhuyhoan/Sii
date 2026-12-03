@@ -1053,7 +1053,7 @@ final class SystemDiagnosticEngine
         url: URL,
         identifier: UUID,
         existingBlob: Data?,
-        headers: AnisetteRequestHeaders,
+        headers: [String: String],
         timeout: TimeInterval = 3.2
     ) async throws -> (data: ALTAnisetteData, newBlob: Data?, anisetteMs: Int) {
         let t0 = Date()
@@ -1112,7 +1112,7 @@ final class SystemDiagnosticEngine
         url: URL,
         identifier: UUID,
         existingBlob: Data?,
-        headers: AnisetteRequestHeaders,
+        headers: [String: String],
         authContext: AppleAuthDiagnosticContext?,
         knownPortalTarget: PortalTargetPair?,
         allowDeviceAutoRegisterOn8220: Bool,

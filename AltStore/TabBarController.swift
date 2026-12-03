@@ -187,23 +187,50 @@ private struct AnisetteRawPayload: Sendable {
         self.deviceDescription = deviceDescription
     }
 
-    init(from anisetteData: ALTAnisetteData) {
-        let isoFormatter = ISO8601DateFormatter()
-        isoFormatter.formatOptions = [.withInternetDateTime]
-        isoFormatter.timeZone = TimeZone(secondsFromGMT: 0)
+    static func extractClientTimeAndDate(from anisetteData: ALTAnisetteData) -> (clientTime: String, date: Date?) {
+        let isoBasic = ISO8601DateFormatter()
+        isoBasic.formatOptions = [.withInternetDateTime]
+        isoBasic.timeZone = TimeZone(secondsFromGMT: 0)
 
-        let resolvedTZ = anisetteData.timeZone.abbreviation(for: anisetteData.date)
-            ?? anisetteData.timeZone.identifier
+        let isoFrac = ISO8601DateFormatter()
+        isoFrac.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        isoFrac.timeZone = TimeZone(secondsFromGMT: 0)
+
+        for child in Mirror(reflecting: anisetteData).children {
+            let label = (child.label ?? "").lowercased()
+            if label.contains("zone") { continue }
+            if label.contains("date") || label.contains("time") {
+                if let d = child.value as? Date {
+                    return (isoBasic.string(from: d), d)
+                }
+                if let s = child.value as? String {
+                    let trimmed = s.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !trimmed.isEmpty {
+                        let parsed = isoFrac.date(from: trimmed) ?? isoBasic.date(from: trimmed)
+                        return (trimmed, parsed)
+                    }
+                }
+            }
+        }
+
+        return (isoBasic.string(from: Date()), nil)
+    }
+
+    init(from anisetteData: ALTAnisetteData) {
+        let resolvedTZ = anisetteData.timeZone.trimmingCharacters(in: .whitespacesAndNewlines)
+        let resolvedLocale = anisetteData.locale.trimmingCharacters(in: .whitespacesAndNewlines)
+        let resolvedRouting = UInt64(anisetteData.routingInfo.trimmingCharacters(in: .whitespacesAndNewlines)) ?? 17106176
+        let extractedTime = Self.extractClientTimeAndDate(from: anisetteData)
 
         self.md = anisetteData.oneTimePassword
         self.mdm = anisetteData.machineID
         self.machineID = anisetteData.machineID
         self.localUserID = anisetteData.localUserID
         self.deviceUniqueIdentifier = anisetteData.deviceUniqueIdentifier
-        self.routingInfo = anisetteData.routingInfo
-        self.clientTime = isoFormatter.string(from: anisetteData.date)
+        self.routingInfo = resolvedRouting
+        self.clientTime = extractedTime.clientTime
         self.timeZone = resolvedTZ.isEmpty ? "GMT" : resolvedTZ
-        self.locale = anisetteData.locale.identifier.isEmpty ? "en_US" : anisetteData.locale.identifier
+        self.locale = resolvedLocale.isEmpty ? "en_US" : resolvedLocale
         self.deviceDescription = anisetteData.deviceDescription
     }
 }
@@ -251,8 +278,6 @@ private struct AnisetteProbeCandidate: Sendable {
     }
 }
 
-/// Actor cô lập tuần tự khi gọi `AnisetteProvider.fetch()` thực tế của SideStore,
-/// đảm bảo không bao giờ xung đột `UserDefaults` hoặc cache `AnisetteDataManager` giữa các tác vụ.
 private actor AnisetteProviderProbeActor {
     static let shared = AnisetteProviderProbeActor()
 
@@ -283,10 +308,6 @@ private actor AnisetteProviderProbeActor {
         }
     }
 
-    /// Gọi trực tiếp `AnisetteProvider.fetch()` của SideStore 2 lần liên tiếp (giống hệt luồng Làm mới thật):
-    /// - Bắt sống 100% lỗi `provision.adi.ADIException: not provisioned (-45061)` và lỗi hỏng `/v3/get_headers`.
-    /// - Bắt sống máy chủ dính Cache OTP (trả trùng `oneTimePassword`) và cụm Load Balancer nhảy `machineID` hỗn loạn.
-    /// - Tự động khôi phục nguyên trạng cấu hình URL gốc trong `defer`.
     func fetchVerifiedPayloadViaSideStore(
         serverURLString: String,
         timeoutPerCall: TimeInterval = 5.5
@@ -296,7 +317,6 @@ private actor AnisetteProviderProbeActor {
             return .failed(reason: "URL không hợp lệ")
         }
 
-        // Tuyệt đối không chạm vào UserDefaults nếu AppManager đang chạy cài đặt / làm mới ứng dụng
         if AppManager.shared.isActivelyManagingAnyApp {
             return .failed(reason: "Hệ thống đang bận xử lý ứng dụng")
         }
@@ -325,7 +345,6 @@ private actor AnisetteProviderProbeActor {
             let md1 = data1.oneTimePassword.trimmingCharacters(in: .whitespacesAndNewlines)
             let mdm1 = data1.machineID.trimmingCharacters(in: .whitespacesAndNewlines)
 
-            // Kiểm tra độ dài chuẩn nhị phân của Apple ADI: MD = 28 bytes, MD-M = 60 bytes
             guard let mdBytes1 = Data(base64Encoded: md1), mdBytes1.count == 28,
                   let mdmBytes1 = Data(base64Encoded: mdm1), mdmBytes1.count == 60 else {
                 result = .failed(reason: "Mã MD/MD-M sai cấu trúc byte chuẩn của Apple")
@@ -333,7 +352,6 @@ private actor AnisetteProviderProbeActor {
                 return result
             }
 
-            // Nghỉ ngắn 220ms rồi gọi lần 2 để kiểm tra OTP sinh mới & độ ổn định của Worker
             try? await Task.sleep(nanoseconds: 220_000_000)
             AnisetteDataManager.shared.clearCache()
 
@@ -348,22 +366,20 @@ private actor AnisetteProviderProbeActor {
                 return result
             }
 
-            // Loại bỏ máy chủ đóng băng / dính Cache OTP (như ani3server.fly.dev trả trùng MD)
             if md1 == md2 {
                 result = .provisioningFailed(code: nil, reason: "Máy chủ bị kẹt Cache OTP (trả trùng mã X-Apple-I-MD)")
                 await restoreSnapshot(snapshot)
                 return result
             }
 
-            // Loại bỏ Load Balancer nhảy sang máy con khác làm đứt phiên giữa chừng khi Làm mới
             if mdm1 != mdm2 {
                 result = .failed(reason: "Máy chủ đổi MachineID liên tục không ổn định")
                 await restoreSnapshot(snapshot)
                 return result
             }
 
-            // Kiểm tra độ lệch đồng hồ của máy chủ Anisette (quá ±90 giây Apple sẽ từ chối khi ký chứng chỉ)
-            if abs(data2.date.timeIntervalSinceNow) > 90 {
+            if let serverDate = AnisetteRawPayload.extractClientTimeAndDate(from: data2).date,
+               abs(serverDate.timeIntervalSinceNow) > 90 {
                 result = .provisioningFailed(code: nil, reason: "Đồng hồ máy chủ Anisette bị lệch quá giới hạn cho phép")
                 await restoreSnapshot(snapshot)
                 return result
@@ -433,7 +449,6 @@ private enum AnisetteSmartScanner {
         case inconclusive
     }
 
-    /// Đọc đúng 100% thứ tự ưu tiên URL mà `AnisetteManager` / `AnisetteProvider` sử dụng khi Làm mới
     @MainActor
     static var currentConfiguredURL: String {
         let defaults = UserDefaults.standard
@@ -483,9 +498,6 @@ private enum AnisetteSmartScanner {
         AnisetteDataManager.shared.clearCache()
     }
 
-    /// TẦNG SƠ LOẠI NHANH (Chạy song song):
-    /// Kiểm tra máy chủ có phản hồi mạng không, có mở cổng `/v3` không, có văng lỗi `-45061` ngay từ đầu không.
-    /// Không chạm vào Apple và không chạm vào `UserDefaults`.
     nonisolated static func quickPreflightCheck(
         name: String,
         address: String,
@@ -503,7 +515,6 @@ private enum AnisetteSmartScanner {
         let session = URLSession(configuration: config)
         defer { session.finishTasksAndInvalidate() }
 
-        // Kiểm tra song song cổng gốc V1 (`/`) và cổng thông tin V3 (`/v3/client_info`)
         let v3Base = trimmed.hasSuffix("/v3") ? trimmed : "\(trimmed)/v3"
         let v3InfoURL = URL(string: "\(v3Base)/client_info")
 
@@ -568,7 +579,6 @@ private enum AnisetteSmartScanner {
             }
         }
 
-        // Nếu cả cổng V1 lẫn cổng V3 đều không phản hồi HTTP 200 -> Máy chủ chết
         guard rootStatusOK || isV3Open else {
             return .unhealthy(reason: "Máy chủ không phản hồi")
         }
@@ -593,7 +603,6 @@ private enum AnisetteSmartScanner {
             let mdm = pickString(["X-Apple-I-MD-M", "machineID"])
             let clientInfo = pickString(["X-MMe-Client-Info", "deviceDescription"])
 
-            // Nếu là máy chủ thuần V1 (không mở V3) thì bắt buộc JSON V1 phải có MD=28B & MD-M=60B chuẩn
             if !isV3Open {
                 guard let mdB = Data(base64Encoded: md), mdB.count == 28,
                       let mdmB = Data(base64Encoded: mdm), mdmB.count == 60 else {
@@ -617,8 +626,6 @@ private enum AnisetteSmartScanner {
                     return 17106176
                 }()
 
-                let isoFormatter = ISO8601DateFormatter()
-                isoFormatter.formatOptions = [.withInternetDateTime]
                 let clientTime = pickString(["X-Apple-I-Client-Time", "date"])
                 let timeZone = pickString(["X-Apple-I-TimeZone", "timeZone"])
                 let locale = pickString(["X-Apple-Locale", "locale"])
@@ -657,10 +664,6 @@ private enum AnisetteSmartScanner {
         )
     }
 
-    /// XÁC THỰC BẰNG PHIÊN ĐĂNG NHẬP THẬT ĐÃ CÀI TRONG SIDESTORE (`adsid` + `xcodeToken`)
-    /// Gửi yêu cầu đọc danh sách Team (`listTeams.action`) lên đúng cổng Developer Portal `QH65B2` của Apple
-    /// mà bước `.verifyCertificate` sử dụng khi Làm mới ứng dụng.
-    /// - Chỉ đọc (`listTeams`), dùng `X-Apple-GS-Token` có sẵn -> TUYỆT ĐỐI KHÔNG BAO GIỜ nhảy thông báo 2FA!
     private nonisolated static func verifyWithAppleDeveloperPortalSession(
         payload: AnisetteRawPayload,
         adsid: String,
@@ -741,12 +744,9 @@ private enum AnisetteSmartScanner {
             }()
 
             if resultCode == 0 {
-                // Apple Developer Portal gật đầu cấp danh sách Team cho chính tài khoản đang cài!
                 return .acceptedByDeveloperPortal(appleLatencyMs: portalMs)
             }
 
-            // Mã 1100 nghĩa là xcodeToken lưu trong Keychain đã hết hạn theo chu kỳ (sẽ được AuthManager tự cấp mới khi Refresh),
-            // trả về nil để chuyển sang xác thực tiếp tại cổng GSA bằng email Apple ID đang cài.
             if resultCode == 1100 {
                 return nil
             }
@@ -763,10 +763,6 @@ private enum AnisetteSmartScanner {
         }
     }
 
-    /// XÁC THỰC VỚI CỔNG GRANDSLAM CỦA APPLE (`gsa.apple.com/grandslam/GsService2`):
-    /// - Nếu SideStore đã đăng nhập: Dùng chính `AuthManager.shared.currentAppleID` đã cài và BẮT BUỘC `ec == 0`
-    ///   (có trả về muối `s` và khóa `B` thật của tài khoản đó). Chỉ dùng bước `init` nên KHÔNG BAO GIỜ nổ 2FA!
-    /// - Nếu chưa đăng nhập: Dùng email kiểm tra và chỉ chấp nhận đúng `ec == 0`, `-20101` hoặc `-22406`.
     private nonisolated static func verifyPayloadWithAppleGSA(
         _ payload: AnisetteRawPayload,
         installedAppleID: String?,
@@ -809,9 +805,7 @@ private enum AnisetteSmartScanner {
             : "healthcheck-\(UUID().uuidString.prefix(8).lowercased())@icloud.com"
 
         let requestDict: [String: Any] = [
-            "Header": [
-                "Version": "1.0.1"
-            ],
+            "Header": ["Version": "1.0.1"],
             "Request": [
                 "A2k": ephemeralA,
                 "cpd": cpd,
@@ -889,7 +883,6 @@ private enum AnisetteSmartScanner {
             let em = (statusDict?["em"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
 
             if ec == 0 {
-                // Khi dùng tài khoản thật đã cài, Apple bắt buộc phải trả về khóa công khai B và muối s
                 if hasRealInstalledEmail {
                     guard let sData = respDict["s"] as? Data, !sData.isEmpty,
                           let bData = respDict["B"] as? Data, !bData.isEmpty else {
@@ -899,12 +892,10 @@ private enum AnisetteSmartScanner {
                 return .acceptedByGSA(appleLatencyMs: appleMs, usedInstalledEmail: hasRealInstalledEmail)
             }
 
-            // Nếu đang kiểm tra bằng Apple ID thật của người dùng mà ec != 0 -> Chặn 100%, không cho lọt bất kỳ mã lạ nào!
             if hasRealInstalledEmail {
                 return .blocked(errorCode: ec, detail: em)
             }
 
-            // Chỉ khi máy chưa đăng nhập tài khoản nào (dùng email giả định), mới chấp nhận đúng 2 mã "email không tồn tại"
             if ec == -20101 || ec == -22406 {
                 return .acceptedByGSA(appleLatencyMs: appleMs, usedInstalledEmail: false)
             }
@@ -920,7 +911,6 @@ private enum AnisetteSmartScanner {
         }
     }
 
-    /// Thực hiện xin phép Apple toàn diện bằng tài khoản đã cài trong SideStore (Developer Portal + GSA)
     private nonisolated static func verifyPayloadWithInstalledAccountAndApple(
         _ payload: AnisetteRawPayload,
         timeout: TimeInterval = 6.0
@@ -929,7 +919,6 @@ private enum AnisetteSmartScanner {
         let adsid = AuthManager.shared.adsid?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let xcodeToken = AuthManager.shared.xcodeToken?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
 
-        // 1. Nếu SideStore đã có phiên đăng nhập (adsid + xcodeToken), hỏi trực tiếp cổng Developer Portal (listTeams) trước!
         if !adsid.isEmpty && !xcodeToken.isEmpty {
             let xcodeVersion = await AnisetteConfigManager.shared.resolvedXcodeVersion()
             if let portalVerdict = await verifyWithAppleDeveloperPortalSession(
@@ -941,7 +930,6 @@ private enum AnisetteSmartScanner {
             ) {
                 switch portalVerdict {
                 case .acceptedByDeveloperPortal:
-                    // Kiểm tra chéo thêm GSA để chắc chắn nếu token cần làm mới thì GSA cũng không chặn (-36607)
                     let gsaCheck = await verifyPayloadWithAppleGSA(
                         payload,
                         installedAppleID: installedEmail,
@@ -961,7 +949,6 @@ private enum AnisetteSmartScanner {
             }
         }
 
-        // 2. Xác thực trực tiếp tại cổng GSA bằng Apple ID đã cài trong SideStore
         return await verifyPayloadWithAppleGSA(
             payload,
             installedAppleID: installedEmail,
@@ -969,8 +956,6 @@ private enum AnisetteSmartScanner {
         )
     }
 
-    /// KIỂM TRA TOÀN DIỆN 1 MÁY CHỦ:
-    /// 1) Sơ loại kết nối nhanh -> 2) Gọi thật `AnisetteProvider.fetch()` x2 của SideStore -> 3) Đem ID SideStore đi xin Apple!
     nonisolated static func probeServer(
         name: String,
         address: String,
@@ -982,7 +967,6 @@ private enum AnisetteSmartScanner {
             return preflight
         }
 
-        // Gọi trực tiếp bộ lấy Anisette thật của SideStore (nếu hệ thống không bận cài/làm mới app)
         let activePayload: AnisetteRawPayload
         let fetchLatencyMs: Int
 
@@ -1091,7 +1075,6 @@ private enum AnisetteSmartScanner {
             collected.append((name: finalName, address: trimmedAddr))
         }
 
-        // Đảm bảo các máy chủ nhân macOS ổn định luôn có mặt trong danh sách ứng viên
         appendCandidate(name: "SideStore (New)", address: AppConstants.Anisette.Servers.defaultServerURL)
         appendCandidate(name: "JKCoxson (Mac)", address: "https://mac-ani.jkcoxson.com")
 
@@ -1109,11 +1092,6 @@ private enum AnisetteSmartScanner {
         return collected
     }
 
-    /// PHỄU LỌC THỰC CHIẾN 2 GIAI ĐOẠN:
-    /// - Giai đoạn 1: Sơ loại kết nối song song toàn bộ danh sách (nhanh, loại ngay server sập / lỗi -45061 lộ diện).
-    ///   Ưu tiên xếp các máy chủ Thuần V1 nhân macOS (như `new.ani.sidestore.io`, `mac-ani.jkcoxson.com`) lên đầu.
-    /// - Giai đoạn 2: Chạy tuần tự từng ứng viên qua đúng `AnisetteProvider.fetch()` x2 + Đem ID SideStore đi xin Apple!
-    ///   Chỉ máy chủ nào được Apple cấp phép thật sự mới được chọn; đủ `maxVerifiedToFind` là dừng ngay lập tức.
     @MainActor
     static func scanHealthyAlternatives(
         excluding currentURL: String,
@@ -1123,7 +1101,6 @@ private enum AnisetteSmartScanner {
         let candidates = await collectAllAlternativeServers(excluding: currentURL)
         guard !candidates.isEmpty else { return [] }
 
-        // GIAI ĐOẠN 1: Sơ loại kết nối song song (không đụng Apple, không đụng UserDefaults)
         let preflightPassed = await withTaskGroup(of: AnisetteProbeCandidate?.self, returning: [AnisetteProbeCandidate].self) { group in
             for item in candidates {
                 let serverName = item.name
@@ -1152,18 +1129,14 @@ private enum AnisetteSmartScanner {
 
         guard !preflightPassed.isEmpty else { return [] }
 
-        // Sắp xếp ưu tiên: Máy chủ Thuần V1 nhân macOS (không bao giờ lỗi V3 -45061 hay lệch adi.pb) -> Thuần V1 -> Ping thấp nhất
         let sortedCandidates = preflightPassed.sorted { lhs, rhs in
             let lhsGold = lhs.isPureV1 && lhs.isRealMacAKD
             let rhsGold = rhs.isPureV1 && rhs.isRealMacAKD
             if lhsGold != rhsGold { return lhsGold }
-
             if lhs.isPureV1 != rhs.isPureV1 { return lhs.isPureV1 }
-
             return lhs.latencyMs < rhs.latencyMs
         }
 
-        // GIAI ĐOẠN 2: Thử thật tuần tự bằng `AnisetteProvider.fetch()` + Tài khoản Apple đã cài trong SideStore
         var verifiedWorkingServers: [AnisetteProbeCandidate] = []
         let targetCount = max(1, maxVerifiedToFind)
 
@@ -1285,7 +1258,6 @@ private final class AnisetteStartupAlertViewController: UIViewController
             return false
         }()
 
-        // MARK: - 1. Thanh Tiêu Đề Đầu Bảng
         let headerView = PopupGradientView()
         headerView.translatesAutoresizingMaskIntoConstraints = false
         headerView.applyGradient(
@@ -1339,7 +1311,6 @@ private final class AnisetteStartupAlertViewController: UIViewController
         headerTitleStack.spacing = 10
         headerView.addSubview(headerTitleStack)
 
-        // MARK: - 2. Hộp Trạng Thái & Nội Dung
         let failedHost: String = {
             switch mode {
             case .foundWorkingServers(let host, _, _, _): return host
@@ -1411,16 +1382,8 @@ private final class AnisetteStartupAlertViewController: UIViewController
                     : "Hệ thống đã kiểm tra thực tế với máy chủ Apple và tìm thấy máy chủ hoạt động tốt:"
 
                 var lines: [AlertLineSpec] = [
-                    AlertLineSpec(
-                        text: reasonText,
-                        isBullet: false,
-                        isBoldHighlight: false
-                    ),
-                    AlertLineSpec(
-                        text: verifyIntro,
-                        isBullet: false,
-                        isBoldHighlight: false
-                    )
+                    AlertLineSpec(text: reasonText, isBullet: false, isBoldHighlight: false),
+                    AlertLineSpec(text: verifyIntro, isBullet: false, isBoldHighlight: false)
                 ]
 
                 for srv in workingServers.prefix(3) {
@@ -1486,7 +1449,6 @@ private final class AnisetteStartupAlertViewController: UIViewController
 
         bodyArrangedViews.append(contentCardBox)
 
-        // MARK: - 3. Hàng Nút Bấm
         let cancelButton = UIButton(type: .system)
         cancelButton.translatesAutoresizingMaskIntoConstraints = false
         cancelButton.setTitle(cancelTitle, for: .normal)
@@ -1756,11 +1718,8 @@ extension TabBarController
 final class TabBarController: UITabBarController, UITabBarControllerDelegate
 {
     private var initialSegue: (identifier: String, sender: Any?)?
-
     private var _viewDidAppear = false
-
     private var _didCheckAnisetteOnLaunch = false
-
     private var sourcesViewController: SourcesViewController!
 
     required init?(coder aDecoder: NSCoder)
@@ -1787,7 +1746,6 @@ final class TabBarController: UITabBarController, UITabBarControllerDelegate
         }
 
         self.applyVietnameseTabBarItems()
-
         self.selectedIndex = Tab.myApps.rawValue
     }
 
@@ -1893,7 +1851,6 @@ extension TabBarController
             presentedViewController.dismiss(animated: true) {
                 self.presentSources(sender)
             }
-
             return
         }
 
@@ -2018,7 +1975,6 @@ private extension TabBarController
             let currentURLString = AnisetteSmartScanner.currentConfiguredURL
             let currentHost = URL(string: currentURLString)?.host ?? currentURLString
 
-            // Kiểm tra thực tế máy chủ hiện tại bằng chính `AnisetteProvider.fetch()` + tài khoản Apple đã cài
             let initialProbe = await AnisetteSmartScanner.probeServer(
                 name: currentHost,
                 address: currentURLString,
@@ -2032,11 +1988,9 @@ private extension TabBarController
             switch initialProbe
             {
             case .healthy(let ok) where ok.appleVerified:
-                // Máy chủ hiện tại lấy được mã Anisette chuẩn và Apple đã cấp phép cho tài khoản -> Im lặng tuyệt đối
                 return
 
             case .offline:
-                // Thiết bị đang không có mạng Internet -> Không báo lỗi giả
                 return
 
             case .blockedByApple(let code, let detail):
@@ -2054,7 +2008,6 @@ private extension TabBarController
                 failureDetail = failureReason
             }
 
-            // Máy chủ hiện tại lỗi (-45061 / sập / bị Apple chặn) -> Quét tìm tối đa 2 máy chủ xin phép Apple thành công
             let healthyAlternatives = await AnisetteSmartScanner.scanHealthyAlternatives(
                 excluding: currentURLString,
                 maxVerifiedToFind: 2
@@ -2095,7 +2048,6 @@ private extension TabBarController
         }
     }
 }
-
 
 @MainActor
 final class SystemDiagnosticViewController: UIViewController
@@ -2263,7 +2215,6 @@ final class SystemDiagnosticViewController: UIViewController
         ])
 
         setupHeroBanner()
-
         setupStartActionCard()
 
         let checklistHeader = makeSectionHeader(
@@ -3372,7 +3323,6 @@ final class SystemDiagnosticViewController: UIViewController
                         return !cachedBundle.appExtensions.isEmpty
                     }
                     let plugInsURL = app.fileURL.appendingPathComponent("PlugIns")
-                   
                     if let items = try? FileManager.default.contentsOfDirectory(at: plugInsURL, includingPropertiesForKeys: nil) {
                         return items.contains { $0.pathExtension.lowercased() == "appex" }
                     }

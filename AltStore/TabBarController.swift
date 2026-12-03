@@ -2003,7 +2003,11 @@ private extension TabBarController
                     failureDetail = nil
                 }
 
-            case .healthy, .unhealthy(let failureReason):
+            case .healthy:
+                currentWasBlockedByApple = false
+                failureDetail = nil
+
+            case .unhealthy(let failureReason):
                 currentWasBlockedByApple = false
                 failureDetail = failureReason
             }

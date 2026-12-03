@@ -1589,9 +1589,9 @@ final class SystemDiagnosticViewController: UIViewController
                 }
             }
 
-            guard !profile.uuid.isEmpty else {
+            guard !profile.uuid.uuidString.isEmpty, profile.expirationDate > Date() else {
                 return (
-                    .failure("❌ Máy chủ XẠO [\(sourceLabel)]: Xin thử ID '\(matchedDisplayName)' nhưng dữ liệu Profile trả về rỗng! Hãy đổi máy chủ khác."),
+                    .failure("❌ Máy chủ XẠO [\(sourceLabel)]: Xin thử ID '\(matchedDisplayName)' nhưng Profile trả về rỗng hoặc hết hạn! Hãy đổi máy chủ khác."),
                     "Phát hiện Máy chủ Anisette XẠO [\(sourceLabel)]: Vui lòng vào Cài đặt -> Máy chủ Anisette đổi sang máy chủ khác!"
                 )
             }

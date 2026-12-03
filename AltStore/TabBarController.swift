@@ -30,6 +30,17 @@ private enum DiagnosticSerialHelper {
         }
         return cleaned
     }
+
+    static func conciseServerName(_ raw: String) -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.lowercased().hasPrefix("sidestore ") {
+            let dropped = String(trimmed.dropFirst("SideStore ".count)).trimmingCharacters(in: .whitespacesAndNewlines)
+            if !dropped.isEmpty {
+                return dropped
+            }
+        }
+        return trimmed
+    }
 }
 
 private struct DiagnosticCSSTheme {
@@ -39,6 +50,7 @@ private struct DiagnosticCSSTheme {
     static let border = UIColor(red: 220/255, green: 226/255, blue: 236/255, alpha: 1.0)
     static let innerBorder = UIColor(red: 222/255, green: 229/255, blue: 240/255, alpha: 1.0)
     static let blue = UIColor(red: 0/255, green: 123/255, blue: 255/255, alpha: 1.0)
+    static let bluePressed = UIColor(red: 0/255, green: 98/255, blue: 214/255, alpha: 1.0)
     static let purple = UIColor(red: 111/255, green: 66/255, blue: 193/255, alpha: 1.0)
     static let indigo = UIColor(red: 88/255, green: 86/255, blue: 214/255, alpha: 1.0)
     static let teal = UIColor(red: 23/255, green: 162/255, blue: 184/255, alpha: 1.0)
@@ -50,8 +62,8 @@ private struct DiagnosticCSSTheme {
     static let bgGradientStart = UIColor(red: 243/255, green: 224/255, blue: 255/255, alpha: 1.0).cgColor
     static let bgGradientEnd = UIColor(red: 224/255, green: 247/255, blue: 255/255, alpha: 1.0).cgColor
 
-    static let heroStart = UIColor(red: 0/255, green: 123/255, blue: 255/255, alpha: 0.95).cgColor
-    static let heroEnd = UIColor(red: 111/255, green: 66/255, blue: 193/255, alpha: 0.92).cgColor
+    static let heroStart = UIColor(red: 0/255, green: 123/255, blue: 255/255, alpha: 0.96).cgColor
+    static let heroEnd = UIColor(red: 111/255, green: 66/255, blue: 193/255, alpha: 0.94).cgColor
 
     static let cornerRadius: CGFloat = 18.0
 }
@@ -76,6 +88,30 @@ private final class DiagnosticGradientBackgroundView: UIView {
         gradientLayer.colors = [DiagnosticCSSTheme.bgGradientStart, DiagnosticCSSTheme.bgGradientEnd]
         gradientLayer.startPoint = CGPoint(x: 0.0, y: 0.0)
         gradientLayer.endPoint = CGPoint(x: 1.0, y: 1.0)
+    }
+}
+
+/// View Gradient chuyên dụng cho Header để tránh lỗi CAGradientLayer che mất hoặc làm ẩn chữ tiêu đề
+private final class DiagnosticHeroGradientView: UIView {
+    override class var layerClass: AnyClass {
+        return CAGradientLayer.self
+    }
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        configureGradient()
+    }
+
+    required init?(coder: NSCoder) {
+        super.init(coder: coder)
+        configureGradient()
+    }
+
+    private func configureGradient() {
+        guard let grad = self.layer as? CAGradientLayer else { return }
+        grad.colors = [DiagnosticCSSTheme.heroStart, DiagnosticCSSTheme.heroEnd]
+        grad.startPoint = CGPoint(x: 0.0, y: 0.0)
+        grad.endPoint = CGPoint(x: 1.0, y: 1.0)
     }
 }
 
@@ -124,6 +160,15 @@ enum AnisetteScanSummary: Sendable {
         totalScannedCount: Int,
         lastErrorDetail: String
     )
+
+    var isAnisetteHealthy: Bool {
+        switch self {
+        case .currentServerHealthy, .currentServerAliveNeedsAppleAuth:
+            return true
+        case .appleAccountIssue, .currentFailedFoundAlternatives, .allServersFailed:
+            return false
+        }
+    }
 }
 
 struct FullSystemDiagnosticReport: Sendable {
@@ -431,6 +476,7 @@ final class SystemDiagnosticEngine
 
     private(set) var isRunning: Bool = false
     var latestReport: FullSystemDiagnosticReport?
+    var latestStartupAnisetteSummary: AnisetteScanSummary?
 
     struct InstalledAppCandidate: Sendable {
         let name: String
@@ -468,10 +514,11 @@ final class SystemDiagnosticEngine
         debugLog("[AutoDoctor] Switched active Anisette server to: \(server.name) (\(server.address))")
     }
 
+    /// Chạy ngầm khi mở App: Chỉ kiểm tra chuyên biệt Máy chủ Anisette (nhanh, gọn, đúng mục đích)
     func runBackgroundStartupCheckIfNeeded(on tabBarController: TabBarController)
     {
         Task { @MainActor [weak tabBarController] in
-            try? await Task.sleep(nanoseconds: 1_800_000_000)
+            try? await Task.sleep(nanoseconds: 1_500_000_000)
 
             guard let tabBarController else { return }
 
@@ -483,55 +530,57 @@ final class SystemDiagnosticEngine
 
             guard !self.isRunning else { return }
 
-            debugLog("[AutoDoctor] Starting silent startup 6-step diagnostic & Anisette scan...")
-            let report = await self.executeDiagnosticFlow(
-                allowCellularShortcutToggle: false,
-                scanAlternativeServersOnFailure: true,
-                onStepUpdate: nil,
-                onStep5CountUpdate: nil
+            debugLog("[AutoDoctor] Starting silent background Anisette server check...")
+            self.isRunning = true
+            let anisetteCheck = await self.verifyAndScanAnisetteServers(
+                scanAlternativesIfCurrentFails: true,
+                onProgress: { _ in }
             )
+            self.isRunning = false
 
-            self.latestReport = report
+            let summary = anisetteCheck.summary
+            self.latestStartupAnisetteSummary = summary
 
-            if report.isCompletelyHealthy {
-                debugLog("[AutoDoctor] All 6 checks & current Anisette server are healthy. Staying silent.")
+            if summary.isAnisetteHealthy {
+                debugLog("[AutoDoctor] Current Anisette server is healthy. Staying silent.")
                 return
             }
 
-            debugLog("[AutoDoctor] Issues detected during startup check. Presenting diagnostic popup...")
-            self.presentStartupAlertIfAppropriate(report: report, on: tabBarController)
+            debugLog("[AutoDoctor] Anisette server issue detected during startup check. Presenting server switch popup...")
+            self.presentStartupAlertIfAppropriate(summary: summary, on: tabBarController)
         }
     }
 
-    private func presentStartupAlertIfAppropriate(report: FullSystemDiagnosticReport, on tabBarController: TabBarController)
+    private func presentStartupAlertIfAppropriate(summary: AnisetteScanSummary, on tabBarController: TabBarController)
     {
         guard UIApplication.shared.applicationState == .active else { return }
 
         let presenter = tabBarController.topMostPresenter()
         if presenter is SystemDiagnosticViewController || presenter is SystemDiagnosticStartupPopupViewController || presenter is UIAlertController {
-            if let diagVC = presenter as? SystemDiagnosticViewController {
-                diagVC.applyExternalReportIfAvailable()
-            }
             return
         }
         if let selectedNav = tabBarController.selectedViewController as? UINavigationController,
-           let visibleDiag = selectedNav.visibleViewController as? SystemDiagnosticViewController {
-            visibleDiag.applyExternalReportIfAvailable()
+           selectedNav.visibleViewController is SystemDiagnosticViewController {
             return
         }
 
         let popup = SystemDiagnosticStartupPopupViewController(
-            report: report,
+            summary: summary,
             onSelectServer: { [weak self, weak tabBarController] chosenServer in
                 guard let self else { return }
                 self.switchActiveAnisetteServer(to: chosenServer)
+                self.latestStartupAnisetteSummary = .currentServerHealthy(
+                    serverLabel: chosenServer.name,
+                    pingMs: chosenServer.pingMs,
+                    totalMs: chosenServer.totalMs
+                )
                 if let nav = tabBarController?.selectedViewController as? UINavigationController,
                    let diagVC = nav.visibleViewController as? SystemDiagnosticViewController {
                     diagVC.applyExternalReportIfAvailable()
                 }
             },
             onOpenFullDoctor: { [weak tabBarController] in
-                tabBarController?.navigateToSystemDiagnostic(with: report)
+                tabBarController?.navigateToSystemDiagnostic()
             }
         )
         popup.modalPresentationStyle = .overFullScreen
@@ -1155,7 +1204,7 @@ final class SystemDiagnosticEngine
                 return (
                     .failure("Máy chủ [\(current.name)] vẫn sống, nhưng Tài khoản Apple ID báo lỗi: \(detail)"),
                     "Lỗi Phiên đăng nhập / Hạn mức Apple ID: Máy chủ Anisette vẫn hoạt động bình thường nhưng Apple từ chối tài khoản (\(detail)). Hãy vào Cài đặt -> Tài khoản đăng nhập lại Apple ID nhé!",
-                    .appleAccountIssue(serverLabel: hostLabel, errorDetail: detail)
+                    .appleAccountIssue(serverLabel: current.name, errorDetail: detail)
                 )
 
             case .deadServer(let detail):
@@ -1274,16 +1323,22 @@ final class SystemDiagnosticEngine
             }
         }
 
-        verifiedHealthyServers.sort { $0.totalMs < $1.totalMs }
+        // Sắp xếp ưu tiên máy chủ có ping thấp nhất lên đầu
+        verifiedHealthyServers.sort {
+            if $0.pingMs != $1.pingMs { return $0.pingMs < $1.pingMs }
+            return $0.totalMs < $1.totalMs
+        }
 
         let totalOtherCount = candidateItems.count
+        let shortFailedName = DiagnosticSerialHelper.conciseServerName(currentFailedLabel)
+
         if !verifiedHealthyServers.isEmpty {
             let namesList = verifiedHealthyServers.map { "\($0.name) (\($0.pingMs)ms)" }.joined(separator: ", ")
             return (
-                .failure("Máy chủ hiện tại [\(currentFailedLabel)] LỖI! Đã dò \(totalOtherCount) máy chủ khác -> Tìm thấy \(verifiedHealthyServers.count) máy chủ TỐT: [\(namesList)]."),
-                "Đổi Máy chủ Anisette: Máy chủ đang chọn [\(currentFailedLabel)] bị lỗi (\(currentFailedReason)). Bác sĩ đã quét toàn bộ danh sách và tìm thấy \(verifiedHealthyServers.count) máy chủ hoạt động tốt: [\(namesList)]. Hãy đổi sang một trong các máy chủ này nhé!",
+                .failure("Máy chủ \(shortFailedName) đang lỗi . Đã quét \(totalOtherCount) máy chủ khác - Có \(verifiedHealthyServers.count) máy chủ tốt: [\(namesList)]."),
+                "Đổi Máy chủ Anisette: Máy chủ đang chọn \(shortFailedName) đang lỗi. Đã quét \(totalOtherCount) máy chủ khác và tìm thấy \(verifiedHealthyServers.count) máy chủ tốt: [\(namesList)].",
                 .currentFailedFoundAlternatives(
-                    failedServerLabel: currentFailedLabel,
+                    failedServerLabel: shortFailedName,
                     failedReason: currentFailedReason,
                     healthyServers: verifiedHealthyServers,
                     totalScannedOtherCount: totalOtherCount
@@ -1292,10 +1347,10 @@ final class SystemDiagnosticEngine
         } else {
             let totalScannedAll = totalOtherCount + 1
             return (
-                .failure("CẢ \(totalScannedAll) MÁY CHỦ ANISETTE ĐỀU LỖI (Chết hoặc Xạo)! Không có máy chủ nào xin được ID từ Apple."),
-                "Tất cả \(totalScannedAll) máy chủ Anisette hiện tại đều không hoạt động (\(lastAltErrorDetail)): Bạn hãy kiểm tra lại kết nối mạng Internet (tắt chặn quảng cáo/DNS nếu có), bật chế độ Anisette Nội bộ (On-Device) trong Cài đặt, hoặc thử lại sau ít phút khi máy chủ phục hồi!",
+                .failure("Cả \(totalScannedAll) máy chủ Anisette đều đang lỗi! Không có máy chủ nào xin được ID từ Apple."),
+                "Tất cả \(totalScannedAll) máy chủ Anisette hiện tại đều không hoạt động (\(lastAltErrorDetail)): Bạn hãy kiểm tra lại kết nối mạng Internet, bật chế độ Anisette Nội bộ (On-Device) trong Cài đặt, hoặc thử lại sau ít phút!",
                 .allServersFailed(
-                    failedServerLabel: currentFailedLabel,
+                    failedServerLabel: shortFailedName,
                     totalScannedCount: totalScannedAll,
                     lastErrorDetail: lastAltErrorDetail
                 )
@@ -1434,7 +1489,7 @@ final class SystemDiagnosticEngine
     }
 }
 
-// MARK: - Helper tạo nút chọn nhanh máy chủ không cảnh báo Deprecated
+// MARK: - Helper tạo nút Máy chủ tốt đồng bộ màu nền & màu chữ (Blue + White)
 
 @MainActor
 private func makeHealthyServerActionButton(
@@ -1444,70 +1499,79 @@ private func makeHealthyServerActionButton(
     badgeSuffix: String,
     cornerRadius: CGFloat
 ) -> UIButton {
-    let fullText = "\(prefixTitle): \(server.name) • \(server.pingMs)ms\(badgeSuffix)\n\(server.address)"
-    let bgColor = (index == 0) ? DiagnosticCSSTheme.green : DiagnosticCSSTheme.teal
+    let titleLine = "\(prefixTitle): \(server.name) • \(server.pingMs)ms\(badgeSuffix)"
+    let subLine = server.address
+
+    // Đồng bộ nền xanh dương & chữ trắng giống hệt nút hành động chính của bảng thông báo
+    let bgColor = DiagnosticCSSTheme.blue
+    let fgColor = DiagnosticCSSTheme.white
 
     if #available(iOS 15.0, *) {
         var config = UIButton.Configuration.filled()
         config.baseBackgroundColor = bgColor
-        config.baseForegroundColor = .white
+        config.baseForegroundColor = fgColor
         config.cornerStyle = .fixed
         config.background.cornerRadius = cornerRadius
-        config.contentInsets = NSDirectionalEdgeInsets(top: 10, leading: 12, bottom: 10, trailing: 12)
+        config.background.strokeColor = UIColor.white.withAlphaComponent(0.22)
+        config.background.strokeWidth = 1.0
+        config.contentInsets = NSDirectionalEdgeInsets(top: 11, leading: 13, bottom: 11, trailing: 13)
         config.titleAlignment = .leading
+        config.titlePadding = 3
 
-        var attr = AttributedString(fullText)
-        attr.font = UIFont.systemFont(ofSize: 12.5, weight: .bold)
-        config.attributedTitle = attr
+        var titleAttr = AttributedString(titleLine)
+        titleAttr.font = UIFont.systemFont(ofSize: 13.5, weight: .heavy)
+        titleAttr.foregroundColor = fgColor
+        config.attributedTitle = titleAttr
+
+        var subAttr = AttributedString(subLine)
+        subAttr.font = UIFont.systemFont(ofSize: 11.5, weight: .medium)
+        subAttr.foregroundColor = fgColor.withAlphaComponent(0.88)
+        config.attributedSubtitle = subAttr
 
         let btn = UIButton(configuration: config)
         btn.tag = index
         btn.contentHorizontalAlignment = .leading
+        btn.layer.shadowColor = DiagnosticCSSTheme.blue.cgColor
+        btn.layer.shadowOffset = CGSize(width: 0, height: 3)
+        btn.layer.shadowRadius = 6
+        btn.layer.shadowOpacity = 0.20
         return btn
     } else {
+        let fullText = "\(titleLine)\n\(subLine)"
         let btn = UIButton(type: .system)
         btn.tag = index
         btn.contentHorizontalAlignment = .left
         btn.titleLabel?.numberOfLines = 2
-        btn.titleLabel?.font = UIFont.systemFont(ofSize: 12.5, weight: .bold)
+        btn.titleLabel?.font = UIFont.systemFont(ofSize: 13, weight: .bold)
         btn.setTitle(fullText, for: .normal)
-        btn.setTitleColor(.white, for: .normal)
+        btn.setTitleColor(fgColor, for: .normal)
         btn.backgroundColor = bgColor
         btn.layer.cornerRadius = cornerRadius
+        btn.contentEdgeInsets = UIEdgeInsets(top: 10, left: 13, bottom: 10, right: 13)
         return btn
     }
 }
 
-// MARK: - BẢNG THÔNG BÁO BÁC SĨ TỰ ĐỘNG KHI MỞ APP (POPUP DIALOG)
+// MARK: - BẢNG THÔNG BÁO KIỂM TRA MÁY CHỦ TỰ ĐỘNG KHI MỞ APP (POPUP DIALOG)
 
 @MainActor
 private final class SystemDiagnosticStartupPopupViewController: UIViewController
 {
-    private let report: FullSystemDiagnosticReport
+    private let summary: AnisetteScanSummary
     private let onSelectServer: (VerifiedAnisetteServerInfo) -> Void
     private let onOpenFullDoctor: () -> Void
 
     private let dimView = UIView()
     private let cardView = UIView()
-    private let headerGradientLayer = CAGradientLayer()
     private var serverButtons: [UIButton] = []
     private var healthyServersList: [VerifiedAnisetteServerInfo] = []
 
-    private let stepTitles = [
-        "1. Kết nối LocalDevVPN",
-        "2. Đường truyền ngầm & Pairing",
-        "3. Máy chủ Anisette",
-        "4. Chứng chỉ gốc (Certificate)",
-        "5. Đồng bộ Chứng chỉ App",
-        "6. Chuẩn Gộp ID Mở rộng"
-    ]
-
     init(
-        report: FullSystemDiagnosticReport,
+        summary: AnisetteScanSummary,
         onSelectServer: @escaping (VerifiedAnisetteServerInfo) -> Void,
         onOpenFullDoctor: @escaping () -> Void
     ) {
-        self.report = report
+        self.summary = summary
         self.onSelectServer = onSelectServer
         self.onOpenFullDoctor = onOpenFullDoctor
         super.init(nibName: nil, bundle: nil)
@@ -1524,14 +1588,6 @@ private final class SystemDiagnosticStartupPopupViewController: UIViewController
         setupPopupUI()
     }
 
-    override func viewDidLayoutSubviews()
-    {
-        super.viewDidLayoutSubviews()
-        if let headerBox = cardView.viewWithTag(901) {
-            headerGradientLayer.frame = headerBox.bounds
-        }
-    }
-
     private func setupPopupUI()
     {
         dimView.translatesAutoresizingMaskIntoConstraints = false
@@ -1543,23 +1599,45 @@ private final class SystemDiagnosticStartupPopupViewController: UIViewController
         cardView.layer.cornerRadius = 22
         cardView.layer.masksToBounds = true
         cardView.layer.borderWidth = 1.2
-        cardView.layer.borderColor = UIColor.white.withAlphaComponent(0.8).cgColor
+        cardView.layer.borderColor = UIColor.white.withAlphaComponent(0.88).cgColor
         view.addSubview(cardView)
 
-        let headerBox = UIView()
-        headerBox.tag = 901
+        // Header dùng DiagnosticHeroGradientView (layer gốc là CAGradientLayer -> không bao giờ che mất tiêu đề)
+        let headerBox = DiagnosticHeroGradientView()
         headerBox.translatesAutoresizingMaskIntoConstraints = false
-        headerGradientLayer.colors = [DiagnosticCSSTheme.heroStart, DiagnosticCSSTheme.heroEnd]
-        headerGradientLayer.startPoint = CGPoint(x: 0, y: 0)
-        headerGradientLayer.endPoint = CGPoint(x: 1, y: 1)
-        headerBox.layer.insertSublayer(headerGradientLayer, at: 0)
+
+        let doctorIconContainer = UIView()
+        doctorIconContainer.translatesAutoresizingMaskIntoConstraints = false
+        doctorIconContainer.backgroundColor = UIColor.white.withAlphaComponent(0.22)
+        doctorIconContainer.layer.cornerRadius = 15
+        doctorIconContainer.layer.borderWidth = 1.0
+        doctorIconContainer.layer.borderColor = UIColor.white.withAlphaComponent(0.45).cgColor
+
+        let doctorIconView = UIImageView()
+        doctorIconView.translatesAutoresizingMaskIntoConstraints = false
+        let docSymCfg = UIImage.SymbolConfiguration(pointSize: 15, weight: .bold)
+        doctorIconView.image = UIImage(systemName: "stethoscope", withConfiguration: docSymCfg)
+        doctorIconView.tintColor = .white
+        doctorIconView.contentMode = .scaleAspectFit
+        doctorIconContainer.addSubview(doctorIconView)
 
         let headerTitle = UILabel()
         headerTitle.translatesAutoresizingMaskIntoConstraints = false
-        headerTitle.text = "🩺 Bác Sĩ Hệ Thống Tự Động"
-        headerTitle.font = UIFont.systemFont(ofSize: 18, weight: .heavy)
+        headerTitle.text = "Kiểm Tra Máy Chủ Anisette"
+        headerTitle.font = UIFont.systemFont(ofSize: 17.5, weight: .heavy)
         headerTitle.textColor = .white
-        headerTitle.textAlignment = .center
+        headerTitle.textAlignment = .left
+        headerTitle.numberOfLines = 1
+        headerTitle.adjustsFontSizeToFitWidth = true
+        headerTitle.minimumScaleFactor = 0.82
+        headerTitle.setContentCompressionResistancePriority(.required, for: .horizontal)
+        headerTitle.setContentCompressionResistancePriority(.required, for: .vertical)
+
+        let titleRow = UIStackView(arrangedSubviews: [doctorIconContainer, headerTitle])
+        titleRow.translatesAutoresizingMaskIntoConstraints = false
+        titleRow.axis = .horizontal
+        titleRow.alignment = .center
+        titleRow.spacing = 9
 
         let headerSub = UILabel()
         headerSub.translatesAutoresizingMaskIntoConstraints = false
@@ -1568,8 +1646,9 @@ private final class SystemDiagnosticStartupPopupViewController: UIViewController
         headerSub.textColor = UIColor.white.withAlphaComponent(0.95)
         headerSub.textAlignment = .center
         headerSub.numberOfLines = 2
+        headerSub.setContentCompressionResistancePriority(.required, for: .vertical)
 
-        headerBox.addSubview(headerTitle)
+        headerBox.addSubview(titleRow)
         headerBox.addSubview(headerSub)
         cardView.addSubview(headerBox)
 
@@ -1584,35 +1663,10 @@ private final class SystemDiagnosticStartupPopupViewController: UIViewController
         bodyStack.spacing = 10
         scroll.addSubview(bodyStack)
 
+        // Chỉ hiển thị duy nhất khung kiểm tra Máy chủ Anisette (đã bỏ hoàn toàn danh sách 6 bước rườm rà)
         if let anisetteCard = makeAnisetteScanHighlightView() {
             bodyStack.addArrangedSubview(anisetteCard)
         }
-
-        let stepsBox = UIView()
-        stepsBox.translatesAutoresizingMaskIntoConstraints = false
-        stepsBox.backgroundColor = DiagnosticCSSTheme.light
-        stepsBox.layer.cornerRadius = 14
-        stepsBox.layer.borderWidth = 1.0
-        stepsBox.layer.borderColor = DiagnosticCSSTheme.innerBorder.cgColor
-
-        let stepsStack = UIStackView()
-        stepsStack.translatesAutoresizingMaskIntoConstraints = false
-        stepsStack.axis = .vertical
-        stepsStack.spacing = 8
-        stepsBox.addSubview(stepsStack)
-
-        for i in 0..<min(stepTitles.count, report.stepStates.count) {
-            let row = makeCompactStepRow(title: stepTitles[i], state: report.stepStates[i])
-            stepsStack.addArrangedSubview(row)
-        }
-
-        NSLayoutConstraint.activate([
-            stepsStack.topAnchor.constraint(equalTo: stepsBox.topAnchor, constant: 11),
-            stepsStack.leadingAnchor.constraint(equalTo: stepsBox.leadingAnchor, constant: 11),
-            stepsStack.trailingAnchor.constraint(equalTo: stepsBox.trailingAnchor, constant: -11),
-            stepsStack.bottomAnchor.constraint(equalTo: stepsBox.bottomAnchor, constant: -11)
-        ])
-        bodyStack.addArrangedSubview(stepsBox)
 
         let footerStack = UIStackView()
         footerStack.translatesAutoresizingMaskIntoConstraints = false
@@ -1631,21 +1685,32 @@ private final class SystemDiagnosticStartupPopupViewController: UIViewController
         closeBtn.heightAnchor.constraint(equalToConstant: 44).isActive = true
         closeBtn.addTarget(self, action: #selector(handleDismissTapped), for: .touchUpInside)
 
-        let openDoctorBtn = UIButton(type: .system)
-        openDoctorBtn.setTitle("Xem chi tiết Bác Sĩ", for: .normal)
-        openDoctorBtn.titleLabel?.font = UIFont.systemFont(ofSize: 14.5, weight: .heavy)
-        openDoctorBtn.setTitleColor(.white, for: .normal)
-        openDoctorBtn.backgroundColor = DiagnosticCSSTheme.blue
-        openDoctorBtn.layer.cornerRadius = 12
-        openDoctorBtn.heightAnchor.constraint(equalToConstant: 44).isActive = true
-        openDoctorBtn.addTarget(self, action: #selector(handleOpenDoctorTapped), for: .touchUpInside)
+        let primaryActionBtn = UIButton(type: .system)
+        let hasHealthyAlternative: Bool = {
+            if case .currentFailedFoundAlternatives(_, _, let list, _) = summary, !list.isEmpty {
+                return true
+            }
+            return false
+        }()
+
+        primaryActionBtn.setTitle(hasHealthyAlternative ? "Đổi Máy Chủ" : "Khám Toàn Diện", for: .normal)
+        primaryActionBtn.titleLabel?.font = UIFont.systemFont(ofSize: 14.5, weight: .heavy)
+        primaryActionBtn.setTitleColor(DiagnosticCSSTheme.white, for: .normal)
+        primaryActionBtn.backgroundColor = DiagnosticCSSTheme.blue
+        primaryActionBtn.layer.cornerRadius = 12
+        primaryActionBtn.layer.shadowColor = DiagnosticCSSTheme.blue.cgColor
+        primaryActionBtn.layer.shadowOffset = CGSize(width: 0, height: 3)
+        primaryActionBtn.layer.shadowRadius = 6
+        primaryActionBtn.layer.shadowOpacity = 0.25
+        primaryActionBtn.heightAnchor.constraint(equalToConstant: 44).isActive = true
+        primaryActionBtn.addTarget(self, action: #selector(handlePrimaryActionTapped(_:)), for: .touchUpInside)
 
         footerStack.addArrangedSubview(closeBtn)
-        footerStack.addArrangedSubview(openDoctorBtn)
+        footerStack.addArrangedSubview(primaryActionBtn)
         cardView.addSubview(footerStack)
 
         let scrollHeightConstraint = scroll.heightAnchor.constraint(equalTo: bodyStack.heightAnchor)
-        scrollHeightConstraint.priority = .defaultLow
+        scrollHeightConstraint.priority = .defaultHigh
 
         NSLayoutConstraint.activate([
             dimView.topAnchor.constraint(equalTo: view.topAnchor),
@@ -1657,25 +1722,31 @@ private final class SystemDiagnosticStartupPopupViewController: UIViewController
             cardView.centerYAnchor.constraint(equalTo: view.centerYAnchor),
             cardView.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 20),
             cardView.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -20),
-            cardView.heightAnchor.constraint(lessThanOrEqualTo: view.safeAreaLayoutGuide.heightAnchor, multiplier: 0.84),
+            cardView.heightAnchor.constraint(lessThanOrEqualTo: view.safeAreaLayoutGuide.heightAnchor, multiplier: 0.82),
 
             headerBox.topAnchor.constraint(equalTo: cardView.topAnchor),
             headerBox.leadingAnchor.constraint(equalTo: cardView.leadingAnchor),
             headerBox.trailingAnchor.constraint(equalTo: cardView.trailingAnchor),
 
-            headerTitle.topAnchor.constraint(equalTo: headerBox.topAnchor, constant: 15),
-            headerTitle.leadingAnchor.constraint(equalTo: headerBox.leadingAnchor, constant: 14),
-            headerTitle.trailingAnchor.constraint(equalTo: headerBox.trailingAnchor, constant: -14),
+            doctorIconContainer.widthAnchor.constraint(equalToConstant: 30),
+            doctorIconContainer.heightAnchor.constraint(equalToConstant: 30),
+            doctorIconView.centerXAnchor.constraint(equalTo: doctorIconContainer.centerXAnchor),
+            doctorIconView.centerYAnchor.constraint(equalTo: doctorIconContainer.centerYAnchor),
 
-            headerSub.topAnchor.constraint(equalTo: headerTitle.bottomAnchor, constant: 4),
+            titleRow.topAnchor.constraint(equalTo: headerBox.topAnchor, constant: 15),
+            titleRow.centerXAnchor.constraint(equalTo: headerBox.centerXAnchor),
+            titleRow.leadingAnchor.constraint(greaterThanOrEqualTo: headerBox.leadingAnchor, constant: 14),
+            titleRow.trailingAnchor.constraint(lessThanOrEqualTo: headerBox.trailingAnchor, constant: -14),
+
+            headerSub.topAnchor.constraint(equalTo: titleRow.bottomAnchor, constant: 5),
             headerSub.leadingAnchor.constraint(equalTo: headerBox.leadingAnchor, constant: 14),
             headerSub.trailingAnchor.constraint(equalTo: headerBox.trailingAnchor, constant: -14),
             headerSub.bottomAnchor.constraint(equalTo: headerBox.bottomAnchor, constant: -13),
 
-            scroll.topAnchor.constraint(equalTo: headerBox.bottomAnchor, constant: 12),
+            scroll.topAnchor.constraint(equalTo: headerBox.bottomAnchor, constant: 14),
             scroll.leadingAnchor.constraint(equalTo: cardView.leadingAnchor, constant: 14),
             scroll.trailingAnchor.constraint(equalTo: cardView.trailingAnchor, constant: -14),
-            scroll.bottomAnchor.constraint(equalTo: footerStack.topAnchor, constant: -12),
+            scroll.bottomAnchor.constraint(equalTo: footerStack.topAnchor, constant: -14),
 
             bodyStack.topAnchor.constraint(equalTo: scroll.topAnchor),
             bodyStack.leadingAnchor.constraint(equalTo: scroll.leadingAnchor),
@@ -1689,9 +1760,9 @@ private final class SystemDiagnosticStartupPopupViewController: UIViewController
             footerStack.bottomAnchor.constraint(equalTo: cardView.bottomAnchor, constant: -14)
         ])
 
-        cardView.transform = CGAffineTransform(scaleX: 0.92, y: 0.92)
+        cardView.transform = CGAffineTransform(scaleX: 0.93, y: 0.93)
         cardView.alpha = 0
-        UIView.animate(withDuration: 0.28, delay: 0, usingSpringWithDamping: 0.82, initialSpringVelocity: 0.5, options: .curveEaseOut) {
+        UIView.animate(withDuration: 0.26, delay: 0, usingSpringWithDamping: 0.84, initialSpringVelocity: 0.5, options: .curveEaseOut) {
             self.cardView.transform = .identity
             self.cardView.alpha = 1
         }
@@ -1699,60 +1770,62 @@ private final class SystemDiagnosticStartupPopupViewController: UIViewController
 
     private func makeHeadlineSummaryText() -> String
     {
-        let issueCount = report.stepStates.filter { !$0.isHealthy }.count
-        if let summary = report.anisetteSummary {
-            switch summary {
-            case .currentFailedFoundAlternatives(_, _, let healthy, _):
-                return "Phát hiện máy chủ hiện tại lỗi • Tìm thấy \(healthy.count) máy chủ Anisette TỐT!"
-            case .allServersFailed(_, let total, _):
-                return "Cảnh báo: Cả \(total) máy chủ Anisette đều đang lỗi / không thể cấp ID!"
-            default:
-                break
+        switch summary {
+        case .currentFailedFoundAlternatives(_, _, let healthy, _):
+            if let best = healthy.min(by: { $0.pingMs < $1.pingMs }) {
+                return "Gợi ý tốt nhất: \(best.name) (\(best.pingMs)ms)"
             }
+            return "Tìm thấy \(healthy.count) máy chủ hoạt động ổn định"
+        case .allServersFailed(_, let total, _):
+            return "Cả \(total) máy chủ Anisette đều đang gián đoạn"
+        case .appleAccountIssue:
+            return "Máy chủ vẫn hoạt động • Cần kiểm tra Apple ID"
+        case .currentServerHealthy, .currentServerAliveNeedsAppleAuth:
+            return "Máy chủ Anisette đang hoạt động ổn định"
         }
-        return "Phát hiện \(issueCount)/6 hạng mục hệ thống cần bạn lưu ý"
     }
 
     private func makeAnisetteScanHighlightView() -> UIView?
     {
-        guard let summary = report.anisetteSummary else { return nil }
-
         switch summary
         {
-        case .currentServerHealthy:
+        case .currentServerHealthy, .currentServerAliveNeedsAppleAuth:
             return nil
 
-        case .currentFailedFoundAlternatives(let failedName, let reason, let healthyList, let scannedCount):
-            self.healthyServersList = healthyList
+        case .currentFailedFoundAlternatives(let failedName, _, let healthyList, let scannedCount):
+            // Đảm bảo sắp xếp máy chủ theo ping thấp nhất lên đầu
+            let sortedHealthy = healthyList.sorted { $0.pingMs < $1.pingMs }
+            self.healthyServersList = sortedHealthy
 
             let box = UIView()
             box.translatesAutoresizingMaskIntoConstraints = false
-            box.backgroundColor = DiagnosticCSSTheme.green.withAlphaComponent(0.08)
-            box.layer.cornerRadius = 14
-            box.layer.borderWidth = 1.2
-            box.layer.borderColor = DiagnosticCSSTheme.green.withAlphaComponent(0.42).cgColor
+            box.backgroundColor = DiagnosticCSSTheme.light
+            box.layer.cornerRadius = 15
+            box.layer.borderWidth = 1.1
+            box.layer.borderColor = DiagnosticCSSTheme.innerBorder.cgColor
 
             let vStack = UIStackView()
             vStack.translatesAutoresizingMaskIntoConstraints = false
             vStack.axis = .vertical
-            vStack.spacing = 8
+            vStack.spacing = 9
             box.addSubview(vStack)
 
+            let shortName = DiagnosticSerialHelper.conciseServerName(failedName)
             let titleLbl = UILabel()
             titleLbl.numberOfLines = 0
-            titleLbl.font = UIFont.systemFont(ofSize: 13, weight: .bold)
+            titleLbl.font = UIFont.systemFont(ofSize: 13.5, weight: .bold)
             titleLbl.textColor = DiagnosticCSSTheme.pureBlack
-            titleLbl.text = "📡 Máy chủ [\(failedName)] đang lỗi (\(reason)).\n✅ Đã quét \(scannedCount) máy chủ khác — Có \(healthyList.count) máy chủ TỐT (Chạm để đổi ngay):"
+            titleLbl.text = "Máy chủ \(shortName) đang lỗi . Đã quét \(scannedCount) máy chủ khác - Có \(sortedHealthy.count) máy chủ tốt:"
             vStack.addArrangedSubview(titleLbl)
 
-            for (idx, srv) in healthyList.enumerated() {
-                let fastTag = (idx == 0) ? " ⭐️ Nhanh nhất" : ""
+            for (idx, srv) in sortedHealthy.enumerated() {
+                let fastTag = (idx == 0) ? " • Ping thấp nhất" : ""
                 let btn = makeHealthyServerActionButton(
                     index: idx,
                     server: srv,
-                    prefixTitle: "⚡ Dùng",
+                    prefixTitle: "⚡ Chọn",
                     badgeSuffix: fastTag,
-                    cornerRadius: 10
+                    cornerRadius: 12
                 )
                 btn.addTarget(self, action: #selector(handleQuickSwitchServer(_:)), for: .touchUpInside)
                 serverButtons.append(btn)
@@ -1760,38 +1833,40 @@ private final class SystemDiagnosticStartupPopupViewController: UIViewController
             }
 
             NSLayoutConstraint.activate([
-                vStack.topAnchor.constraint(equalTo: box.topAnchor, constant: 11),
-                vStack.leadingAnchor.constraint(equalTo: box.leadingAnchor, constant: 11),
-                vStack.trailingAnchor.constraint(equalTo: box.trailingAnchor, constant: -11),
-                vStack.bottomAnchor.constraint(equalTo: box.bottomAnchor, constant: -11)
+                vStack.topAnchor.constraint(equalTo: box.topAnchor, constant: 12),
+                vStack.leadingAnchor.constraint(equalTo: box.leadingAnchor, constant: 12),
+                vStack.trailingAnchor.constraint(equalTo: box.trailingAnchor, constant: -12),
+                vStack.bottomAnchor.constraint(equalTo: box.bottomAnchor, constant: -12)
             ])
             return box
 
         case .allServersFailed(let failedName, let totalCount, let lastDetail):
+            let shortName = DiagnosticSerialHelper.conciseServerName(failedName)
             let box = UIView()
             box.translatesAutoresizingMaskIntoConstraints = false
-            box.backgroundColor = DiagnosticCSSTheme.red.withAlphaComponent(0.09)
+            box.backgroundColor = DiagnosticCSSTheme.red.withAlphaComponent(0.08)
             box.layer.cornerRadius = 14
             box.layer.borderWidth = 1.2
-            box.layer.borderColor = DiagnosticCSSTheme.red.withAlphaComponent(0.42).cgColor
+            box.layer.borderColor = DiagnosticCSSTheme.red.withAlphaComponent(0.38).cgColor
 
             let lbl = UILabel()
             lbl.translatesAutoresizingMaskIntoConstraints = false
             lbl.numberOfLines = 0
-            lbl.font = UIFont.systemFont(ofSize: 13, weight: .bold)
+            lbl.font = UIFont.systemFont(ofSize: 13.5, weight: .bold)
             lbl.textColor = DiagnosticCSSTheme.red
-            lbl.text = "🚨 Đã dò toàn bộ \(totalCount) máy chủ Anisette (kể cả [\(failedName)]) nhưng TẤT CẢ đều đang lỗi hoặc bị Apple từ chối!\nChi tiết: \(lastDetail)"
+            lbl.text = "Máy chủ \(shortName) đang lỗi . Đã quét toàn bộ \(totalCount) máy chủ nhưng hiện chưa có máy chủ nào phản hồi tốt.\nChi tiết: \(lastDetail)"
             box.addSubview(lbl)
 
             NSLayoutConstraint.activate([
-                lbl.topAnchor.constraint(equalTo: box.topAnchor, constant: 11),
-                lbl.leadingAnchor.constraint(equalTo: box.leadingAnchor, constant: 11),
-                lbl.trailingAnchor.constraint(equalTo: box.trailingAnchor, constant: -11),
-                lbl.bottomAnchor.constraint(equalTo: box.bottomAnchor, constant: -11)
+                lbl.topAnchor.constraint(equalTo: box.topAnchor, constant: 12),
+                lbl.leadingAnchor.constraint(equalTo: box.leadingAnchor, constant: 12),
+                lbl.trailingAnchor.constraint(equalTo: box.trailingAnchor, constant: -12),
+                lbl.bottomAnchor.constraint(equalTo: box.bottomAnchor, constant: -12)
             ])
             return box
 
         case .appleAccountIssue(let srv, let detail):
+            let shortName = DiagnosticSerialHelper.conciseServerName(srv)
             let box = UIView()
             box.translatesAutoresizingMaskIntoConstraints = false
             box.backgroundColor = DiagnosticCSSTheme.orange.withAlphaComponent(0.10)
@@ -1802,88 +1877,51 @@ private final class SystemDiagnosticStartupPopupViewController: UIViewController
             let lbl = UILabel()
             lbl.translatesAutoresizingMaskIntoConstraints = false
             lbl.numberOfLines = 0
-            lbl.font = UIFont.systemFont(ofSize: 12.5, weight: .bold)
+            lbl.font = UIFont.systemFont(ofSize: 13, weight: .bold)
             lbl.textColor = DiagnosticCSSTheme.pureBlack
-            lbl.text = "🔑 Máy chủ [\(srv)] vẫn sống, nhưng Tài khoản Apple ID cần kiểm tra: \(detail)"
+            lbl.text = "🔑 Máy chủ \(shortName) vẫn sống, nhưng Tài khoản Apple ID cần đăng nhập lại: \(detail)"
             box.addSubview(lbl)
 
             NSLayoutConstraint.activate([
-                lbl.topAnchor.constraint(equalTo: box.topAnchor, constant: 10),
-                lbl.leadingAnchor.constraint(equalTo: box.leadingAnchor, constant: 11),
-                lbl.trailingAnchor.constraint(equalTo: box.trailingAnchor, constant: -11),
-                lbl.bottomAnchor.constraint(equalTo: box.bottomAnchor, constant: -10)
+                lbl.topAnchor.constraint(equalTo: box.topAnchor, constant: 11),
+                lbl.leadingAnchor.constraint(equalTo: box.leadingAnchor, constant: 12),
+                lbl.trailingAnchor.constraint(equalTo: box.trailingAnchor, constant: -12),
+                lbl.bottomAnchor.constraint(equalTo: box.bottomAnchor, constant: -11)
             ])
             return box
-
-        case .currentServerAliveNeedsAppleAuth:
-            return nil
         }
     }
 
-    private func makeCompactStepRow(title: String, state: DiagnosticCheckState) -> UIView
+    private func applyServerSwitchAndDismiss(chosen: VerifiedAnisetteServerInfo, tappedButton: UIButton?)
     {
-        let wrapper = UIView()
-        wrapper.translatesAutoresizingMaskIntoConstraints = false
+        #if !os(tvOS)
+        let generator = UINotificationFeedbackGenerator()
+        generator.notificationOccurred(.success)
+        #endif
 
-        let iconView = UIImageView()
-        iconView.translatesAutoresizingMaskIntoConstraints = false
-        let cfg = UIImage.SymbolConfiguration(pointSize: 14, weight: .bold)
+        onSelectServer(chosen)
 
-        let color: UIColor
-        let symbol: String
-        switch state {
-        case .success:
-            symbol = "checkmark.circle.fill"
-            color = DiagnosticCSSTheme.green
-        case .warning:
-            symbol = "exclamationmark.triangle.fill"
-            color = DiagnosticCSSTheme.orange
-        case .failure:
-            symbol = "xmark.octagon.fill"
-            color = DiagnosticCSSTheme.red
-        case .running, .idle:
-            symbol = "clock.fill"
-            color = DiagnosticCSSTheme.blue
+        if let sender = tappedButton {
+            let selectedText = "✅ Đã đổi sang: \(chosen.name) (\(chosen.pingMs)ms)"
+            if #available(iOS 15.0, *), var cfg = sender.configuration {
+                var attr = AttributedString(selectedText)
+                attr.font = UIFont.systemFont(ofSize: 13.5, weight: .heavy)
+                attr.foregroundColor = .white
+                cfg.attributedTitle = attr
+                cfg.baseBackgroundColor = DiagnosticCSSTheme.green
+                sender.configuration = cfg
+            } else {
+                sender.setTitle(selectedText, for: .normal)
+                sender.backgroundColor = DiagnosticCSSTheme.green
+            }
+            for btn in serverButtons where btn !== sender {
+                btn.alpha = 0.55
+            }
         }
 
-        iconView.image = UIImage(systemName: symbol, withConfiguration: cfg)
-        iconView.tintColor = color
-
-        let textLbl = UILabel()
-        textLbl.translatesAutoresizingMaskIntoConstraints = false
-        textLbl.numberOfLines = 0
-
-        let attr = NSMutableAttributedString(
-            string: "\(title): ",
-            attributes: [
-                .font: UIFont.systemFont(ofSize: 12.5, weight: .bold),
-                .foregroundColor: DiagnosticCSSTheme.pureBlack
-            ]
-        )
-        attr.append(NSAttributedString(
-            string: state.messageText,
-            attributes: [
-                .font: UIFont.systemFont(ofSize: 12, weight: .medium),
-                .foregroundColor: state.isHealthy ? UIColor.darkGray : color
-            ]
-        ))
-        textLbl.attributedText = attr
-
-        wrapper.addSubview(iconView)
-        wrapper.addSubview(textLbl)
-
-        NSLayoutConstraint.activate([
-            iconView.leadingAnchor.constraint(equalTo: wrapper.leadingAnchor),
-            iconView.topAnchor.constraint(equalTo: wrapper.topAnchor, constant: 2),
-            iconView.widthAnchor.constraint(equalToConstant: 17),
-            iconView.heightAnchor.constraint(equalToConstant: 17),
-
-            textLbl.leadingAnchor.constraint(equalTo: iconView.trailingAnchor, constant: 7),
-            textLbl.trailingAnchor.constraint(equalTo: wrapper.trailingAnchor),
-            textLbl.topAnchor.constraint(equalTo: wrapper.topAnchor),
-            textLbl.bottomAnchor.constraint(equalTo: wrapper.bottomAnchor)
-        ])
-        return wrapper
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { [weak self] in
+            self?.dismiss(animated: true)
+        }
     }
 
     @objc private func handleQuickSwitchServer(_ sender: UIButton)
@@ -1891,32 +1929,7 @@ private final class SystemDiagnosticStartupPopupViewController: UIViewController
         let idx = sender.tag
         guard idx >= 0 && idx < healthyServersList.count else { return }
         let chosen = healthyServersList[idx]
-        onSelectServer(chosen)
-
-        let selectedText = "✅ ĐÃ CHUYỂN SANG: \(chosen.name) (\(chosen.pingMs)ms)"
-        if #available(iOS 15.0, *), var cfg = sender.configuration {
-            var attr = AttributedString(selectedText)
-            attr.font = UIFont.systemFont(ofSize: 12.5, weight: .bold)
-            cfg.attributedTitle = attr
-            cfg.baseBackgroundColor = DiagnosticCSSTheme.blue
-            sender.configuration = cfg
-        } else {
-            sender.setTitle(selectedText, for: .normal)
-            sender.backgroundColor = DiagnosticCSSTheme.blue
-        }
-
-        for btn in serverButtons where btn !== sender {
-            btn.alpha = 0.5
-        }
-
-        let otherStepsHealthy = report.stepStates.enumerated().allSatisfy { index, st in
-            index == 2 || st.isHealthy
-        }
-        if otherStepsHealthy {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.75) { [weak self] in
-                self?.dismiss(animated: true)
-            }
-        }
+        applyServerSwitchAndDismiss(chosen: chosen, tappedButton: sender)
     }
 
     @objc private func handleDismissTapped()
@@ -1924,11 +1937,23 @@ private final class SystemDiagnosticStartupPopupViewController: UIViewController
         self.dismiss(animated: true)
     }
 
-    @objc private func handleOpenDoctorTapped()
+    /// Nút "Đổi Máy Chủ": Tự động chọn ngay máy chủ tốt có ping thấp nhất
+    @objc private func handlePrimaryActionTapped(_ sender: UIButton)
     {
-        let action = self.onOpenFullDoctor
-        self.dismiss(animated: true) {
-            action()
+        if let lowestPingServer = healthyServersList.min(by: { $0.pingMs < $1.pingMs }) {
+            let matchedIdx = healthyServersList.firstIndex(of: lowestPingServer) ?? 0
+            let targetBtn = (matchedIdx < serverButtons.count) ? serverButtons[matchedIdx] : nil
+
+            sender.setTitle("✓ Đã Đổi", for: .normal)
+            sender.backgroundColor = DiagnosticCSSTheme.green
+            sender.isEnabled = false
+
+            applyServerSwitchAndDismiss(chosen: lowestPingServer, tappedButton: targetBtn)
+        } else {
+            let action = self.onOpenFullDoctor
+            self.dismiss(animated: true) {
+                action()
+            }
         }
     }
 }
@@ -1964,8 +1989,7 @@ final class SystemDiagnosticViewController: UIViewController
     private let scrollView = UIScrollView()
     private let contentStack = UIStackView()
 
-    private let heroCard = UIView()
-    private let heroGradientLayer = CAGradientLayer()
+    private let heroCard = DiagnosticHeroGradientView()
     private let closeButton = UIButton(type: .system)
     private let networkPillView = UIView()
     private let networkBadgeLabel = UILabel()
@@ -1976,6 +2000,7 @@ final class SystemDiagnosticViewController: UIViewController
     private var stepCards: [StepCardViews] = []
 
     private let quickServersWrapper = UIView()
+    private let quickServersSummaryLabel = UILabel()
     private let quickServersStack = UIStackView()
     private var displayedHealthyServers: [VerifiedAnisetteServerInfo] = []
 
@@ -2038,24 +2063,25 @@ final class SystemDiagnosticViewController: UIViewController
     override func viewDidLayoutSubviews()
     {
         super.viewDidLayoutSubviews()
-        heroGradientLayer.frame = heroCard.bounds
         startButtonGradientLayer.frame = startButton.bounds
     }
 
     func applyExternalReportIfAvailable()
     {
-        guard !isRunningDiagnostic,
-              !stepCards.isEmpty,
-              let report = SystemDiagnosticEngine.shared.latestReport else { return }
+        guard !isRunningDiagnostic, !stepCards.isEmpty else { return }
 
-        for i in 0..<min(stepCards.count, report.stepStates.count) {
-            updateStep(i, state: report.stepStates[i])
+        if let report = SystemDiagnosticEngine.shared.latestReport {
+            for i in 0..<min(stepCards.count, report.stepStates.count) {
+                updateStep(i, state: report.stepStates[i])
+            }
+            if let count = report.step5InstalledAppCount {
+                stepCards[4].titleLabel.text = "5. App đang cài (\(count) ứng dụng)"
+            }
+            renderQuickServersBox(from: report.anisetteSummary)
+            showRemediation(report.remediationTips)
+        } else if let startupSummary = SystemDiagnosticEngine.shared.latestStartupAnisetteSummary {
+            renderQuickServersBox(from: startupSummary)
         }
-        if let count = report.step5InstalledAppCount {
-            stepCards[4].titleLabel.text = "5. App đang cài (\(count) ứng dụng)"
-        }
-        renderQuickServersBox(from: report.anisetteSummary)
-        showRemediation(report.remediationTips)
     }
 
     private func updateCloseButtonVisibility()
@@ -2156,18 +2182,12 @@ final class SystemDiagnosticViewController: UIViewController
         heroCard.translatesAutoresizingMaskIntoConstraints = false
         heroCard.layer.cornerRadius = DiagnosticCSSTheme.cornerRadius
         heroCard.layer.masksToBounds = false
+        heroCard.layer.borderWidth = 1.2
+        heroCard.layer.borderColor = UIColor.white.withAlphaComponent(0.32).cgColor
         heroCard.layer.shadowColor = DiagnosticCSSTheme.blue.cgColor
         heroCard.layer.shadowOffset = CGSize(width: 0, height: 7)
         heroCard.layer.shadowRadius = 16
         heroCard.layer.shadowOpacity = 0.28
-
-        heroGradientLayer.colors = [DiagnosticCSSTheme.heroStart, DiagnosticCSSTheme.heroEnd]
-        heroGradientLayer.startPoint = CGPoint(x: 0, y: 0)
-        heroGradientLayer.endPoint = CGPoint(x: 1, y: 1)
-        heroGradientLayer.cornerRadius = DiagnosticCSSTheme.cornerRadius
-        heroGradientLayer.borderWidth = 1.2
-        heroGradientLayer.borderColor = UIColor.white.withAlphaComponent(0.32).cgColor
-        heroCard.layer.insertSublayer(heroGradientLayer, at: 0)
 
         let iconBadge = UIView()
         iconBadge.translatesAutoresizingMaskIntoConstraints = false
@@ -2195,6 +2215,7 @@ final class SystemDiagnosticViewController: UIViewController
         titleLabel.text = "Bác Sĩ Hệ Thống"
         titleLabel.font = UIFont.systemFont(ofSize: 22, weight: .heavy)
         titleLabel.textColor = DiagnosticCSSTheme.white
+        titleLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
         titleLabel.layer.shadowColor = UIColor.black.cgColor
         titleLabel.layer.shadowOffset = CGSize(width: 0, height: 2)
         titleLabel.layer.shadowRadius = 4
@@ -2214,7 +2235,7 @@ final class SystemDiagnosticViewController: UIViewController
 
         let subLabel = UILabel()
         subLabel.translatesAutoresizingMaskIntoConstraints = false
-        subLabel.text = "✨ Tự động khám ngầm khi mở App • Dò toàn bộ Máy chủ Anisette, VPN, Pairing, Chứng chỉ & Chuẩn ID"
+        subLabel.text = "✨ Tự dò Máy chủ Anisette ngầm khi mở App • Kiểm tra toàn diện VPN, Pairing, Chứng chỉ & Chuẩn ID"
         subLabel.font = UIFont.systemFont(ofSize: 12.5, weight: .semibold)
         subLabel.textColor = DiagnosticCSSTheme.white.withAlphaComponent(0.96)
         subLabel.textAlignment = .center
@@ -2288,8 +2309,10 @@ final class SystemDiagnosticViewController: UIViewController
     private func setupStartActionCard()
     {
         startButton.translatesAutoresizingMaskIntoConstraints = false
-        startButton.setTitle("  🩺 NHẤP VÀO ĐÂY ĐỂ KHÁM BỆNH TOÀN DIỆN  ", for: .normal)
+        startButton.setTitle("🩺 NHẤP VÀO ĐÂY ĐỂ KHÁM BỆNH", for: .normal)
         startButton.titleLabel?.font = UIFont.systemFont(ofSize: 15.5, weight: .heavy)
+        startButton.titleLabel?.adjustsFontSizeToFitWidth = true
+        startButton.titleLabel?.minimumScaleFactor = 0.82
         startButton.setTitleColor(DiagnosticCSSTheme.white, for: .normal)
         startButton.layer.cornerRadius = 15
         startButton.layer.masksToBounds = false
@@ -2323,7 +2346,7 @@ final class SystemDiagnosticViewController: UIViewController
         let header = makeSectionHeader(
             title: "ĐỔI NHANH SANG MÁY CHỦ ANISETTE TỐT",
             icon: "bolt.horizontal.circle.fill",
-            accentColor: DiagnosticCSSTheme.green
+            accentColor: DiagnosticCSSTheme.blue
         )
 
         let container = UIView()
@@ -2331,12 +2354,26 @@ final class SystemDiagnosticViewController: UIViewController
         container.backgroundColor = DiagnosticCSSTheme.white
         container.layer.cornerRadius = DiagnosticCSSTheme.cornerRadius
         container.layer.borderWidth = 1.2
-        container.layer.borderColor = DiagnosticCSSTheme.green.withAlphaComponent(0.45).cgColor
+        container.layer.borderColor = DiagnosticCSSTheme.blue.withAlphaComponent(0.38).cgColor
+        container.layer.shadowColor = DiagnosticCSSTheme.blue.cgColor
+        container.layer.shadowOffset = CGSize(width: 0, height: 4)
+        container.layer.shadowRadius = 10
+        container.layer.shadowOpacity = 0.08
+
+        quickServersSummaryLabel.translatesAutoresizingMaskIntoConstraints = false
+        quickServersSummaryLabel.font = UIFont.systemFont(ofSize: 13.5, weight: .bold)
+        quickServersSummaryLabel.textColor = DiagnosticCSSTheme.pureBlack
+        quickServersSummaryLabel.numberOfLines = 0
 
         quickServersStack.translatesAutoresizingMaskIntoConstraints = false
         quickServersStack.axis = .vertical
-        quickServersStack.spacing = 8
-        container.addSubview(quickServersStack)
+        quickServersStack.spacing = 9
+
+        let innerVStack = UIStackView(arrangedSubviews: [quickServersSummaryLabel, quickServersStack])
+        innerVStack.translatesAutoresizingMaskIntoConstraints = false
+        innerVStack.axis = .vertical
+        innerVStack.spacing = 10
+        container.addSubview(innerVStack)
 
         let vStack = UIStackView(arrangedSubviews: [header, container])
         vStack.translatesAutoresizingMaskIntoConstraints = false
@@ -2350,10 +2387,10 @@ final class SystemDiagnosticViewController: UIViewController
             vStack.trailingAnchor.constraint(equalTo: quickServersWrapper.trailingAnchor),
             vStack.bottomAnchor.constraint(equalTo: quickServersWrapper.bottomAnchor),
 
-            quickServersStack.topAnchor.constraint(equalTo: container.topAnchor, constant: 12),
-            quickServersStack.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 12),
-            quickServersStack.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -12),
-            quickServersStack.bottomAnchor.constraint(equalTo: container.bottomAnchor, constant: -12)
+            innerVStack.topAnchor.constraint(equalTo: container.topAnchor, constant: 13),
+            innerVStack.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 13),
+            innerVStack.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -13),
+            innerVStack.bottomAnchor.constraint(equalTo: container.bottomAnchor, constant: -13)
         ])
 
         contentStack.addArrangedSubview(quickServersWrapper)
@@ -2368,21 +2405,26 @@ final class SystemDiagnosticViewController: UIViewController
         displayedHealthyServers = []
 
         guard let summary,
-              case .currentFailedFoundAlternatives(_, _, let healthyServers, _) = summary,
+              case .currentFailedFoundAlternatives(let failedLabel, _, let healthyServers, let scannedCount) = summary,
               !healthyServers.isEmpty else {
             quickServersWrapper.isHidden = true
             return
         }
 
-        displayedHealthyServers = healthyServers
-        for (idx, srv) in healthyServers.enumerated() {
-            let bestBadge = (idx == 0) ? " ⭐️ Khuyên dùng" : ""
+        let sortedServers = healthyServers.sorted { $0.pingMs < $1.pingMs }
+        displayedHealthyServers = sortedServers
+
+        let shortFailed = DiagnosticSerialHelper.conciseServerName(failedLabel)
+        quickServersSummaryLabel.text = "Máy chủ \(shortFailed) đang lỗi . Đã quét \(scannedCount) máy chủ khác - Có \(sortedServers.count) máy chủ tốt:"
+
+        for (idx, srv) in sortedServers.enumerated() {
+            let bestBadge = (idx == 0) ? " • Ping thấp nhất" : ""
             let btn = makeHealthyServerActionButton(
                 index: idx,
                 server: srv,
-                prefixTitle: "⚡ Chuyển sang",
+                prefixTitle: "⚡ Đổi sang",
                 badgeSuffix: bestBadge,
-                cornerRadius: 11
+                cornerRadius: 12
             )
             btn.addTarget(self, action: #selector(handleSelectHealthyServer(_:)), for: .touchUpInside)
             quickServersStack.addArrangedSubview(btn)
@@ -2396,8 +2438,18 @@ final class SystemDiagnosticViewController: UIViewController
         guard idx >= 0 && idx < displayedHealthyServers.count else { return }
         let chosen = displayedHealthyServers[idx]
 
+        #if !os(tvOS)
+        let generator = UINotificationFeedbackGenerator()
+        generator.notificationOccurred(.success)
+        #endif
+
         SystemDiagnosticEngine.shared.switchActiveAnisetteServer(to: chosen)
-        updateStep(2, state: .success("Đã chuyển sang máy chủ TỐT [\(chosen.name)] (\(chosen.pingMs)ms • Đã xin thử thành công ID '\(chosen.testedAppName)')."))
+        SystemDiagnosticEngine.shared.latestStartupAnisetteSummary = .currentServerHealthy(
+            serverLabel: chosen.name,
+            pingMs: chosen.pingMs,
+            totalMs: chosen.totalMs
+        )
+        updateStep(2, state: .success("Đã đổi sang máy chủ TỐT [\(chosen.name)] (\(chosen.pingMs)ms • Đã xin thử thành công ID '\(chosen.testedAppName)')."))
         quickServersWrapper.isHidden = true
     }
 
@@ -2510,6 +2562,7 @@ final class SystemDiagnosticViewController: UIViewController
         pillLabel.text = "Chờ khám"
         pillLabel.font = UIFont.systemFont(ofSize: 11, weight: .bold)
         pillLabel.textColor = DiagnosticCSSTheme.blue
+        pillLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
         pillView.addSubview(pillLabel)
 
         let statusBox = UIView()
@@ -2811,7 +2864,7 @@ final class SystemDiagnosticViewController: UIViewController
         isRunningDiagnostic = true
         startButton.isEnabled = false
         startButton.alpha = 0.75
-        startButton.setTitle("  ⏳ BÁC SĨ ĐANG KHÁM & DÒ MÁY CHỦ...  ", for: .normal)
+        startButton.setTitle("⏳ BÁC SĨ ĐANG KHÁM & DÒ MÁY CHỦ...", for: .normal)
 
         resetAllStepsToIdle()
         updateNetworkBadge()
@@ -2837,10 +2890,8 @@ final class SystemDiagnosticViewController: UIViewController
             self.isRunningDiagnostic = false
             self.startButton.isEnabled = true
             self.startButton.alpha = 1.0
-            self.startButton.setTitle("  🩺 NHẤP VÀO ĐÂY ĐỂ KHÁM BỆNH TOÀN DIỆN  ", for: .normal)
+            self.startButton.setTitle("🩺 NHẤP VÀO ĐÂY ĐỂ KHÁM BỆNH", for: .normal)
             self.updateNetworkBadge()
         }
     }
 }
-
-	

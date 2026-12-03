@@ -219,10 +219,10 @@ private actor AnisetteProbeCoordinator {
         serverURL: URL,
         identifier: UUID,
         existingBlob: Data?,
-        headers: AnisetteRequestHeaders,
         timeout: TimeInterval
     ) async throws -> (data: ALTAnisetteData, newBlob: Data?, isV1: Bool) {
         let v1Flag = V1FlagBox()
+        let headers = await AnisetteConfigManager.shared.makeRequestHeaders()
         let pair: (ALTAnisetteData, Data?) = try await runWithTimeout(seconds: timeout) {
             try await SideSign.AnisetteDataManager.shared.fetchAnisetteDataWithFailover(
                 servers: [serverURL],
@@ -333,7 +333,6 @@ private actor AnisetteProbeCoordinator {
 
         let storedBlob = AnisetteConfigManager.shared.anisetteAdiBlob.flatMap { Data(base64Encoded: $0) }
         let identifier = await AnisetteConfigManager.shared.resolveDeviceIdentifier()
-        let headers = await AnisetteConfigManager.shared.makeRequestHeaders()
 
         let startTime = Date()
         var fetchedData: ALTAnisetteData?
@@ -348,7 +347,6 @@ private actor AnisetteProbeCoordinator {
                 serverURL: serverURL,
                 identifier: identifier,
                 existingBlob: storedBlob,
-                headers: headers,
                 timeout: 12.0
             )
             fetchedData = attempt1.data
@@ -368,7 +366,6 @@ private actor AnisetteProbeCoordinator {
                         serverURL: serverURL,
                         identifier: identifier,
                         existingBlob: nil,
-                        headers: headers,
                         timeout: 13.0
                     )
                     fetchedData = attempt2.data
@@ -660,7 +657,7 @@ private enum AnisetteSmartScanner {
             defaults.defaultServerURL = trimmed
         }
 
-        // Lưu luôn adi.pb hợp lệ vừa cấp cho máy chủ V3 mới để bấm Làm mới ăn ngay
+        // Lưu luôn adi.pb hợp lệ vừa cấp cho máy chủ V3 mới để bấm Làm mới ăn ngay (không ảnh hưởng phiên đăng nhập Apple ID)
         if let freshBlob = candidate.provisionedAdiBlobBase64, !freshBlob.isEmpty {
             AnisetteConfigManager.shared.anisetteAdiBlob = freshBlob
         }
@@ -2893,262 +2890,212 @@ final class SystemDiagnosticViewController: UIViewController
                 )
             }
 
-            let modeNote = defaults.useOnDeviceAnisette ? " [Anisette Nội bộ + \(okServer.displayLabel)]" : " [\(okServer.displayLabel)]"
-            let verifyNote = okServer.verifiedViaInstalledAccount
-                ? "Apple Developer Portal OK • "
-                : "SideSign OK • "
-            let healedNote = okServer.healedStaleAdiBlob ? " (Đã tự làm mới adi.pb)" : ""
-            return (.success("✅ Rất tốt (\(verifyNote)\(okServer.latencyMs)ms)\(modeNote)\(healedNote)"), nil)
+           
 
-        case .offline:
-            if defaults.useOnDeviceAnisette {
-                return (.warning("⚠️ Máy đang ngoại tuyến, nhưng đang bật chế độ Anisette Nội bộ (On-Device)."), nil)
-            }
+            let modeNote = defaults.useOnDeviceAnisette ? " [Anisette Nội bộ + \(okServer.displayLabel)]" : " [\(okServer.displayLabel)]"
+            let verifyBadge = okServer.verifiedViaInstalledAccount
+                ? "Xác thực phiên Làm mới Apple OK"
+                : "Xác thực SideSign OK"
+            let healedNote = okServer.healedStaleAdiBlob ? " • Đã tự làm mới adi.pb" : ""
+
             return (
-                .failure("❌ Không có kết nối mạng Internet để kiểm tra Máy chủ Anisette (\(currentLabel))."),
-                "Không có mạng Internet: Hãy bật Wi-Fi hoặc Dữ liệu di động (4G/5G) trước khi kiểm tra Máy chủ Anisette."
+                .success("✅ Hoạt động hoàn hảo\(modeNote) • \(verifyBadge) (\(okServer.latencyMs)ms)\(healedNote)"),
+                nil
             )
 
-        case .blockedByApple(let errorCode, let detail):
-            let reasonBadge: String = {
-                if let detail, !detail.isEmpty { return " (\(detail))" }
-                if let errorCode { return " (Mã \(errorCode))" }
-                return ""
+        case .offline:
+            return (
+                .failure("❌ Thiết bị đang mất kết nối Internet nên không thể kiểm tra Máy chủ Anisette!"),
+                "Mất kết nối Internet: Bạn hãy bật Wi-Fi hoặc Dữ liệu di động (4G/5G) rồi bấm Khám bệnh lại nhé!"
+            )
+
+        case .blockedByApple(let code, let detail), .unhealthy(let detail as String?), .healthy:
+            let errorSummary: String = {
+                if case .blockedByApple(let c, let d) = primaryProbe {
+                    if let d, !d.isEmpty { return d }
+                    if let c { return "Bị Apple từ chối (Mã \(c))" }
+                    return "Lỗi cấp phép Apple ADI"
+                }
+                if let detail, !detail.isEmpty {
+                    return detail
+                }
+                return "Không phản hồi dữ liệu bảo mật"
             }()
-            updateStep(2, state: .running("Máy chủ \(currentLabel) lỗi cấp phép\(reasonBadge) -> Đang thử phiên Làm mới thật trên máy chủ khác..."))
 
-            let workingServers = await AnisetteSmartScanner.scanHealthyAlternatives(
+            updateStep(2, state: .running("Máy chủ [\(currentLabel)] gặp lỗi (\(errorSummary)). Đang tự động dò máy chủ dự phòng tốt nhất..."))
+
+            let workingAlternatives = await AnisetteSmartScanner.scanHealthyAlternatives(
                 excluding: currentURLString,
-                maxVerifiedToFind: 2
-            ) { [weak self] stepMsg in
-                self?.updateStep(2, state: .running(stepMsg))
-            }
-
-            if let best = workingServers.first {
-                let goodNames = workingServers.prefix(3).map { $0.displayLabel }.joined(separator: ", ")
-                let errText = "❌ Máy chủ hiện tại (\(currentLabel)) KHÔNG THỂ LÀM MỚI\(reasonBadge)! Máy chủ hoạt động tốt: \(goodNames)."
-                let tipText = "Đổi Máy chủ Anisette ngay: Máy chủ \(currentLabel) gặp lỗi cấp phép\(reasonBadge). Hệ thống đã chạy thử phiên Developer Portal thực tế và xác nhận máy chủ [\(best.displayLabel)] hoạt động hoàn hảo (\(best.latencyMs)ms). Bạn hãy vào Tab Cài đặt -> Máy chủ Anisette và chọn [\(best.name)] nhé!"
-                return (.failure(errText), tipText)
-            } else {
-                if defaults.useOnDeviceAnisette {
-                    return (.warning("⚠️ Các máy chủ công cộng hiện đang lỗi cấp phép, nhưng máy đang bật Anisette Nội bộ."), nil)
+                maxVerifiedToFind: 2,
+                onProgress: { [weak self] progressText in
+                    self?.updateStep(2, state: .running(progressText))
                 }
-                let errText = "❌ Máy chủ \(currentLabel) và toàn bộ máy chủ dự phòng hiện đều bị lỗi cấp phép với Apple! Hãy theo dõi Tab Sửa lỗi."
-                let tipText = "Tất cả máy chủ Anisette đều bị từ chối: Hệ thống đã tự động kiểm tra từng máy chủ qua bộ lõi SideSign nhưng chưa có máy chủ nào được cấp phép. Bạn vui lòng để ý Tab \"Sửa lỗi\" nhé, sẽ có cập nhật ngay khi có giải pháp mới!"
-                return (.failure(errText), tipText)
-            }
+            )
 
-        case .healthy, .unhealthy:
-            let failNote: String = {
-                if case .unhealthy(let reason) = primaryProbe, let reason, !reason.isEmpty {
-                    return " (\(reason))"
+            if let bestServer = workingAlternatives.first
+            {
+                AnisetteSmartScanner.applyCandidate(bestServer)
+                if let tabVC = self.tabBarController as? TabBarController {
+                    tabVC.refreshVisibleSettingsTabIfNeeded()
                 }
-                return ""
-            }()
-            updateStep(2, state: .running("Máy chủ \(currentLabel) lỗi phản hồi\(failNote) -> Đang thử phiên Làm mới thật trên máy chủ khác..."))
 
-            let workingServers = await AnisetteSmartScanner.scanHealthyAlternatives(
-                excluding: currentURLString,
-                maxVerifiedToFind: 2
-            ) { [weak self] stepMsg in
-                self?.updateStep(2, state: .running(stepMsg))
-            }
+                let verifyTag = bestServer.verifiedViaInstalledAccount
+                    ? "Đã xác thực phiên Làm mới với tài khoản Apple ID"
+                    : "Đã xác thực qua bộ lõi SideSign"
 
-            if let best = workingServers.first {
-                let goodNames = workingServers.prefix(3).map { $0.displayLabel }.joined(separator: ", ")
-                let errText = "❌ Máy chủ hiện tại (\(currentLabel)) đang lỗi\(failNote)! Máy chủ hoạt động tốt: \(goodNames)."
-                let tipText = "Đổi Máy chủ Anisette: Máy chủ \(currentLabel) không phản hồi hợp lệ\(failNote), nhưng máy chủ [\(best.displayLabel)] đã vượt qua bài kiểm tra phiên Làm mới thực tế (\(best.latencyMs)ms). Bạn hãy vào Tab Cài đặt -> Máy chủ Anisette và chọn [\(best.name)] nhé!"
-                return (.failure(errText), tipText)
-            } else {
-                if defaults.useOnDeviceAnisette {
-                    return (.warning("⚠️ Các máy chủ công cộng hiện không phản hồi, nhưng máy đang bật Anisette Nội bộ."), nil)
+                if bestServer.appleSessionNeedsRelogin {
+                    return (
+                        .warning("⚠️ Đã tự động chuyển từ [\(currentLabel)] sang [\(bestServer.displayLabel)] (\(bestServer.latencyMs)ms), nhưng phiên Apple ID cần đăng nhập lại!"),
+                        "Đã đổi sang máy chủ tốt [\(bestServer.displayLabel)], nhưng phiên đăng nhập Apple ID cũ của bạn đã hết hạn. Hãy vào Tab Cài đặt -> Tài khoản để đăng nhập lại Apple ID nhé!"
+                    )
                 }
-                let errText = "❌ Tất cả máy chủ Anisette hiện tại đều đang sập hoặc bị Apple từ chối! Hãy theo dõi Tab Sửa lỗi."
-                let tipText = "Tất cả máy chủ Anisette đều đang lỗi / bị Apple chặn: Hệ thống đã tự động quét toàn bộ danh sách qua SideSign nhưng chưa có máy chủ nào vượt qua. Bạn vui lòng để ý Tab \"Sửa lỗi\" nhé, sẽ có cập nhật ngay khi có giải pháp mới!"
-                return (.failure(errText), tipText)
+
+                return (
+                    .success("✅ Máy chủ cũ [\(currentLabel)] lỗi → Đã tự động chuyển sang [\(bestServer.displayLabel)] (\(verifyTag) • \(bestServer.latencyMs)ms)!"),
+                    nil
+                )
+            }
+            else
+            {
+                return (
+                    .failure("❌ Máy chủ [\(currentLabel)] đang lỗi (\(errorSummary)) và toàn bộ máy chủ dự phòng hiện cũng không phản hồi!"),
+                    "Tất cả máy chủ Anisette hiện đang sập hoặc bảo trì: Bạn vui lòng chờ ít phút rồi thử lại, hoặc theo dõi thông báo cập nhật máy chủ mới tại Tab \"Sửa lỗi\" nhé!"
+                )
             }
         }
-    }
-
-    private static func normalizeSerial(_ raw: String?) -> String
-    {
-        guard let raw else { return "" }
-        var cleaned = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-            .lowercased()
-            .replacingOccurrences(of: ":", with: "")
-            .replacingOccurrences(of: " ", with: "")
-            .replacingOccurrences(of: "-", with: "")
-        if cleaned.hasPrefix("0x") {
-            cleaned = String(cleaned.dropFirst(2))
-        }
-        while cleaned.count > 1 && cleaned.first == "0" {
-            cleaned.removeFirst()
-        }
-        return cleaned
     }
 
     private func checkActiveRootCertificate() -> (serialNumber: String?, message: String)
     {
-        let context = DatabaseManager.shared.viewContext
-        var hasActiveAccount = false
+        var result: (serialNumber: String?, message: String) = (nil, "❌ Chưa đăng nhập tài khoản Apple ID!")
 
+        let context = DatabaseManager.shared.persistentContainer.viewContext
         context.performAndWait {
-            hasActiveAccount = (DatabaseManager.shared.activeAccount(in: context) != nil)
+            guard let team = DatabaseManager.shared.activeTeam(in: context) else {
+                result = (nil, "❌ Chưa có Tài khoản / Team phát triển kích hoạt (Hãy đăng nhập Apple ID trong Cài đặt).")
+                return
+            }
+
+            let teamName = team.name.isEmpty ? (team.account?.name ?? "Apple ID") : team.name
+
+            guard let cert = team.activeCertificate else {
+                result = (nil, "❌ Tài khoản [\(teamName)] chưa có Chứng chỉ phát triển (Active Certificate)!")
+                return
+            }
+
+            let serial = cert.serialNumber.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !serial.isEmpty else {
+                result = (nil, "❌ Chứng chỉ hiện tại của [\(teamName)] bị thiếu số Serial hợp lệ!")
+                return
+            }
+
+            let shortSerial = serial.count > 10 ? "\(serial.prefix(10))..." : serial
+            result = (serial, "✅ Chứng chỉ gốc hợp lệ • Tài khoản: \(teamName) (Serial: \(shortSerial))")
         }
 
-        let activeCertSerial = CertificateManager.shared.activeCertificate?.serialNumber
-            ?? CertificateManager.shared.getSigningCertificate(at: Bundle.Info.activeBundleURL)?.serialNumber
+        return result
+    }
 
-        guard let serial = activeCertSerial?.trimmingCharacters(in: .whitespacesAndNewlines),
-              !serial.isEmpty else {
-            return (nil, "❌ Chứng chỉ lỗi hoặc chưa đăng nhập tài khoản Apple ID!")
-        }
-
-        let shortSerial = serial.count > 10 ? "\(serial.prefix(10))..." : serial
-        let accountNote = hasActiveAccount ? "Đã đăng nhập Apple ID" : "Chứng chỉ lưu sẵn"
-        return (serial, "✅ Hợp lệ (\(accountNote) • Serial: \(shortSerial))")
+    private func normalizeCertSerial(_ raw: String) -> String
+    {
+        let cleaned = raw
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: ":", with: "")
+            .replacingOccurrences(of: " ", with: "")
+            .uppercased()
+        let droppedLeadingZeros = String(cleaned.drop(while: { $0 == "0" }))
+        return droppedLeadingZeros.isEmpty ? cleaned : droppedLeadingZeros
     }
 
     private func checkInstalledAppsCertificateSync(activeRootSerial: String) -> (totalCount: Int, mismatchedAppNames: [String])
     {
-        let context = DatabaseManager.shared.viewContext
-        var total = 0
-        var mismatched: [String] = []
+        let normalizedRoot = normalizeCertSerial(activeRootSerial)
+        var totalApps = 0
+        var mismatchedNames: [String] = []
 
-        let normalizedRoot = Self.normalizeSerial(activeRootSerial)
-        let activeTeamID: String? = {
-            var teamID: String?
-            context.performAndWait {
-                teamID = DatabaseManager.shared.activeTeam(in: context)?.identifier
-            }
-            return teamID
-        }()
-
+        let context = DatabaseManager.shared.persistentContainer.viewContext
         context.performAndWait {
-            let allApps = InstalledApp.all(in: context)
-            total = allApps.count
-            var didRepairDatabase = false
+            let fetchRequest = InstalledApp.fetchRequest() as! NSFetchRequest<InstalledApp>
+            fetchRequest.returnsObjectsAsFaults = false
 
-            for app in allApps
+            guard let installedApps = try? context.fetch(fetchRequest) else { return }
+
+            for app in installedApps
             {
-                var resolvedSerial = app.certificateSerialNumber?.trimmingCharacters(in: .whitespacesAndNewlines)
-
-                if resolvedSerial == nil || resolvedSerial!.isEmpty {
-                    if let signedCert = CertificateManager.shared.getSigningCertificate(for: app) {
-                        resolvedSerial = signedCert.serialNumber
-                    }
+                if app.bundleIdentifier.lowercased().contains("com.SideStore.SideStore") && !app.isActive {
+                    continue
                 }
 
-                let resignedProfile = app.customProvisioningProfile
-                if resolvedSerial == nil || resolvedSerial!.isEmpty,
-                   let profileCerts = resignedProfile?.certificates,
-                   !profileCerts.isEmpty
+                totalApps += 1
+
+                guard let profile = app.provisioningProfile else {
+                    mismatchedNames.append(app.name)
+                    continue
+                }
+
+                let profileSerials = profile.certificates.map { normalizeCertSerial($0.serialNumber) }
+                if !profileSerials.isEmpty && !profileSerials.contains(normalizedRoot)
                 {
-                    if let matched = profileCerts.first(where: { Self.normalizeSerial($0.serialNumber) == normalizedRoot }) {
-                        resolvedSerial = matched.serialNumber
-                    } else {
-                        resolvedSerial = profileCerts.first?.serialNumber
-                    }
+                    mismatchedNames.append(app.name)
                 }
-
-                let normalizedAppSerial = Self.normalizeSerial(resolvedSerial)
-                var isMatchedWithRoot = false
-
-                if !normalizedAppSerial.isEmpty && !normalizedRoot.isEmpty {
-                    if normalizedAppSerial == normalizedRoot {
-                        isMatchedWithRoot = true
-                    } else if let profileCerts = resignedProfile?.certificates,
-                              profileCerts.contains(where: { Self.normalizeSerial($0.serialNumber) == normalizedRoot }) {
-                        resolvedSerial = activeRootSerial
-                        isMatchedWithRoot = true
-                    }
-                } else {
-                    let effectiveExpiration = resignedProfile?.expirationDate ?? app.expirationDate
-                    let sameTeam = (activeTeamID == nil) || (app.team?.identifier == activeTeamID) || (resignedProfile?.teamIdentifier == activeTeamID)
-                    if effectiveExpiration > Date() && (app.useMainProfile || sameTeam) {
-                        resolvedSerial = activeRootSerial
-                        isMatchedWithRoot = true
-                    }
-                }
-
-                if isMatchedWithRoot {
-                    let finalSerial = (resolvedSerial?.isEmpty == false) ? resolvedSerial! : activeRootSerial
-                    if app.certificateSerialNumber != finalSerial {
-                        app.certificateSerialNumber = finalSerial
-                        didRepairDatabase = true
-                    }
-                    if app.certificateStatus != .valid(isCrossSigned: false) {
-                        app.certificateStatus = .valid(isCrossSigned: false)
-                        didRepairDatabase = true
-                    }
-                } else {
-                    mismatched.append(app.name)
-                }
-            }
-
-            if didRepairDatabase && context.hasChanges {
-                try? context.save()
             }
         }
 
-        mismatched.sort()
-        return (total, mismatched)
+        return (totalApps, mismatchedNames)
     }
 
     private func checkInstalledAppsMainProfileStandard() -> (checkedCount: Int, legacyMultiIDAppNames: [String])
     {
-        let context = DatabaseManager.shared.viewContext
-        var checkedCount = 0
-        var legacyApps: [String] = []
+        var checked = 0
+        var legacyNames: [String] = []
 
-        if UserDefaults.standard.customizeAppExtensions == .keepAll {
-            UserDefaults.standard.customizeAppExtensions = .useMainProfile
-        }
-
+        let context = DatabaseManager.shared.persistentContainer.viewContext
         context.performAndWait {
-            let allApps = InstalledApp.all(in: context)
-            var didSyncSafeApps = false
+            let fetchRequest = InstalledApp.fetchRequest() as! NSFetchRequest<InstalledApp>
+            fetchRequest.returnsObjectsAsFaults = false
 
-            for app in allApps
+            guard let installedApps = try? context.fetch(fetchRequest) else { return }
+
+            for app in installedApps
             {
-                if app.bundleIdentifier == StoreApp.altstoreAppID || app.bundleIdentifier.isAltStoreAppID
-                {
+                if InstalledApp.isSideStoreBundleID(app.bundleIdentifier) {
                     continue
                 }
 
-                checkedCount += 1
+                let extensions = app.appExtensions
+                guard !extensions.isEmpty else { continue }
 
-                let hasExtensionsInBundle: Bool = {
-                    if let cachedBundle = ALTApplication(fileURL: app.fileURL) {
-                        if cachedBundle.isAltStoreApp {
-                            return false
-                        }
-                        return !cachedBundle.appExtensions.isEmpty
-                    }
-                    let plugInsURL = app.fileURL.appendingPathComponent("PlugIns")
-                    if let items = try? FileManager.default.contentsOfDirectory(at: plugInsURL, includingPropertiesForKeys: nil) {
-                        return items.contains { $0.pathExtension.lowercased() == "appex" }
-                    }
-                    return false
-                }()
+                checked += 1
 
-                if !app.useMainProfile
+                let mainBundleID = app.resignedBundleIdentifier.trimmingCharacters(in: .whitespacesAndNewlines)
+                let parentProfileTeam = app.provisioningProfile?.teamIdentifier ?? ""
+
+                var hasSeparateExtensionProvisioning = false
+                for ext in extensions
                 {
-                    if hasExtensionsInBundle {
-                        legacyApps.append(app.name)
-                    } else {
-                        app.useMainProfile = true
-                        didSyncSafeApps = true
+                    let extBundleURL = ext.fileURL
+                    let embeddedMobileProvision = extBundleURL.appendingPathComponent("embedded.mobileprovision")
+                    if FileManager.default.fileExists(atPath: embeddedMobileProvision.path),
+                       let extProfile = ALTProvisioningProfile(url: embeddedMobileProvision)
+                    {
+                        let extAppID = extProfile.bundleIdentifier.trimmingCharacters(in: .whitespacesAndNewlines)
+                        if !extAppID.isEmpty && extAppID != mainBundleID && !extAppID.hasSuffix("*")
+                        {
+                            if parentProfileTeam.isEmpty || extProfile.teamIdentifier == parentProfileTeam {
+                                hasSeparateExtensionProvisioning = true
+                                break
+                            }
+                        }
                     }
                 }
-            }
 
-            if didSyncSafeApps && context.hasChanges {
-                try? context.save()
+                if hasSeparateExtensionProvisioning
+                {
+                    legacyNames.append(app.name)
+                }
             }
         }
 
-        legacyApps.sort()
-        return (checkedCount, legacyApps)
+        return (checked, legacyNames)
     }
 }

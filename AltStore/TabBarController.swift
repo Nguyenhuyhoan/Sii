@@ -290,6 +290,39 @@ private actor AnisetteProviderProbeActor {
 
     private struct TimeoutError: Error {}
 
+    private struct DefaultsSnapshot: Sendable {
+        let savedOnDevice: Bool
+        let savedTextServer: Bool
+        let savedMenu: String
+        let savedTextInput: String
+        let hadCustomKey: Bool
+        let savedCustomKeyString: String?
+        let hadDisableRotationKey: Bool
+        let savedDisableRotation: Bool
+    }
+
+    private var isProbeLocked = false
+    private var lockWaiters: [CheckedContinuation<Void, Never>] = []
+
+    private func acquireProbeLock() async {
+        if !isProbeLocked {
+            isProbeLocked = true
+            return
+        }
+        await withCheckedContinuation { continuation in
+            lockWaiters.append(continuation)
+        }
+    }
+
+    private func releaseProbeLock() {
+        if !lockWaiters.isEmpty {
+            let next = lockWaiters.removeFirst()
+            next.resume()
+        } else {
+            isProbeLocked = false
+        }
+    }
+
     private func fetchOnceWithTimeout(seconds: TimeInterval) async throws -> ALTAnisetteData {
         let timeoutNs = UInt64(max(2.0, seconds) * 1_000_000_000)
         return try await withThrowingTaskGroup(of: ALTAnisetteData.self) { group in
@@ -317,22 +350,43 @@ private actor AnisetteProviderProbeActor {
             return .failed(reason: "URL không hợp lệ")
         }
 
+        await acquireProbeLock()
+        defer {
+            releaseProbeLock()
+        }
+
         if AppManager.shared.isActivelyManagingAnyApp {
             return .failed(reason: "Hệ thống đang bận xử lý ứng dụng")
         }
 
-        let snapshot = await MainActor.run { () -> (Bool, Bool, String, String) in
+        let snapshot = await MainActor.run { () -> DefaultsSnapshot in
             let d = UserDefaults.standard
             let savedOnDevice = d.useOnDeviceAnisette
             let savedTextServer = d.textServer
             let savedMenu: String? = d.menuAnisetteURL
             let savedTextInput: String? = d.textInputAnisetteURL
+            let hadCustomKey = d.object(forKey: "customAnisetteURL") != nil
+            let savedCustomKeyString = d.string(forKey: "customAnisetteURL")
+            let hadDisableRotationKey = d.object(forKey: "disableAnisetteRotation") != nil
+            let savedDisableRotation = d.bool(forKey: "disableAnisetteRotation")
 
             d.useOnDeviceAnisette = false
             d.textServer = false
             d.menuAnisetteURL = trimmed
             d.textInputAnisetteURL = trimmed
-            return (savedOnDevice, savedTextServer, savedMenu ?? "", savedTextInput ?? "")
+            d.set(trimmed, forKey: "customAnisetteURL")
+            d.set(true, forKey: "disableAnisetteRotation")
+
+            return DefaultsSnapshot(
+                savedOnDevice: savedOnDevice,
+                savedTextServer: savedTextServer,
+                savedMenu: savedMenu ?? "",
+                savedTextInput: savedTextInput ?? "",
+                hadCustomKey: hadCustomKey,
+                savedCustomKeyString: savedCustomKeyString,
+                hadDisableRotationKey: hadDisableRotationKey,
+                savedDisableRotation: savedDisableRotation
+            )
         }
 
         AnisetteDataManager.shared.clearCache()
@@ -420,14 +474,25 @@ private actor AnisetteProviderProbeActor {
         return result
     }
 
-    private func restoreSnapshot(_ snapshot: (Bool, Bool, String, String)) async {
-        let (savedOnDevice, savedTextServer, savedMenu, savedTextInput) = snapshot
+    private func restoreSnapshot(_ snapshot: DefaultsSnapshot) async {
         await MainActor.run {
             let d = UserDefaults.standard
-            d.useOnDeviceAnisette = savedOnDevice
-            d.textServer = savedTextServer
-            d.menuAnisetteURL = savedMenu
-            d.textInputAnisetteURL = savedTextInput
+            d.useOnDeviceAnisette = snapshot.savedOnDevice
+            d.textServer = snapshot.savedTextServer
+            d.menuAnisetteURL = snapshot.savedMenu
+            d.textInputAnisetteURL = snapshot.savedTextInput
+
+            if snapshot.hadCustomKey, let customStr = snapshot.savedCustomKeyString {
+                d.set(customStr, forKey: "customAnisetteURL")
+            } else {
+                d.removeObject(forKey: "customAnisetteURL")
+            }
+
+            if snapshot.hadDisableRotationKey {
+                d.set(snapshot.savedDisableRotation, forKey: "disableAnisetteRotation")
+            } else {
+                d.removeObject(forKey: "disableAnisetteRotation")
+            }
         }
         AnisetteDataManager.shared.clearCache()
     }
@@ -449,53 +514,90 @@ private enum AnisetteSmartScanner {
         case inconclusive
     }
 
+    nonisolated static func normalizeURLKey(_ raw: String) -> String {
+        var s = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        while s.hasSuffix("/") {
+            s.removeLast()
+        }
+        return s
+    }
+
+    nonisolated static func isValidServerURL(_ raw: String?) -> Bool {
+        guard let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !trimmed.isEmpty else {
+            return false
+        }
+        let lower = trimmed.lowercased()
+        guard !lower.hasSuffix(".json"),
+              !lower.hasSuffix(".hash"),
+              let url = URL(string: trimmed),
+              let scheme = url.scheme?.lowercased(),
+              (scheme == "http" || scheme == "https"),
+              let host = url.host,
+              !host.isEmpty else {
+            return false
+        }
+        return true
+    }
+
+    /// Đọc URL máy chủ Anisette hiện tại khớp 100% với `SettingsAnisetteDefaultsHelper` trong `SettingsViewController.swift`
     @MainActor
     static var currentConfiguredURL: String {
         let defaults = UserDefaults.standard
 
-        if defaults.textServer {
-            let customRaw: String? = defaults.customAnisetteURL
-            if let custom = customRaw?.trimmingCharacters(in: .whitespacesAndNewlines),
-               !custom.isEmpty,
-               URL(string: custom) != nil {
-                return custom
-            }
-        } else {
-            let textInputRaw: String? = defaults.textInputAnisetteURL
-            if let textInput = textInputRaw?.trimmingCharacters(in: .whitespacesAndNewlines),
-               !textInput.isEmpty,
-               URL(string: textInput) != nil {
-                return textInput
-            }
+        let menuRaw: String? = defaults.menuAnisetteURL
+        let textInputRaw: String? = defaults.textInputAnisetteURL
+        let customKeyRaw: String? = defaults.string(forKey: "customAnisetteURL")
+        let computedCustomRaw: String? = defaults.customAnisetteURL
 
-            let menuRaw: String? = defaults.menuAnisetteURL
-            if let menu = menuRaw?.trimmingCharacters(in: .whitespacesAndNewlines),
-               !menu.isEmpty,
-               URL(string: menu) != nil {
-                return menu
-            }
+        let candidates: [String?]
+        if defaults.textServer {
+            candidates = [textInputRaw, customKeyRaw, computedCustomRaw, menuRaw]
+        } else {
+            candidates = [menuRaw, customKeyRaw, computedCustomRaw, textInputRaw]
         }
 
-        let fallbackMenuRaw: String? = defaults.menuAnisetteURL
-        if let menu = fallbackMenuRaw?.trimmingCharacters(in: .whitespacesAndNewlines),
-           !menu.isEmpty,
-           URL(string: menu) != nil {
-            return menu
+        for item in candidates {
+            if let trimmed = item?.trimmingCharacters(in: .whitespacesAndNewlines),
+               isValidServerURL(trimmed) {
+                return trimmed
+            }
         }
 
         return AppConstants.Anisette.Servers.defaultServerURL
     }
 
+    /// Lưu URL máy chủ Anisette mới khớp 100% với `SettingsAnisetteDefaultsHelper` trong `SettingsViewController.swift`
     @MainActor
     static func applyServerURL(_ urlString: String) {
         let trimmed = urlString.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
+        guard isValidServerURL(trimmed) else { return }
+
         let defaults = UserDefaults.standard
         defaults.useOnDeviceAnisette = false
         defaults.textServer = false
         defaults.menuAnisetteURL = trimmed
         defaults.textInputAnisetteURL = trimmed
+        defaults.set(trimmed, forKey: "customAnisetteURL")
+        defaults.set(true, forKey: "disableAnisetteRotation")
         AnisetteDataManager.shared.clearCache()
+    }
+
+    /// Tra cứu tên hiển thị của máy chủ từ `AnisetteServersManager.shared` để đồng bộ nhãn với màn hình Cài đặt
+    @MainActor
+    static func resolveServerDisplayInfo(for urlString: String) async -> (name: String, host: String, displayLabel: String) {
+        let trimmed = urlString.trimmingCharacters(in: .whitespacesAndNewlines)
+        let host = URL(string: trimmed)?.host ?? trimmed
+        let targetKey = normalizeURLKey(trimmed)
+
+        let localItems = await AnisetteServersManager.shared.loadLocalServers()
+        if let matched = localItems.first(where: { normalizeURLKey($0.address) == targetKey }) {
+            let cleanName = matched.name.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !cleanName.isEmpty && cleanName.caseInsensitiveCompare(host) != .orderedSame {
+                return (cleanName, host, "\(cleanName) (\(host))")
+            }
+        }
+        return (host, host, host)
     }
 
     nonisolated static func quickPreflightCheck(
@@ -1044,50 +1146,65 @@ private enum AnisetteSmartScanner {
         }
     }
 
+    /// Lấy danh sách máy chủ dự phòng đồng bộ 100% từ `AnisetteServersManager.shared` giống hệt `SettingsViewController.swift`
     @MainActor
     static func collectAllAlternativeServers(excluding currentURL: String) async -> [(name: String, address: String)] {
         var collected: [(name: String, address: String)] = []
         var seen = Set<String>()
 
-        func normalizeKey(_ raw: String) -> String {
-            var s = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-            while s.hasSuffix("/") { s.removeLast() }
-            return s
-        }
-
-        let normalizedCurrent = normalizeKey(currentURL)
+        let normalizedCurrent = normalizeURLKey(currentURL)
         if !normalizedCurrent.isEmpty {
             seen.insert(normalizedCurrent)
         }
 
+        let initialLocalItems = await AnisetteServersManager.shared.loadLocalServers()
+        let remoteItems = try? await AnisetteServersManager.shared.syncWithRemote()
+        let latestLocalItems = await AnisetteServersManager.shared.loadLocalServers()
+
+        // Tôn trọng các máy chủ người dùng đã ẩn trong Cài đặt (isHidden == true)
+        for item in initialLocalItems where item.isHidden {
+            let key = normalizeURLKey(item.address)
+            if !key.isEmpty { seen.insert(key) }
+        }
+        if let remoteItems {
+            for item in remoteItems where item.isHidden {
+                let key = normalizeURLKey(item.address)
+                if !key.isEmpty { seen.insert(key) }
+            }
+        }
+        for item in latestLocalItems where item.isHidden {
+            let key = normalizeURLKey(item.address)
+            if !key.isEmpty { seen.insert(key) }
+        }
+
         func appendCandidate(name: String, address: String) {
             let trimmedAddr = address.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !trimmedAddr.isEmpty,
-                  !trimmedAddr.lowercased().hasSuffix(".hash"),
-                  !trimmedAddr.lowercased().hasSuffix(".json"),
-                  URL(string: trimmedAddr) != nil else { return }
-            let key = normalizeKey(trimmedAddr)
-            guard !seen.contains(key) else { return }
+            guard isValidServerURL(trimmedAddr) else { return }
+            let key = normalizeURLKey(trimmedAddr)
+            guard !key.isEmpty, !seen.contains(key) else { return }
             seen.insert(key)
-            let finalName = name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+            let finalName = trimmedName.isEmpty
                 ? (URL(string: trimmedAddr)?.host ?? trimmedAddr)
-                : name
+                : trimmedName
             collected.append((name: finalName, address: trimmedAddr))
         }
 
-        appendCandidate(name: "SideStore (New)", address: AppConstants.Anisette.Servers.defaultServerURL)
-        appendCandidate(name: "JKCoxson (Mac)", address: "https://mac-ani.jkcoxson.com")
-
-        if let remoteItems = try? await AnisetteServersManager.shared.syncWithRemote() {
+        if let remoteItems {
             for item in remoteItems where !item.isHidden {
                 appendCandidate(name: item.name, address: item.address)
             }
         }
 
-        let localItems = await AnisetteServersManager.shared.loadLocalServers()
-        for item in localItems where !item.isHidden {
+        for item in latestLocalItems where !item.isHidden {
             appendCandidate(name: item.name, address: item.address)
         }
+
+        for item in initialLocalItems where !item.isHidden {
+            appendCandidate(name: item.name, address: item.address)
+        }
+
+        appendCandidate(name: "SideStore (Mặc định)", address: AppConstants.Anisette.Servers.defaultServerURL)
 
         return collected
     }
@@ -1878,6 +1995,24 @@ private extension TabBarController
         self.applyVietnameseTabBarItems()
     }
 
+    func refreshVisibleSettingsTabIfNeeded()
+    {
+        guard let vcs = self.viewControllers,
+              Tab.settings.rawValue < vcs.count else { return }
+
+        if let settingsNav = vcs[Tab.settings.rawValue] as? UINavigationController {
+            for vc in settingsNav.viewControllers where vc.isViewLoaded {
+                if let tableVC = vc as? UITableViewController {
+                    tableVC.tableView.reloadData()
+                }
+                if self.selectedIndex == Tab.settings.rawValue, settingsNav.topViewController === vc {
+                    vc.beginAppearanceTransition(true, animated: false)
+                    vc.endAppearanceTransition()
+                }
+            }
+        }
+    }
+
     func showSwitchSuccessBanner(serverLabel: String, verifiedViaAccount: Bool)
     {
         let banner = UIView()
@@ -1973,10 +2108,10 @@ private extension TabBarController
             }
 
             let currentURLString = AnisetteSmartScanner.currentConfiguredURL
-            let currentHost = URL(string: currentURLString)?.host ?? currentURLString
+            let currentInfo = await AnisetteSmartScanner.resolveServerDisplayInfo(for: currentURLString)
 
             let initialProbe = await AnisetteSmartScanner.probeServer(
-                name: currentHost,
+                name: currentInfo.name,
                 address: currentURLString,
                 timeout: 5.0,
                 verifyWithApple: true
@@ -2017,13 +2152,20 @@ private extension TabBarController
                 maxVerifiedToFind: 2
             )
 
-            guard self.view.window != nil, self.presentedViewController == nil else { return }
+            // Đảm bảo người dùng chưa tự đổi sang máy chủ khác hoặc bật On-Device trong lúc quét ngầm
+            guard self.view.window != nil,
+                  self.presentedViewController == nil,
+                  !UserDefaults.standard.useOnDeviceAnisette,
+                  !AppManager.shared.isActivelyManagingAnyApp,
+                  AnisetteSmartScanner.normalizeURLKey(AnisetteSmartScanner.currentConfiguredURL) == AnisetteSmartScanner.normalizeURLKey(currentURLString) else {
+                return
+            }
 
             if let bestServer = healthyAlternatives.first
             {
                 let popup = AnisetteStartupAlertViewController(
                     mode: .foundWorkingServers(
-                        failedHost: currentHost,
+                        failedHost: currentInfo.displayLabel,
                         isBlockedByApple: currentWasBlockedByApple,
                         failureDetail: failureDetail,
                         workingServers: healthyAlternatives
@@ -2031,6 +2173,7 @@ private extension TabBarController
                 ) { [weak self] in
                     guard let self else { return }
                     AnisetteSmartScanner.applyServerURL(bestServer.address)
+                    self.refreshVisibleSettingsTabIfNeeded()
                     self.showSwitchSuccessBanner(
                         serverLabel: bestServer.displayLabel,
                         verifiedViaAccount: bestServer.verifiedViaInstalledAccount
@@ -2041,7 +2184,7 @@ private extension TabBarController
             else
             {
                 let popup = AnisetteStartupAlertViewController(
-                    mode: .allServersBlocked(failedHost: currentHost)
+                    mode: .allServersBlocked(failedHost: currentInfo.displayLabel)
                 ) { [weak self] in
                     guard let self else { return }
                     self.selectedIndex = Tab.sources.rawValue
@@ -3083,10 +3226,11 @@ final class SystemDiagnosticViewController: UIViewController
     {
         let defaults = UserDefaults.standard
         let currentURLString = AnisetteSmartScanner.currentConfiguredURL
-        let currentHost = URL(string: currentURLString)?.host ?? currentURLString
+        let currentInfo = await AnisetteSmartScanner.resolveServerDisplayInfo(for: currentURLString)
+        let currentLabel = currentInfo.displayLabel
 
         let primaryProbe = await AnisetteSmartScanner.probeServer(
-            name: currentHost,
+            name: currentInfo.name,
             address: currentURLString,
             timeout: 6.5,
             verifyWithApple: true
@@ -3095,7 +3239,7 @@ final class SystemDiagnosticViewController: UIViewController
         switch primaryProbe
         {
         case .healthy(let okServer) where okServer.appleVerified:
-            let modeNote = defaults.useOnDeviceAnisette ? " [Anisette Nội bộ + \(okServer.hostDisplay)]" : " [\(okServer.hostDisplay)]"
+            let modeNote = defaults.useOnDeviceAnisette ? " [Anisette Nội bộ + \(okServer.displayLabel)]" : " [\(okServer.displayLabel)]"
             let verifyNote = okServer.verifiedViaInstalledAccount
                 ? "Apple cấp phép cho ID đang cài • "
                 : "Apple chấp nhận • "
@@ -3106,7 +3250,7 @@ final class SystemDiagnosticViewController: UIViewController
                 return (.warning("⚠️ Máy đang ngoại tuyến, nhưng đang bật chế độ Anisette Nội bộ (On-Device)."), nil)
             }
             return (
-                .failure("❌ Không có kết nối mạng Internet để kiểm tra Máy chủ Anisette (\(currentHost))."),
+                .failure("❌ Không có kết nối mạng Internet để kiểm tra Máy chủ Anisette (\(currentLabel))."),
                 "Không có mạng Internet: Hãy bật Wi-Fi hoặc Dữ liệu di động (4G/5G) trước khi kiểm tra Máy chủ Anisette."
             )
 
@@ -3116,7 +3260,7 @@ final class SystemDiagnosticViewController: UIViewController
                 if let errorCode { return " (Mã \(errorCode))" }
                 return ""
             }()
-            updateStep(2, state: .running("Máy chủ \(currentHost) lỗi cấp phép\(reasonBadge) -> Đang đem ID SideStore dò máy chủ khác..."))
+            updateStep(2, state: .running("Máy chủ \(currentLabel) lỗi cấp phép\(reasonBadge) -> Đang đem ID SideStore dò máy chủ khác..."))
 
             let workingServers = await AnisetteSmartScanner.scanHealthyAlternatives(
                 excluding: currentURLString,
@@ -3127,14 +3271,14 @@ final class SystemDiagnosticViewController: UIViewController
 
             if let best = workingServers.first {
                 let goodNames = workingServers.prefix(3).map { $0.displayLabel }.joined(separator: ", ")
-                let errText = "❌ Máy chủ hiện tại (\(currentHost)) KHÔNG THỂ LÀM MỚI\(reasonBadge)! Máy chủ xin Apple thành công: \(goodNames)."
-                let tipText = "Đổi Máy chủ Anisette ngay: Máy chủ \(currentHost) gặp lỗi cấp phép\(reasonBadge) nên sẽ báo lỗi khi Làm mới. Hệ thống đã lấy chính tài khoản SideStore thử thực tế với Apple và xác nhận máy chủ [\(best.displayLabel)] hoạt động hoàn hảo (\(best.latencyMs)ms). Bạn hãy vào Tab Cài đặt -> Máy chủ Anisette và chọn [\(best.name)] nhé!"
+                let errText = "❌ Máy chủ hiện tại (\(currentLabel)) KHÔNG THỂ LÀM MỚI\(reasonBadge)! Máy chủ xin Apple thành công: \(goodNames)."
+                let tipText = "Đổi Máy chủ Anisette ngay: Máy chủ \(currentLabel) gặp lỗi cấp phép\(reasonBadge) nên sẽ báo lỗi khi Làm mới. Hệ thống đã lấy chính tài khoản SideStore thử thực tế với Apple và xác nhận máy chủ [\(best.displayLabel)] hoạt động hoàn hảo (\(best.latencyMs)ms). Bạn hãy vào Tab Cài đặt -> Máy chủ Anisette và chọn [\(best.name)] nhé!"
                 return (.failure(errText), tipText)
             } else {
                 if defaults.useOnDeviceAnisette {
                     return (.warning("⚠️ Toàn bộ máy chủ công cộng hiện đang lỗi cấp phép, nhưng máy đang bật Anisette Nội bộ."), nil)
                 }
-                let errText = "❌ Máy chủ \(currentHost) và toàn bộ máy chủ dự phòng hiện đều bị lỗi cấp phép với Apple! Hãy theo dõi Tab Sửa lỗi."
+                let errText = "❌ Máy chủ \(currentLabel) và toàn bộ máy chủ dự phòng hiện đều bị lỗi cấp phép với Apple! Hãy theo dõi Tab Sửa lỗi."
                 let tipText = "Tất cả máy chủ Anisette đều bị từ chối: Hệ thống đã tự động đem tài khoản kiểm tra từng máy chủ với cổng xác thực của Apple nhưng chưa có máy chủ nào được cấp phép. Bạn vui lòng để ý Tab \"Sửa lỗi\" nhé, sẽ có cập nhật ngay khi có giải pháp mới!"
                 return (.failure(errText), tipText)
             }
@@ -3146,7 +3290,7 @@ final class SystemDiagnosticViewController: UIViewController
                 }
                 return ""
             }()
-            updateStep(2, state: .running("Máy chủ \(currentHost) lỗi phản hồi\(failNote) -> Đang đem ID SideStore dò máy chủ khác..."))
+            updateStep(2, state: .running("Máy chủ \(currentLabel) lỗi phản hồi\(failNote) -> Đang đem ID SideStore dò máy chủ khác..."))
 
             let workingServers = await AnisetteSmartScanner.scanHealthyAlternatives(
                 excluding: currentURLString,
@@ -3157,8 +3301,8 @@ final class SystemDiagnosticViewController: UIViewController
 
             if let best = workingServers.first {
                 let goodNames = workingServers.prefix(3).map { $0.displayLabel }.joined(separator: ", ")
-                let errText = "❌ Máy chủ hiện tại (\(currentHost)) đang lỗi\(failNote)! Máy chủ xin Apple thành công: \(goodNames)."
-                let tipText = "Đổi Máy chủ Anisette: Máy chủ \(currentHost) không vượt qua bài kiểm tra thực tế\(failNote), nhưng máy chủ [\(best.displayLabel)] đã được xác thực trực tiếp bằng tài khoản SideStore với Apple (\(best.latencyMs)ms). Bạn hãy vào Tab Cài đặt -> Máy chủ Anisette và chọn [\(best.name)] nhé!"
+                let errText = "❌ Máy chủ hiện tại (\(currentLabel)) đang lỗi\(failNote)! Máy chủ xin Apple thành công: \(goodNames)."
+                let tipText = "Đổi Máy chủ Anisette: Máy chủ \(currentLabel) không vượt qua bài kiểm tra thực tế\(failNote), nhưng máy chủ [\(best.displayLabel)] đã được xác thực trực tiếp bằng tài khoản SideStore với Apple (\(best.latencyMs)ms). Bạn hãy vào Tab Cài đặt -> Máy chủ Anisette và chọn [\(best.name)] nhé!"
                 return (.failure(errText), tipText)
             } else {
                 if defaults.useOnDeviceAnisette {

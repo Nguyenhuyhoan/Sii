@@ -657,10 +657,10 @@ final class SystemDiagnosticEngine
         let candidates: [InstalledAppCandidate]
     }
 
-    private struct PreparedAnisetteRequestConfig: Sendable {
-        let identifier: String
+    private struct PreparedAnisetteRequestConfig {
+        let identifier: UUID
         let existingAdiBlob: Data?
-        let headers: [String: String]
+        let headers: AnisetteRequestHeaders
     }
 
     private enum ProbeStep1Result: Sendable {
@@ -1211,6 +1211,22 @@ final class SystemDiagnosticEngine
         return nil
     }
 
+    private nonisolated static func extractHTTPHeaders(from rawHeaders: Any) -> [String: String]
+    {
+        if let dict = rawHeaders as? [String: String] {
+            return dict
+        }
+        var result: [String: String] = [:]
+        for child in Mirror(reflecting: rawHeaders).children {
+            if let dict = child.value as? [String: String] {
+                for (k, v) in dict {
+                    result[k] = v
+                }
+            }
+        }
+        return result
+    }
+
     /// BƯỚC 1 QUÉT SERVER: Ping HTTP tương thích đầy đủ cả Server V1 lẫn V3 + Kiểm tra sai lệch thời gian (Clock Skew) + Nhận diện mất mạng
     private nonisolated static func probeAnisetteServerStep1(
         baseURL: URL,
@@ -1551,6 +1567,7 @@ final class SystemDiagnosticEngine
             headersTask,
             localServersTask
         )
+        let httpProbeHeaders = Self.extractHTTPHeaders(from: headers)
 
         // Snapshot cố định adiBlob ban đầu: không cho các luồng quét dự phòng ghi đè chéo lên nhau
         let snapshotExistingBlob = AnisetteConfigManager.shared.anisetteAdiBlob.flatMap { Data(base64Encoded: $0) }
@@ -1668,7 +1685,7 @@ final class SystemDiagnosticEngine
             onProgress("Đang kiểm tra tốc độ cao máy chủ [\(current.name)]...")
 
             // Kiểm tra HTTP + đồng hồ thời gian của máy chủ hiện tại trước
-            let step1Current = await Self.probeAnisetteServerStep1(baseURL: current.url, headers: headers, timeout: 2.0)
+            let step1Current = await Self.probeAnisetteServerStep1(baseURL: current.url, headers: httpProbeHeaders, timeout: 2.0)
             switch step1Current {
             case .offline(let detail):
                 return (
@@ -1843,7 +1860,7 @@ final class SystemDiagnosticEngine
                     guard let url = URL(string: trimmedAddr) else {
                         return (item, nil, .dead(detail: "URL không hợp lệ"))
                     }
-                    let res = await Self.probeAnisetteServerStep1(baseURL: url, headers: headers, timeout: 1.9)
+                    let res = await Self.probeAnisetteServerStep1(baseURL: url, headers: httpProbeHeaders, timeout: 1.9)
                     return (item, url, res)
                 }
             }

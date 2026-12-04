@@ -7,6 +7,8 @@
 @preconcurrency import UIKit
 import SwiftUI
 @preconcurrency import WebKit
+import AVKit
+import AVFoundation
 import CoreData
 import ImageIO
 import Nuke
@@ -89,7 +91,7 @@ private enum OverviewVideoCSSTheme {
         )
     }
 
-    static let mediaFrameCornerRadius: CGFloat = 47.33
+    static let mediaFrameCornerRadius: CGFloat = 30.00
     static let mediaFrameLineWidth: CGFloat = 4.0
     static let cornerRadius: CGFloat = 18.0
     static let innerCornerRadius: CGFloat = 14.0
@@ -97,6 +99,20 @@ private enum OverviewVideoCSSTheme {
     static let innerRowBackground = SwiftUI.Color(red: 245/255, green: 248/255, blue: 255/255)
     static let border = SwiftUI.Color(red: 220/255, green: 226/255, blue: 236/255)
     static let innerBorder = SwiftUI.Color(red: 222/255, green: 229/255, blue: 240/255)
+}
+
+private enum OverviewVideoSource: Hashable {
+    case youtube(String)
+    case directVideo(URL)
+
+    var cacheIdentifier: String {
+        switch self {
+        case .youtube(let id):
+            return "yt_\(id)"
+        case .directVideo(let url):
+            return "direct_\(url.absoluteString)"
+        }
+    }
 }
 
 private struct OverviewBounceButtonStyle: ButtonStyle {
@@ -116,8 +132,8 @@ private final class OverviewVideoPosterCacheManager: @unchecked Sendable {
     private var inFlightTasks: [String: Task<UIImage?, Never>] = [:]
 
     private init() {
-        cache.countLimit = 30
-        cache.totalCostLimit = 50 * 1024 * 1024
+        cache.countLimit = 40
+        cache.totalCostLimit = 60 * 1024 * 1024
         let config = URLSessionConfiguration.default
         config.requestCachePolicy = .returnCacheDataElseLoad
         config.urlCache = URLCache(memoryCapacity: 25 * 1024 * 1024, diskCapacity: 100 * 1024 * 1024)
@@ -140,6 +156,61 @@ private final class OverviewVideoPosterCacheManager: @unchecked Sendable {
                 }
             }
         }
+    }
+
+    func prefetchVideoPosters(for videoURLs: [URL]) {
+        for url in videoURLs where cachedImage(for: url.absoluteString) == nil {
+            Task.detached(priority: .utility) {
+                _ = await Self.shared.generateVideoThumbnail(for: url)
+            }
+        }
+    }
+
+    func generateVideoThumbnail(for videoURL: URL) async -> UIImage? {
+        let key = videoURL.absoluteString
+        if let existing = cachedImage(for: key) {
+            return existing
+        }
+
+        let task: Task<UIImage?, Never> = lock.withLock {
+            if let existingTask = inFlightTasks[key] {
+                return existingTask
+            }
+            let newTask = Task.detached(priority: .utility) { [weak self] () -> UIImage? in
+                guard let self = self else { return nil }
+                defer {
+                    self.lock.withLock {
+                        _ = self.inFlightTasks.removeValue(forKey: key)
+                    }
+                }
+                if let cached = self.cachedImage(for: key) {
+                    return cached
+                }
+
+                let asset = AVURLAsset(url: videoURL)
+                let generator = AVAssetImageGenerator(asset: asset)
+                generator.appliesPreferredTrackTransform = true
+                generator.maximumSize = CGSize(width: 1080, height: 1920)
+
+                let candidateTimes = [
+                    CMTime(seconds: 0.5, preferredTimescale: 600),
+                    CMTime(seconds: 0.0, preferredTimescale: 600)
+                ]
+
+                for time in candidateTimes {
+                    if let cgImage = try? generator.copyCGImage(at: time, actualTime: nil) {
+                        let image = UIImage(cgImage: cgImage)
+                        self.cache.setObject(image, forKey: key as NSString)
+                        return image
+                    }
+                }
+                return nil
+            }
+            inFlightTasks[key] = newTask
+            return newTask
+        }
+
+        return await task.value
     }
 
     func loadAndDecodeImage(urlString: String, maxDimension: CGFloat = 1080) async -> UIImage? {
@@ -303,34 +374,108 @@ private struct OverviewSkySectionCard<Content: SwiftUI.View>: SwiftUI.View {
     }
 }
 
+// MARK: - 🎬 TRÌNH PHÁT VIDEO TRỰC TIẾP CHO GITHUB VIDEO (AVPlayerViewController INLINE)
+private struct OverviewDirectVideoPlayerView: UIViewControllerRepresentable {
+    let videoURL: URL
+    let isVisibleOnScreen: Bool
+    var autoplay: Bool = true
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator()
+    }
+
+    func makeUIViewController(context: Context) -> AVPlayerViewController {
+        let controller = AVPlayerViewController()
+        controller.showsPlaybackControls = true
+        controller.videoGravity = .resizeAspect
+        controller.view.backgroundColor = .black
+        #if !os(tvOS)
+        controller.allowsPictureInPicturePlayback = true
+        controller.entersFullScreenWhenPlaybackBegins = false
+        controller.exitsFullScreenWhenPlaybackEnds = false
+        #endif
+
+        try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback, options: [.mixWithOthers])
+
+        let player = AVPlayer(url: videoURL)
+        controller.player = player
+        context.coordinator.player = player
+        context.coordinator.loadedURL = videoURL
+
+        if autoplay {
+            player.play()
+        }
+        return controller
+    }
+
+    func updateUIViewController(_ uiViewController: AVPlayerViewController, context: Context) {
+        if context.coordinator.loadedURL != videoURL {
+            context.coordinator.loadedURL = videoURL
+            let newItem = AVPlayerItem(url: videoURL)
+            if let existingPlayer = context.coordinator.player {
+                existingPlayer.replaceCurrentItem(with: newItem)
+                if autoplay && isVisibleOnScreen {
+                    existingPlayer.play()
+                }
+            } else {
+                let player = AVPlayer(playerItem: newItem)
+                uiViewController.player = player
+                context.coordinator.player = player
+                if autoplay && isVisibleOnScreen {
+                    player.play()
+                }
+            }
+        }
+
+        if !isVisibleOnScreen {
+            context.coordinator.player?.pause()
+        }
+    }
+
+    static func dismantleUIViewController(_ uiViewController: AVPlayerViewController, coordinator: Coordinator) {
+        coordinator.player?.pause()
+        uiViewController.player = nil
+        coordinator.player = nil
+    }
+
+    final class Coordinator {
+        var player: AVPlayer?
+        var loadedURL: URL?
+    }
+}
+
 private struct OverviewIPhone14VerticalVideoFrameView: SwiftUI.View {
-    let videoID: String
+    let source: OverviewVideoSource
     @State private var isPlayerActive: Bool = false
     @State private var isVisibleOnScreen: Bool = false
     @State private var posterImage: UIImage? = nil
 
     private let iPhone14CornerRadius: CGFloat = OverviewVideoCSSTheme.mediaFrameCornerRadius
 
-    private var maxResThumbnailURL: String {
-        "https://i.ytimg.com/vi/\(videoID)/maxresdefault.jpg"
-    }
-
-    private var hqThumbnailURL: String {
-        "https://i.ytimg.com/vi/\(videoID)/hqdefault.jpg"
-    }
-
     var body: some SwiftUI.View {
         ZStack {
             SwiftUI.Color.black
 
             if isPlayerActive {
-                OverviewYouTubeVerticalPlayerWebView(
-                    videoID: videoID,
-                    isVisibleOnScreen: isVisibleOnScreen,
-                    autoplay: true
-                )
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .transition(.opacity)
+                switch source {
+                case .youtube(let videoID):
+                    OverviewYouTubeVerticalPlayerWebView(
+                        videoID: videoID,
+                        isVisibleOnScreen: isVisibleOnScreen,
+                        autoplay: true
+                    )
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .transition(.opacity)
+
+                case .directVideo(let videoURL):
+                    OverviewDirectVideoPlayerView(
+                        videoURL: videoURL,
+                        isVisibleOnScreen: isVisibleOnScreen,
+                        autoplay: true
+                    )
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .transition(.opacity)
+                }
             } else {
                 posterPreviewLayer
             }
@@ -347,16 +492,31 @@ private struct OverviewIPhone14VerticalVideoFrameView: SwiftUI.View {
         )
         .shadow(color: OverviewVideoCSSTheme.secondary.opacity(0.24), radius: 14, x: 0, y: 7)
         .padding(.horizontal, 4)
-        .task(id: videoID) {
-            if let cached = OverviewVideoPosterCacheManager.shared.cachedImage(for: maxResThumbnailURL)
-                ?? OverviewVideoPosterCacheManager.shared.cachedImage(for: hqThumbnailURL) {
-                self.posterImage = cached
-                return
-            }
-            if let loadedMax = await OverviewVideoPosterCacheManager.shared.loadAndDecodeImage(urlString: maxResThumbnailURL) {
-                self.posterImage = loadedMax
-            } else if let loadedHQ = await OverviewVideoPosterCacheManager.shared.loadAndDecodeImage(urlString: hqThumbnailURL) {
-                self.posterImage = loadedHQ
+        .task(id: source.cacheIdentifier) {
+            switch source {
+            case .youtube(let videoID):
+                let maxResThumbnailURL = "https://i.ytimg.com/vi/\(videoID)/maxresdefault.jpg"
+                let hqThumbnailURL = "https://i.ytimg.com/vi/\(videoID)/hqdefault.jpg"
+
+                if let cached = OverviewVideoPosterCacheManager.shared.cachedImage(for: maxResThumbnailURL)
+                    ?? OverviewVideoPosterCacheManager.shared.cachedImage(for: hqThumbnailURL) {
+                    self.posterImage = cached
+                    return
+                }
+                if let loadedMax = await OverviewVideoPosterCacheManager.shared.loadAndDecodeImage(urlString: maxResThumbnailURL) {
+                    self.posterImage = loadedMax
+                } else if let loadedHQ = await OverviewVideoPosterCacheManager.shared.loadAndDecodeImage(urlString: hqThumbnailURL) {
+                    self.posterImage = loadedHQ
+                }
+
+            case .directVideo(let videoURL):
+                if let cached = OverviewVideoPosterCacheManager.shared.cachedImage(for: videoURL.absoluteString) {
+                    self.posterImage = cached
+                    return
+                }
+                if let generated = await OverviewVideoPosterCacheManager.shared.generateVideoThumbnail(for: videoURL) {
+                    self.posterImage = generated
+                }
             }
         }
         .onAppear {
@@ -548,7 +708,7 @@ private struct OverviewYouTubeVerticalPlayerWebView: UIViewRepresentable {
 }
 
 private struct OverviewVideoGuideSectionView: SwiftUI.View {
-    let videoID: String
+    let source: OverviewVideoSource
 
     var body: some SwiftUI.View {
         OverviewSkySectionCard(
@@ -582,7 +742,7 @@ private struct OverviewVideoGuideSectionView: SwiftUI.View {
                 )
 
                 OverviewIPhone14VerticalVideoFrameView(
-                    videoID: videoID
+                    source: source
                 )
             }
         }
@@ -592,8 +752,8 @@ private struct OverviewVideoGuideSectionView: SwiftUI.View {
 private final class OverviewHostedVideoSectionView: UIView {
     private let hostingController: UIHostingController<OverviewVideoGuideSectionView>
 
-    init(videoID: String, parentViewController: UIViewController?) {
-        let rootView = OverviewVideoGuideSectionView(videoID: videoID)
+    init(source: OverviewVideoSource, parentViewController: UIViewController?) {
+        let rootView = OverviewVideoGuideSectionView(source: source)
         self.hostingController = UIHostingController(rootView: rootView)
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
@@ -620,6 +780,14 @@ private final class OverviewHostedVideoSectionView: UIView {
         }
     }
 
+    convenience init(videoID: String, parentViewController: UIViewController?) {
+        self.init(source: .youtube(videoID), parentViewController: parentViewController)
+    }
+
+    convenience init(videoURL: URL, parentViewController: UIViewController?) {
+        self.init(source: .directVideo(videoURL), parentViewController: parentViewController)
+    }
+
     deinit {
         hostingController.willMove(toParent: nil)
         hostingController.view.removeFromSuperview()
@@ -628,6 +796,130 @@ private final class OverviewHostedVideoSectionView: UIView {
 
     required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
+    }
+}
+
+// MARK: - 🔄 XỬ LÝ TỰ ĐỘNG LINK GITHUB USER-ATTACHMENTS (CÓ THỂ LÀ ẢNH HOẶC VIDEO KHÔNG ĐUÔI FILE)
+private final class GuideGitHubAttachmentDynamicView: UIView {
+    private let attachmentURL: URL
+    private weak var parentViewController: UIViewController?
+    private let onTapImage: ((UIImage) -> Void)?
+
+    private let loadingContainer = UIView()
+    private let spinner = UIActivityIndicatorView(style: .medium)
+    private var loadingHeightConstraint: NSLayoutConstraint?
+
+    init(url: URL, parentViewController: UIViewController?, onTapImage: ((UIImage) -> Void)?) {
+        self.attachmentURL = url
+        self.parentViewController = parentViewController
+        self.onTapImage = onTapImage
+        super.init(frame: .zero)
+        setupPlaceholder()
+        resolveMediaTypeAndMount()
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    private func setupPlaceholder() {
+        translatesAutoresizingMaskIntoConstraints = false
+        backgroundColor = .clear
+
+        loadingContainer.translatesAutoresizingMaskIntoConstraints = false
+        SourcesCSSTheme.applyCardStyle(to: loadingContainer, cornerRadius: SourcesCSSTheme.cornerRadius)
+
+        spinner.translatesAutoresizingMaskIntoConstraints = false
+        spinner.color = SourcesCSSTheme.blue
+        spinner.startAnimating()
+
+        loadingContainer.addSubview(spinner)
+        addSubview(loadingContainer)
+
+        let heightConstraint = loadingContainer.heightAnchor.constraint(equalToConstant: 120)
+        self.loadingHeightConstraint = heightConstraint
+
+        NSLayoutConstraint.activate([
+            loadingContainer.leadingAnchor.constraint(equalTo: leadingAnchor),
+            loadingContainer.trailingAnchor.constraint(equalTo: trailingAnchor),
+            loadingContainer.topAnchor.constraint(equalTo: topAnchor),
+            loadingContainer.bottomAnchor.constraint(equalTo: bottomAnchor),
+            heightConstraint,
+
+            spinner.centerXAnchor.constraint(equalTo: loadingContainer.centerXAnchor),
+            spinner.centerYAnchor.constraint(equalTo: loadingContainer.centerYAnchor)
+        ])
+    }
+
+    private func resolveMediaTypeAndMount() {
+        Task { @MainActor [weak self] in
+            guard let self = self else { return }
+            let isVideo = await Self.detectIfURLIsVideo(self.attachmentURL)
+            self.loadingHeightConstraint?.isActive = false
+            self.loadingContainer.removeFromSuperview()
+
+            let contentView: UIView
+            if isVideo {
+                contentView = OverviewHostedVideoSectionView(
+                    videoURL: self.attachmentURL,
+                    parentViewController: self.parentViewController
+                )
+            } else {
+                let imageViewCard = GuideStyledImageView(url: self.attachmentURL)
+                imageViewCard.onTapImage = self.onTapImage
+                contentView = imageViewCard
+            }
+
+            contentView.translatesAutoresizingMaskIntoConstraints = false
+            self.addSubview(contentView)
+            NSLayoutConstraint.activate([
+                contentView.leadingAnchor.constraint(equalTo: self.leadingAnchor),
+                contentView.trailingAnchor.constraint(equalTo: self.trailingAnchor),
+                contentView.topAnchor.constraint(equalTo: self.topAnchor),
+                contentView.bottomAnchor.constraint(equalTo: self.bottomAnchor)
+            ])
+
+            self.setNeedsLayout()
+            self.layoutIfNeeded()
+            self.superview?.setNeedsLayout()
+            self.superview?.layoutIfNeeded()
+        }
+    }
+
+    private static func detectIfURLIsVideo(_ url: URL) async -> Bool {
+        var headRequest = URLRequest(url: url)
+        headRequest.httpMethod = "HEAD"
+        headRequest.timeoutInterval = 12
+        headRequest.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15", forHTTPHeaderField: "User-Agent")
+
+        if let (_, response) = try? await URLSession.shared.data(for: headRequest) {
+            if let mime = response.mimeType?.lowercased(), mime.hasPrefix("video/") {
+                return true
+            }
+            if let finalURL = response.url?.absoluteString.lowercased(),
+               GuideParser.hasVideoExtension(in: finalURL) {
+                return true
+            }
+        }
+
+        // Dự phòng nếu máy chủ chặn HEAD: chỉ tải 1 byte đầu để kiểm tra header phản hồi
+        var rangeRequest = URLRequest(url: url)
+        rangeRequest.httpMethod = "GET"
+        rangeRequest.timeoutInterval = 12
+        rangeRequest.setValue("bytes=0-1", forHTTPHeaderField: "Range")
+        rangeRequest.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15", forHTTPHeaderField: "User-Agent")
+
+        if let (_, response) = try? await URLSession.shared.data(for: rangeRequest) {
+            if let mime = response.mimeType?.lowercased(), mime.hasPrefix("video/") {
+                return true
+            }
+            if let finalURL = response.url?.absoluteString.lowercased(),
+               GuideParser.hasVideoExtension(in: finalURL) {
+                return true
+            }
+        }
+
+        return false
     }
 }
 
@@ -718,6 +1010,8 @@ private struct GuideContentBlock: Hashable {
         case text(String)
         case image(URL)
         case youtube(String)
+        case githubVideo(URL)
+        case githubAttachment(URL)
         case download(URL)
     }
     let id = UUID()
@@ -753,8 +1047,12 @@ private struct GuideArticle: Hashable {
 
     var videoCount: Int {
         return blocks.filter {
-            if case .youtube = $0.type { return true }
-            return false
+            switch $0.type {
+            case .youtube, .githubVideo:
+                return true
+            default:
+                return false
+            }
         }.count
     }
 
@@ -785,10 +1083,33 @@ private struct GuideArticle: Hashable {
 private enum GuideParser {
     static let githubGuideURL = "https://github.com/Nguyenhuyhoan/Config/blob/main/huongdan.txt"
 
+    private static let videoExtensions = [".mp4", ".mov", ".m4v", ".webm", ".mkv", ".avi", ".m3u8"]
+    private static let imageExtensions = [".jpg", ".jpeg", ".png", ".gif", ".webp", ".heic", ".bmp", ".svg"]
+
     private enum DetectedLinkType {
         case githubImage(URL)
+        case githubVideo(URL)
+        case githubAttachment(URL)
         case youtubeVideo(String)
         case downloadLink(URL)
+    }
+
+    static func hasVideoExtension(in lowercasedURLString: String) -> Bool {
+        return videoExtensions.contains { ext in
+            lowercasedURLString.hasSuffix(ext)
+                || lowercasedURLString.contains("\(ext)?")
+                || lowercasedURLString.contains("\(ext)#")
+                || lowercasedURLString.contains("\(ext)&")
+        }
+    }
+
+    static func hasImageExtension(in lowercasedURLString: String) -> Bool {
+        return imageExtensions.contains { ext in
+            lowercasedURLString.hasSuffix(ext)
+                || lowercasedURLString.contains("\(ext)?")
+                || lowercasedURLString.contains("\(ext)#")
+                || lowercasedURLString.contains("\(ext)&")
+        }
     }
 
     static func stripLeadingNumberOrBullet(from line: String) -> String {
@@ -902,6 +1223,23 @@ private enum GuideParser {
         return nil
     }
 
+    static func extractGitHubVideoURL(from urlString: String) -> URL? {
+        let cleaned = cleanCandidateURLString(urlString)
+        guard cleaned.lowercased().hasPrefix("http://") || cleaned.lowercased().hasPrefix("https://"),
+              !cleaned.contains(" ") else {
+            return nil
+        }
+
+        let lower = cleaned.lowercased()
+        let isGitHubDomain = lower.contains("github.com") || lower.contains("githubusercontent.com")
+        guard isGitHubDomain else { return nil }
+
+        if hasVideoExtension(in: lower) {
+            return convertToRawGitHubURL(cleaned)
+        }
+        return nil
+    }
+
     static func extractGitHubImageURL(from urlString: String) -> URL? {
         let cleaned = cleanCandidateURLString(urlString)
         guard cleaned.lowercased().hasPrefix("http://") || cleaned.lowercased().hasPrefix("https://"),
@@ -913,15 +1251,22 @@ private enum GuideParser {
         let isGitHubDomain = lower.contains("github.com") || lower.contains("githubusercontent.com")
         guard isGitHubDomain else { return nil }
 
-        let imageExtensions = [".jpg", ".jpeg", ".png", ".gif", ".webp", ".heic", ".bmp", ".svg"]
-        let hasImageExtension = imageExtensions.contains {
-            lower.hasSuffix($0) || lower.contains("\($0)?") || lower.contains("\($0)#") || lower.contains("\($0)&")
+        if hasImageExtension(in: lower) {
+            return convertToRawGitHubURL(cleaned)
+        }
+        return nil
+    }
+
+    static func extractGitHubUserAttachmentURL(from urlString: String) -> URL? {
+        let cleaned = cleanCandidateURLString(urlString)
+        guard cleaned.lowercased().hasPrefix("http://") || cleaned.lowercased().hasPrefix("https://"),
+              !cleaned.contains(" ") else {
+            return nil
         }
 
-        let isGitHubAssetImage = lower.contains("github.com/user-attachments/assets/")
-
-        if hasImageExtension || isGitHubAssetImage {
-            return convertToRawGitHubURL(cleaned)
+        let lower = cleaned.lowercased()
+        if lower.contains("github.com/user-attachments/assets/") {
+            return URL(string: cleaned)
         }
         return nil
     }
@@ -937,8 +1282,18 @@ private enum GuideParser {
             return .youtubeVideo(ytID)
         }
 
+        // Ưu tiên kiểm tra link GitHub Video -> Hiển thị như Video YouTube chứ không tải về
+        if let ghVideoURL = extractGitHubVideoURL(from: cleaned) {
+            return .githubVideo(ghVideoURL)
+        }
+
         if let ghImageURL = extractGitHubImageURL(from: cleaned) {
             return .githubImage(ghImageURL)
+        }
+
+        // Trường hợp link GitHub user-attachments không có đuôi mở rộng (có thể là ảnh hoặc video)
+        if let ghAttachmentURL = extractGitHubUserAttachmentURL(from: cleaned) {
+            return .githubAttachment(ghAttachmentURL)
         }
 
         let lower = cleaned.lowercased()
@@ -1031,6 +1386,10 @@ private enum GuideParser {
             switch link {
             case .githubImage(let imgURL):
                 blocks.append(GuideContentBlock(type: .image(imgURL)))
+            case .githubVideo(let videoURL):
+                blocks.append(GuideContentBlock(type: .githubVideo(videoURL)))
+            case .githubAttachment(let attURL):
+                blocks.append(GuideContentBlock(type: .githubAttachment(attURL)))
             case .youtubeVideo(let videoID):
                 blocks.append(GuideContentBlock(type: .youtube(videoID)))
             case .downloadLink(let dlURL):
@@ -1121,7 +1480,6 @@ private final class GuidesHeroHeaderView: UIView {
     private func setupViews() {
         backgroundColor = .clear
 
-        // 1. Khối Hero Card đồng bộ 100% với CSSHeroBannerView của NewsViewController
         heroCard.translatesAutoresizingMaskIntoConstraints = false
         heroCard.layer.cornerRadius = SourcesCSSTheme.cornerRadius
         if #available(iOS 13.0, tvOS 13.0, *) {
@@ -1147,14 +1505,12 @@ private final class GuidesHeroHeaderView: UIView {
         heroGradient.endPoint = CGPoint(x: 1, y: 1)
         heroClipView.layer.insertSublayer(heroGradient, at: 0)
 
-        // Vòng tròn ánh sáng trang trí góc trên bên phải
         decorCircle.translatesAutoresizingMaskIntoConstraints = false
         decorCircle.backgroundColor = UIColor.white.withAlphaComponent(0.12)
         decorCircle.layer.cornerRadius = 60
         decorCircle.isUserInteractionEnabled = false
         heroClipView.addSubview(decorCircle)
 
-        // Hàng Tiêu đề + Icon trên cùng "Tin Tức Và Sửa Lỗi" được giữ lại từ bản mới
         let titleStack = UIStackView()
         titleStack.translatesAutoresizingMaskIntoConstraints = false
         titleStack.axis = .horizontal
@@ -1209,7 +1565,6 @@ private final class GuidesHeroHeaderView: UIView {
         heroClipView.addSubview(subLabel)
         heroCard.addSubview(heroClipView)
 
-        // 2. Tiêu đề Section + Hộp Icon + Gạch chân Gradient Xanh-Tím 38x3.5pt đồng bộ bản cũ
         sectionIconBox.translatesAutoresizingMaskIntoConstraints = false
         sectionIconBox.backgroundColor = SourcesCSSTheme.blue.withAlphaComponent(0.14)
         sectionIconBox.layer.cornerRadius = 7
@@ -1368,11 +1723,9 @@ private final class GuideTopicRowCell: UITableViewCell {
         contentView.backgroundColor = .clear
         selectionStyle = .none
 
-        // Khối Card trắng chuẩn CSS đồng bộ 100%
         cardView.translatesAutoresizingMaskIntoConstraints = false
         SourcesCSSTheme.applyCardStyle(to: cardView, cornerRadius: SourcesCSSTheme.cornerRadius)
 
-        // Badge bên trái (Huy hiệu Gradient Xanh - Tím của bản cũ)
         badgeContainer.translatesAutoresizingMaskIntoConstraints = false
         badgeContainer.layer.cornerRadius = 14
         if #available(iOS 13.0, tvOS 13.0, *) {
@@ -1401,19 +1754,16 @@ private final class GuideTopicRowCell: UITableViewCell {
         badgeContainer.addSubview(badgeIconView)
         badgeContainer.addSubview(badgeNumberLabel)
 
-        // Tiêu đề chính (Chữ đen tuyền #000000)
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
         titleLabel.font = UIFont.systemFont(ofSize: 16.5, weight: .bold)
         titleLabel.textColor = SourcesCSSTheme.pureBlack
         titleLabel.numberOfLines = 2
 
-        // Phụ đề tóm tắt (Chữ đen tuyền rõ nét)
         subtitleLabel.translatesAutoresizingMaskIntoConstraints = false
         subtitleLabel.font = UIFont.systemFont(ofSize: 13.2, weight: .medium)
         subtitleLabel.textColor = SourcesCSSTheme.pureBlack
         subtitleLabel.numberOfLines = 1
 
-        // Thanh Tags thông tin (Màu sắc chuẩn bản cũ)
         metaStackView.translatesAutoresizingMaskIntoConstraints = false
         metaStackView.axis = .horizontal
         metaStackView.spacing = 6
@@ -1427,7 +1777,6 @@ private final class GuideTopicRowCell: UITableViewCell {
         metaStackView.addArrangedSubview(stepsTagLabel)
         metaStackView.addArrangedSubview(imagesTagLabel)
 
-        // Nút mũi tên phải (Chuẩn bản cũ)
         chevronContainer.translatesAutoresizingMaskIntoConstraints = false
         chevronContainer.backgroundColor = SourcesCSSTheme.light
         chevronContainer.layer.cornerRadius = 15
@@ -1903,12 +2252,10 @@ private final class GuideDownloadActionCardView: UIView {
     private let cardContainer = UIView()
     private let mainStack = UIStackView()
 
-    // Khung thông báo hiện cố định phía trên nút tải: “Chờ tải xong bạn chọn Lưu Vào Tệp để lưu file”
     private let noticeBannerView = UIView()
     private let noticeIconView = UIImageView()
     private let noticeTextLabel = UILabel()
 
-    // Nút tải nổi bật rõ nét: “Nhấn Vào Đây Để Tải Về” -> khi nhấn đổi thành “Đang Tải Về”
     private let downloadButton = ProminentGradientDownloadButton()
 
     private var isDownloading = false
@@ -1935,7 +2282,6 @@ private final class GuideDownloadActionCardView: UIView {
         mainStack.axis = .vertical
         mainStack.spacing = 12
 
-        // 1. Dòng chữ cố định phía trên nút tải: "Chờ tải xong bạn chọn Lưu Vào Tệp để lưu file"
         noticeBannerView.translatesAutoresizingMaskIntoConstraints = false
         noticeBannerView.backgroundColor = SourcesCSSTheme.light
         noticeBannerView.layer.cornerRadius = SourcesCSSTheme.innerCornerRadius
@@ -1958,7 +2304,6 @@ private final class GuideDownloadActionCardView: UIView {
         noticeBannerView.addSubview(noticeIconView)
         noticeBannerView.addSubview(noticeTextLabel)
 
-        // 2. Nút "Nhấn Vào Đây Để Tải Về" ở ngay bên dưới
         downloadButton.addTarget(self, action: #selector(handleDownloadButtonTap), for: .touchUpInside)
 
         NSLayoutConstraint.activate([
@@ -2028,7 +2373,6 @@ private final class GuideDownloadActionCardView: UIView {
         generator.impactOccurred()
         #endif
 
-        // Hiệu ứng nhấn nảy rõ ràng và chuyển chữ thành "Đang Tải Về"
         UIView.animate(withDuration: 0.12, animations: {
             self.downloadButton.transform = CGAffineTransform(scaleX: 0.95, y: 0.95)
         }) { _ in
@@ -2212,7 +2556,7 @@ private final class GuideImagePreviewController: UIViewController, UIScrollViewD
     }
 }
 
-// MARK: - 📖 TRANG CHI TIẾT BÀI HƯỚNG DẪN (GIAO DIỆN BẢN CŨ + VIDEO TỪ TAB TỔNG QUAN + TẢI VỀ MỚI)
+// MARK: - 📖 TRANG CHI TIẾT BÀI HƯỚNG DẪN (GIAO DIỆN BẢN CŨ + VIDEO YOUTUBE & GITHUB VIDEO + TẢI VỀ MỚI)
 private final class GuideArticleDetailViewController: UIViewController {
     private let article: GuideArticle
     private let scrollView = UIScrollView()
@@ -2243,12 +2587,21 @@ private final class GuideArticleDetailViewController: UIViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
         _ = OverviewWebKitWarmupPool.shared
+
         let videoIDs = article.blocks.compactMap { block -> String? in
             if case .youtube(let id) = block.type { return id }
             return nil
         }
         if !videoIDs.isEmpty {
             OverviewVideoPosterCacheManager.shared.prefetchThumbnails(for: videoIDs)
+        }
+
+        let directVideoURLs = article.blocks.compactMap { block -> URL? in
+            if case .githubVideo(let url) = block.type { return url }
+            return nil
+        }
+        if !directVideoURLs.isEmpty {
+            OverviewVideoPosterCacheManager.shared.prefetchVideoPosters(for: directVideoURLs)
         }
 
         overrideUserInterfaceStyle = .light
@@ -2319,7 +2672,6 @@ private final class GuideArticleDetailViewController: UIViewController {
         ])
     }
 
-    // Hero Banner của bài viết đồng bộ với bản cũ
     private func setupHeroHeader() {
         heroCard.translatesAutoresizingMaskIntoConstraints = false
         heroCard.layer.cornerRadius = SourcesCSSTheme.cornerRadius
@@ -2499,9 +2851,25 @@ private final class GuideArticleDetailViewController: UIViewController {
                 contentStackView.addArrangedSubview(imageViewCard)
 
             case .youtube(let videoID):
-                // Sử dụng hoàn toàn khối Video của tab Tổng quan (NewsViewController)
                 let overviewVideoView = OverviewHostedVideoSectionView(videoID: videoID, parentViewController: self)
                 contentStackView.addArrangedSubview(overviewVideoView)
+
+            case .githubVideo(let videoURL):
+                // Hiển thị link video GitHub giống hệt giao diện Video YouTube, phát trực tiếp không tải về
+                let overviewGitHubVideoView = OverviewHostedVideoSectionView(videoURL: videoURL, parentViewController: self)
+                contentStackView.addArrangedSubview(overviewGitHubVideoView)
+
+            case .githubAttachment(let attachmentURL):
+                // Tự kiểm tra nếu link đính kèm GitHub là video thì hiện khung Video YouTube, nếu là ảnh thì hiện khung Ảnh
+                let dynamicMediaView = GuideGitHubAttachmentDynamicView(
+                    url: attachmentURL,
+                    parentViewController: self,
+                    onTapImage: { [weak self] tappedImage in
+                        let previewVC = GuideImagePreviewController(image: tappedImage)
+                        self?.present(previewVC, animated: true)
+                    }
+                )
+                contentStackView.addArrangedSubview(dynamicMediaView)
 
             case .download(let downloadURL):
                 let downloadCard = GuideDownloadActionCardView(url: downloadURL, hostViewController: self)
@@ -2510,7 +2878,6 @@ private final class GuideArticleDetailViewController: UIViewController {
         }
     }
 
-    /// Tạo khối Card trắng chứa các dòng hướng dẫn, thay toàn bộ số đầu dòng bằng dấu chấm đầu dòng
     private func makeTextCardView(for rawText: String) -> UIView {
         let card = UIView()
         card.translatesAutoresizingMaskIntoConstraints = false
@@ -2561,7 +2928,6 @@ private final class GuideArticleDetailViewController: UIViewController {
         row.layer.borderWidth = 1.0
         row.layer.borderColor = SourcesCSSTheme.innerBorder.cgColor
 
-        // Dấu chấm đầu dòng màu xanh chuẩn bản cũ
         let bulletDot = UILabel()
         bulletDot.translatesAutoresizingMaskIntoConstraints = false
         bulletDot.text = "•"
@@ -2591,7 +2957,6 @@ private final class GuideArticleDetailViewController: UIViewController {
         return row
     }
 
-    /// Tự động làm nổi bật mũi tên `→` màu xanh chuẩn bản cũ và giữ chữ đen tuyền `#000000` sắc nét
     private func styleHighlightedInstructionText(_ text: String) -> NSAttributedString {
         let paragraphStyle = NSMutableParagraphStyle()
         paragraphStyle.lineSpacing = 4
@@ -2624,7 +2989,6 @@ private final class GuideArticleDetailViewController: UIViewController {
         return attr
     }
 
-    // Nút Quay lại cố định góc trên bên trái chuẩn bản cũ
     private func setupFloatingBackButton() {
         let btn = UIButton(type: .system)
         btn.translatesAutoresizingMaskIntoConstraints = false
@@ -2669,7 +3033,6 @@ private final class GuideArticleDetailViewController: UIViewController {
 
 // MARK: - 🚀 CONTROLLER CHÍNH: SOURCESVIEWCONTROLLER (GIAO DIỆN BẢN CŨ + CHỨC NĂNG BẢN MỚI)
 final class SourcesViewController: UICollectionViewController {
-    // Giữ nguyên biến này để tương thích 100% với AppDelegate / SceneDelegate khi build IPA
     var deepLinkSourceURL: URL? {
         didSet {
             self.handleAddSourceDeepLink()
@@ -2686,7 +3049,6 @@ final class SourcesViewController: UICollectionViewController {
     private let refreshControl = UIRefreshControl()
     #endif
 
-    // Khung trạng thái Đang tải / Lỗi mạng
     private let stateCardView = UIView()
     private let stateActivityIndicator = UIActivityIndicatorView(style: .large)
     private let stateTitleLabel = UILabel()
@@ -2707,10 +3069,8 @@ final class SourcesViewController: UICollectionViewController {
         super.viewDidLoad()
         _ = OverviewWebKitWarmupPool.shared
 
-        // Khoá giao diện Sáng (Light Mode) để chữ đen tuyền luôn hiển thị rõ nét nhất trên nền thẻ trắng
         overrideUserInterfaceStyle = .light
 
-        // 1. Ẩn hoàn toàn Navigation Bar trắng trên cùng giống hệt SettingsViewController & NewsViewController
         self.title = nil
         self.navigationItem.title = nil
         self.navigationItem.rightBarButtonItem = nil
@@ -2722,12 +3082,10 @@ final class SourcesViewController: UICollectionViewController {
         self.navigationController?.interactivePopGestureRecognizer?.isEnabled = true
         #endif
 
-        // 2. Thiết lập giao diện Bảng Hướng Dẫn chuẩn CSS Theme bản cũ
         setupGuidesTableViewInterface()
         setupStateOverlayCard()
         setupTableFooterInfo()
 
-        // 3. Hiển thị tức thì từ Cache (nếu có) và kiểm tra ngầm từ GitHub
         fetchGuidesFromGitHub(showLoadingCard: true)
     }
 
@@ -2747,7 +3105,6 @@ final class SourcesViewController: UICollectionViewController {
         }
     }
 
-    // Giữ nguyên các @IBSegueAction và @IBAction để Storyboard kết nối hoàn hảo không lỗi
     @IBSegueAction
     func makeSourceDetailViewController(_ coder: NSCoder, sender: Any?) -> UIViewController? {
         guard let source = sender as? Source else { return nil }
@@ -2770,6 +3127,16 @@ private extension SourcesViewController {
         }
         if !allVideoIDs.isEmpty {
             OverviewVideoPosterCacheManager.shared.prefetchThumbnails(for: allVideoIDs)
+        }
+
+        let allGitHubVideoURLs = articlesList.flatMap { article in
+            article.blocks.compactMap { block -> URL? in
+                if case .githubVideo(let url) = block.type { return url }
+                return nil
+            }
+        }
+        if !allGitHubVideoURLs.isEmpty {
+            OverviewVideoPosterCacheManager.shared.prefetchVideoPosters(for: allGitHubVideoURLs)
         }
     }
 
@@ -2910,7 +3277,6 @@ private extension SourcesViewController {
 
         let cacheKey = "CachedGitHubGuidesText"
 
-        // 1. ⚡ HIỂN THỊ NGAY LẬP TỨC TỪ BỘ NHỚ MÁY (NẾU CÓ)
         if articles.isEmpty, let cachedText = UserDefaults.standard.string(forKey: cacheKey) {
             let cachedArticles = GuideParser.parse(cachedText)
             if !cachedArticles.isEmpty {

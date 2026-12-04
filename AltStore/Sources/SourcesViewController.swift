@@ -82,17 +82,20 @@ private enum OverviewVideoCSSTheme {
     static var mediaFrameBorderGradient: LinearGradient {
         LinearGradient(
             colors: [
-                primary.opacity(0.75),
-                secondary.opacity(0.55),
-                primary.opacity(0.75)
+                primary.opacity(0.85),
+                secondary.opacity(0.75),
+                primary.opacity(0.85)
             ],
             startPoint: .topLeading,
             endPoint: .bottomTrailing
         )
     }
 
-    static let mediaFrameCornerRadius: CGFloat = 30.00
+    // Đồng bộ bo góc & độ dày viền giống hệt khung ảnh (GuideStyledImageView)
+    static let mediaFrameCornerRadius: CGFloat = SourcesCSSTheme.iPhoneImageCornerRadius
     static let mediaFrameLineWidth: CGFloat = 4.0
+    static let mediaFrameInnerCornerRadius: CGFloat = max(SourcesCSSTheme.iPhoneImageCornerRadius - 4.0, 8.0)
+
     static let cornerRadius: CGFloat = 18.0
     static let innerCornerRadius: CGFloat = 14.0
     static let cardBackground = SwiftUI.Color.white
@@ -282,98 +285,6 @@ private final class OverviewWebKitWarmupPool {
     private init() {}
 }
 
-private struct OverviewSectionHeaderView: SwiftUI.View {
-    let title: String
-    let icon: String
-    let color: SwiftUI.Color
-    var statusOK: Bool? = nil
-    var trailingView: AnyView? = nil
-
-    var body: some SwiftUI.View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 8) {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 7, style: .continuous)
-                        .fill(color.opacity(0.14))
-                        .frame(width: 24, height: 24)
-                    SwiftUI.Image(systemName: icon)
-                        .font(.system(size: 12.5, weight: .heavy))
-                        .foregroundColor(color)
-                }
-
-                SwiftUI.Text(title.uppercased())
-                    .font(.system(size: 15, weight: .heavy, design: .rounded))
-                    .foregroundColor(OverviewVideoCSSTheme.primary)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.85)
-
-                if let statusOK = statusOK {
-                    SwiftUI.Image(systemName: statusOK ? "checkmark.circle.fill" : "xmark.circle.fill")
-                        .font(.system(size: 17, weight: .bold))
-                        .foregroundColor(statusOK ? OverviewVideoCSSTheme.green : OverviewVideoCSSTheme.red)
-                        .animation(.spring(), value: statusOK)
-                }
-
-                Spacer(minLength: 4)
-
-                if let trailingView = trailingView {
-                    trailingView
-                }
-            }
-
-            RoundedRectangle(cornerRadius: 1.75)
-                .fill(OverviewVideoCSSTheme.accentBarGradient)
-                .frame(width: 38, height: 3.5)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-}
-
-private struct OverviewSkySectionCard<Content: SwiftUI.View>: SwiftUI.View {
-    let title: String
-    let icon: String
-    let color: SwiftUI.Color
-    var statusOK: Bool? = nil
-    var trailingView: AnyView? = nil
-    var footerText: String? = nil
-    @ViewBuilder let content: Content
-
-    var body: some SwiftUI.View {
-        VStack(alignment: .leading, spacing: 9) {
-            OverviewSectionHeaderView(
-                title: title,
-                icon: icon,
-                color: color,
-                statusOK: statusOK,
-                trailingView: trailingView
-            )
-            .padding(.horizontal, 4)
-
-            VStack(alignment: .leading, spacing: 11) {
-                content
-            }
-            .padding(14)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(OverviewVideoCSSTheme.cardBackground)
-            .clipShape(RoundedRectangle(cornerRadius: OverviewVideoCSSTheme.cornerRadius, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: OverviewVideoCSSTheme.cornerRadius, style: .continuous)
-                    .stroke(OverviewVideoCSSTheme.border, lineWidth: 1.1)
-            )
-            .shadow(color: .black.opacity(0.05), radius: 12, x: 0, y: 6)
-            .shadow(color: OverviewVideoCSSTheme.primary.opacity(0.08), radius: 16, x: 0, y: 8)
-
-            if let footerText = footerText {
-                SwiftUI.Text(footerText)
-                    .font(.system(size: 13, weight: .medium))
-                    .foregroundColor(OverviewVideoCSSTheme.pureBlack)
-                    .padding(.horizontal, 6)
-                    .padding(.top, 2)
-            }
-        }
-    }
-}
-
 // MARK: - 🎬 TRÌNH PHÁT VIDEO TRỰC TIẾP CHO GITHUB VIDEO (AVPlayerViewController INLINE)
 private struct OverviewDirectVideoPlayerView: UIViewControllerRepresentable {
     let videoURL: URL
@@ -444,13 +355,17 @@ private struct OverviewDirectVideoPlayerView: UIViewControllerRepresentable {
     }
 }
 
+// MARK: - 📱 KHUNG VIDEO CÓ KÍCH THƯỚC & KIỂU DÁNG GIỐNG HỆT KHUNG ẢNH (GuideStyledImageView)
 private struct OverviewIPhone14VerticalVideoFrameView: SwiftUI.View {
     let source: OverviewVideoSource
     @State private var isPlayerActive: Bool = false
     @State private var isVisibleOnScreen: Bool = false
     @State private var posterImage: UIImage? = nil
+    @State private var videoAspectRatio: CGFloat = 9.0 / 19.5
 
-    private let iPhone14CornerRadius: CGFloat = OverviewVideoCSSTheme.mediaFrameCornerRadius
+    private let outerCornerRadius: CGFloat = OverviewVideoCSSTheme.mediaFrameCornerRadius
+    private let innerCornerRadius: CGFloat = OverviewVideoCSSTheme.mediaFrameInnerCornerRadius
+    private let borderThickness: CGFloat = OverviewVideoCSSTheme.mediaFrameLineWidth
 
     var body: some SwiftUI.View {
         ZStack {
@@ -480,18 +395,17 @@ private struct OverviewIPhone14VerticalVideoFrameView: SwiftUI.View {
                 posterPreviewLayer
             }
         }
-        .aspectRatio(9.0 / 19.5, contentMode: .fit)
+        .aspectRatio(videoAspectRatio, contentMode: .fit)
         .frame(maxWidth: .infinity)
-        .clipShape(RoundedRectangle(cornerRadius: iPhone14CornerRadius, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: iPhone14CornerRadius, style: .continuous)
-                .strokeBorder(
-                    OverviewVideoCSSTheme.mediaFrameBorderGradient,
-                    lineWidth: OverviewVideoCSSTheme.mediaFrameLineWidth
-                )
+        .clipShape(RoundedRectangle(cornerRadius: innerCornerRadius, style: .continuous))
+        .padding(borderThickness)
+        .background(
+            RoundedRectangle(cornerRadius: outerCornerRadius, style: .continuous)
+                .fill(OverviewVideoCSSTheme.mediaFrameBorderGradient)
         )
-        .shadow(color: OverviewVideoCSSTheme.secondary.opacity(0.24), radius: 14, x: 0, y: 7)
-        .padding(.horizontal, 4)
+        .clipShape(RoundedRectangle(cornerRadius: outerCornerRadius, style: .continuous))
+        .shadow(color: OverviewVideoCSSTheme.secondary.opacity(0.24), radius: 15, x: 0, y: 7)
+        .padding(.vertical, 4)
         .task(id: source.cacheIdentifier) {
             switch source {
             case .youtube(let videoID):
@@ -500,22 +414,22 @@ private struct OverviewIPhone14VerticalVideoFrameView: SwiftUI.View {
 
                 if let cached = OverviewVideoPosterCacheManager.shared.cachedImage(for: maxResThumbnailURL)
                     ?? OverviewVideoPosterCacheManager.shared.cachedImage(for: hqThumbnailURL) {
-                    self.posterImage = cached
+                    applyPosterAndUpdateAspect(cached, isDirectVideo: false)
                     return
                 }
                 if let loadedMax = await OverviewVideoPosterCacheManager.shared.loadAndDecodeImage(urlString: maxResThumbnailURL) {
-                    self.posterImage = loadedMax
+                    applyPosterAndUpdateAspect(loadedMax, isDirectVideo: false)
                 } else if let loadedHQ = await OverviewVideoPosterCacheManager.shared.loadAndDecodeImage(urlString: hqThumbnailURL) {
-                    self.posterImage = loadedHQ
+                    applyPosterAndUpdateAspect(loadedHQ, isDirectVideo: false)
                 }
 
             case .directVideo(let videoURL):
                 if let cached = OverviewVideoPosterCacheManager.shared.cachedImage(for: videoURL.absoluteString) {
-                    self.posterImage = cached
+                    applyPosterAndUpdateAspect(cached, isDirectVideo: true)
                     return
                 }
                 if let generated = await OverviewVideoPosterCacheManager.shared.generateVideoThumbnail(for: videoURL) {
-                    self.posterImage = generated
+                    applyPosterAndUpdateAspect(generated, isDirectVideo: true)
                 }
             }
         }
@@ -524,6 +438,15 @@ private struct OverviewIPhone14VerticalVideoFrameView: SwiftUI.View {
         }
         .onDisappear {
             isVisibleOnScreen = false
+        }
+    }
+
+    private func applyPosterAndUpdateAspect(_ image: UIImage, isDirectVideo: Bool) {
+        self.posterImage = image
+        guard isDirectVideo, image.size.width > 0, image.size.height > 0 else { return }
+        let ratio = image.size.width / image.size.height
+        if ratio > 0.2 && ratio < 4.0 {
+            self.videoAspectRatio = ratio
         }
     }
 
@@ -711,41 +634,7 @@ private struct OverviewVideoGuideSectionView: SwiftUI.View {
     let source: OverviewVideoSource
 
     var body: some SwiftUI.View {
-        OverviewSkySectionCard(
-            title: "HƯỚNG DẪN VIDEO",
-            icon: "play.rectangle.fill",
-            color: OverviewVideoCSSTheme.primary
-        ) {
-            VStack(alignment: .leading, spacing: 14) {
-                HStack(alignment: .top, spacing: 10) {
-                    ZStack {
-                        RoundedRectangle(cornerRadius: 10, style: .continuous)
-                            .fill(OverviewVideoCSSTheme.primary.opacity(0.14))
-                            .frame(width: 36, height: 36)
-                        SwiftUI.Image(systemName: "sparkles.tv.fill")
-                            .font(.system(size: 17, weight: .bold))
-                            .foregroundColor(OverviewVideoCSSTheme.primary)
-                    }
-
-                    SwiftUI.Text("Xem video hướng dẫn chi tiết bên dưới để thực hiện từng bước trực quan và chính xác nhất.")
-                        .font(.system(size: 14.5, weight: .semibold))
-                        .foregroundColor(OverviewVideoCSSTheme.pureBlack)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                .padding(13)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(OverviewVideoCSSTheme.innerRowBackground)
-                .cornerRadius(OverviewVideoCSSTheme.innerCornerRadius)
-                .overlay(
-                    RoundedRectangle(cornerRadius: OverviewVideoCSSTheme.innerCornerRadius, style: .continuous)
-                        .stroke(OverviewVideoCSSTheme.innerBorder, lineWidth: 1)
-                )
-
-                OverviewIPhone14VerticalVideoFrameView(
-                    source: source
-                )
-            }
-        }
+        OverviewIPhone14VerticalVideoFrameView(source: source)
     }
 }
 
@@ -762,6 +651,9 @@ private final class OverviewHostedVideoSectionView: UIView {
         hostingController.overrideUserInterfaceStyle = .light
         hostingController.view.translatesAutoresizingMaskIntoConstraints = false
         hostingController.view.backgroundColor = .clear
+        if #available(iOS 16.0, tvOS 16.0, *) {
+            hostingController.sizingOptions = .intrinsicContentSize
+        }
 
         if let parentVC = parentViewController {
             parentVC.addChild(hostingController)
@@ -1282,7 +1174,6 @@ private enum GuideParser {
             return .youtubeVideo(ytID)
         }
 
-        // Ưu tiên kiểm tra link GitHub Video -> Hiển thị như Video YouTube chứ không tải về
         if let ghVideoURL = extractGitHubVideoURL(from: cleaned) {
             return .githubVideo(ghVideoURL)
         }
@@ -1291,7 +1182,6 @@ private enum GuideParser {
             return .githubImage(ghImageURL)
         }
 
-        // Trường hợp link GitHub user-attachments không có đuôi mở rộng (có thể là ảnh hoặc video)
         if let ghAttachmentURL = extractGitHubUserAttachmentURL(from: cleaned) {
             return .githubAttachment(ghAttachmentURL)
         }
@@ -1400,14 +1290,12 @@ private enum GuideParser {
         for line in lines {
             let strippedLine = stripLeadingNumberOrBullet(from: line)
 
-            // Trường hợp 1: Cả dòng chỉ là một đường dẫn URL
             if let directLink = classifyURL(from: strippedLine) {
                 flushTextBuffer()
                 appendDetectedLink(directLink)
                 continue
             }
 
-            // Trường hợp 2: Trong dòng văn bản có chứa đường dẫn URL (inline)
             let nsLine = line as NSString
             let matches = inlineURLRegex?.matches(in: line, options: [], range: NSRange(location: 0, length: nsLine.length)) ?? []
 
@@ -1450,7 +1338,7 @@ private enum GuideParser {
     }
 }
 
-// MARK: - 🏷️ HEADER ĐẦU TRANG CHUẨN (GIAO DIỆN BẢN CŨ + CHỈ GIỮ ICON TRÊN CÙNG "TIN TỨC VÀ SỬA LỖI" Ở BẢN MỚI)
+// MARK: - 🏷️ HEADER ĐẦU TRANG CHUẨN
 private final class GuidesHeroHeaderView: UIView {
     private let heroCard = UIView()
     private let heroClipView = UIView()
@@ -1681,7 +1569,7 @@ private final class GuidesHeroHeaderView: UIView {
     }
 }
 
-// MARK: - 🗂️ THANH TIÊU ĐỀ HƯỚNG DẪN (GIAO DIỆN CARD CELL BẢN CŨ + ĐẦY ĐỦ THÔNG TIN BẢN MỚI)
+// MARK: - 🗂️ THANH TIÊU ĐỀ HƯỚNG DẪN
 private final class GuideTopicRowCell: UITableViewCell {
     static let reuseIdentifier = "GuideTopicRowCell"
 
@@ -1852,7 +1740,7 @@ private final class GuideTopicRowCell: UITableViewCell {
         subtitleLabel.text = article.previewSubtitle
 
         if isTopPriority {
-            priorityTagLabel.text = "  ★ MỚI NHẤT  "
+            priorityTagLabel.text = " ★ Mới "
             priorityTagLabel.isHidden = false
         } else {
             priorityTagLabel.isHidden = true
@@ -1887,7 +1775,7 @@ private final class GuideTopicRowCell: UITableViewCell {
     }
 }
 
-// MARK: - 📱 KHUNG HIỂN THỊ ẢNH VIỀN ĐẬM GRADIENT BAO TRỌN 100% 4 CẠNH ẢNH (GIAO DIỆN BẢN CŨ)
+// MARK: - 📱 KHUNG HIỂN THỊ ẢNH VIỀN ĐẬM GRADIENT BAO TRỌN 100% 4 CẠNH ẢNH
 private final class GuideStyledImageView: UIView {
     private let outerShadowContainer = UIView()
     private let borderContainer = GradientBorderContainerView()
@@ -2092,7 +1980,7 @@ private final class GuideStyledImageView: UIView {
     }
 }
 
-// MARK: - ⬇️ NÚT TẢI NỔI KHỐI RÕ NÉT (GRADIENT XANH - TÍM ĐẬM ĐÀ, CHỮ TRẮNG SẮC NÉT, HIỆU ỨNG NHẤN)
+// MARK: - ⬇️ NÚT TẢI NỔI KHỐI RÕ NÉT
 private final class ProminentGradientDownloadButton: UIControl {
     private let shadowWrap = UIView()
     private let gradientContainer = UIView()
@@ -2244,7 +2132,7 @@ private final class ProminentGradientDownloadButton: UIControl {
     }
 }
 
-// MARK: - ⬇️ KHUNG TẢI VỀ (HIỆN CỐ ĐỊNH HƯỚNG DẪN TRÊN NÚT + NÚT TẢI NỔI BẬT RÕ NÉT)
+// MARK: - ⬇️ KHUNG TẢI VỀ
 private final class GuideDownloadActionCardView: UIView {
     private let downloadURL: URL
     private weak var hostViewController: UIViewController?
@@ -2470,7 +2358,7 @@ private extension String {
     }
 }
 
-// MARK: - 🔍 TRÌNH XEM ẢNH PHÓNG TO TOÀN MÀN HÌNH (GIAO DIỆN BẢN CŨ)
+// MARK: - 🔍 TRÌNH XEM ẢNH PHÓNG TO TOÀN MÀN HÌNH
 private final class GuideImagePreviewController: UIViewController, UIScrollViewDelegate {
     private let image: UIImage
     private let scrollView = UIScrollView()
@@ -2556,7 +2444,7 @@ private final class GuideImagePreviewController: UIViewController, UIScrollViewD
     }
 }
 
-// MARK: - 📖 TRANG CHI TIẾT BÀI HƯỚNG DẪN (GIAO DIỆN BẢN CŨ + VIDEO YOUTUBE & GITHUB VIDEO + TẢI VỀ MỚI)
+// MARK: - 📖 TRANG CHI TIẾT BÀI HƯỚNG DẪN
 private final class GuideArticleDetailViewController: UIViewController {
     private let article: GuideArticle
     private let scrollView = UIScrollView()
@@ -2855,12 +2743,10 @@ private final class GuideArticleDetailViewController: UIViewController {
                 contentStackView.addArrangedSubview(overviewVideoView)
 
             case .githubVideo(let videoURL):
-                // Hiển thị link video GitHub giống hệt giao diện Video YouTube, phát trực tiếp không tải về
                 let overviewGitHubVideoView = OverviewHostedVideoSectionView(videoURL: videoURL, parentViewController: self)
                 contentStackView.addArrangedSubview(overviewGitHubVideoView)
 
             case .githubAttachment(let attachmentURL):
-                // Tự kiểm tra nếu link đính kèm GitHub là video thì hiện khung Video YouTube, nếu là ảnh thì hiện khung Ảnh
                 let dynamicMediaView = GuideGitHubAttachmentDynamicView(
                     url: attachmentURL,
                     parentViewController: self,
@@ -3031,7 +2917,7 @@ private final class GuideArticleDetailViewController: UIViewController {
     }
 }
 
-// MARK: - 🚀 CONTROLLER CHÍNH: SOURCESVIEWCONTROLLER (GIAO DIỆN BẢN CŨ + CHỨC NĂNG BẢN MỚI)
+// MARK: - 🚀 CONTROLLER CHÍNH: SOURCESVIEWCONTROLLER
 final class SourcesViewController: UICollectionViewController {
     var deepLinkSourceURL: URL? {
         didSet {
@@ -3116,7 +3002,7 @@ final class SourcesViewController: UICollectionViewController {
     }
 }
 
-// MARK: - 🎨 THIẾT LẬP GIAO DIỆN BẢN CŨ & TẢI DỮ LIỆU GITHUB
+// MARK: - 🎨 THIẾT LẬP GIAO DIỆN & TẢI DỮ LIỆU GITHUB
 private extension SourcesViewController {
     func prefetchAllArticleVideoThumbnails(_ articlesList: [GuideArticle]) {
         let allVideoIDs = articlesList.flatMap { article in

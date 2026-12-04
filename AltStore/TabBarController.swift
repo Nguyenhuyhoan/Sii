@@ -1538,8 +1538,8 @@ final class SystemDiagnosticEngine
 
         guard scanAlternativesIfCurrentFails else {
             return (
-                .failure("Máy chủ [\(currentFailedLabel)] lỗi: \(currentFailedReason)"),
-                "Máy chủ Anisette [\(currentFailedLabel)] đang lỗi: Vui lòng vào Cài đặt -> Máy chủ Anisette đổi sang máy chủ khác.",
+                .failure("Máy chủ hiện tại [\(shortFailedName)] bị lỗi."),
+                "Máy chủ Anisette [\(shortFailedName)] bị lỗi: Vui lòng vào Cài đặt -> Máy chủ Anisette đổi sang máy chủ khác.",
                 .allServersFailed(failedServerLabel: shortFailedName, totalScannedCount: 1, lastErrorDetail: currentFailedReason)
             )
         }
@@ -1557,14 +1557,14 @@ final class SystemDiagnosticEngine
             .scanningAlternativesLive(
                 failedServerLabel: shortFailedName,
                 failedReason: currentFailedReason,
-                progressText: "Đang chuẩn bị danh sách máy chủ dự phòng để dò tự động...",
+                progressText: "Đang chuẩn bị dò máy chủ dự phòng...",
                 foundHealthyServers: [],
                 completedCount: 0,
                 totalOtherCount: max(0, initialServerItems.filter { !$0.isHidden && $0.address != currentTestedURLString }.count)
             )
         )
 
-        onProgress("Máy chủ [\(currentFailedLabel)] lỗi! Đang dò song song các máy chủ Anisette khác...")
+        onProgress("Máy chủ [\(shortFailedName)] bị lỗi! Đang dò song song các máy chủ Anisette khác...")
 
         var allServerItems = initialServerItems
         if allServerItems.count <= 1 {
@@ -1595,14 +1595,14 @@ final class SystemDiagnosticEngine
             )
             onLiveSummaryUpdate?(finalFail)
             return (
-                .failure("Máy chủ [\(currentFailedLabel)] lỗi (\(currentFailedReason)) và không có máy chủ dự phòng nào khác trong danh sách!"),
+                .failure("Máy chủ hiện tại [\(shortFailedName)] bị lỗi và không có máy chủ dự phòng nào khác trong danh sách!"),
                 "Tất cả máy chủ Anisette đều không khả dụng: Hãy kiểm tra kết nối mạng Wi-Fi/4G hoặc vào Cài đặt -> Máy chủ Anisette nạp lại danh sách máy chủ mới.",
                 finalFail
             )
         }
 
         let totalOtherCount = candidateItems.count
-        let initialScanMsg = "Đang dò siêu tốc đồng thời 0/\(totalOtherCount) máy chủ dự phòng..."
+        let initialScanMsg = "Đang dò máy chủ (0/\(totalOtherCount))..."
         onProgress(initialScanMsg)
         onLiveSummaryUpdate?(
             .scanningAlternativesLive(
@@ -1662,7 +1662,8 @@ final class SystemDiagnosticEngine
                 }
 
                 completedCount += 1
-                let liveStepText = "Đang dò máy chủ (\(completedCount)/\(totalOtherCount)): \(item.name)..."
+                let shortItemName = DiagnosticSerialHelper.conciseServerName(item.name)
+                let liveStepText = "Đang dò máy chủ (\(completedCount)/\(totalOtherCount)): \(shortItemName)..."
                 onProgress(liveStepText)
 
                 switch outcome {
@@ -1691,7 +1692,7 @@ final class SystemDiagnosticEngine
                     break
                 }
 
-                // Cập nhật trực tiếp luồng đang dò & các máy chủ tốt vừa tìm được lên Popup ngay lập tức
+                // Cập nhật trực tiếp luồng đang dò & các máy chủ tốt vừa tìm được lên Popup (không giật layout)
                 onLiveSummaryUpdate?(
                     .scanningAlternativesLive(
                         failedServerLabel: shortFailedName,
@@ -1739,8 +1740,8 @@ final class SystemDiagnosticEngine
             )
             onLiveSummaryUpdate?(foundSummary)
             return (
-                .failure("Máy chủ \(shortFailedName) đang lỗi . Đã quét \(totalOtherCount) máy chủ khác - Có \(verifiedHealthyServers.count) máy chủ tốt: [\(namesList)]."),
-                "Đổi Máy chủ Anisette: Máy chủ đang chọn \(shortFailedName) đang lỗi. Đã quét \(totalOtherCount) máy chủ khác và tìm thấy \(verifiedHealthyServers.count) máy chủ tốt: [\(namesList)].",
+                .failure("Máy chủ hiện tại [\(shortFailedName)] bị lỗi. Đã quét \(totalOtherCount) máy chủ khác - Có \(verifiedHealthyServers.count) máy chủ tốt: [\(namesList)]."),
+                "Đổi Máy chủ Anisette: Máy chủ hiện tại [\(shortFailedName)] bị lỗi. Đã quét \(totalOtherCount) máy chủ khác và tìm thấy \(verifiedHealthyServers.count) máy chủ tốt: [\(namesList)].",
                 foundSummary
             )
         } else {
@@ -1952,7 +1953,7 @@ private func makeHealthyServerActionButton(
     }
 }
 
-// MARK: - BẢNG THÔNG BÁO KIỂM TRA MÁY CHỦ TỰ ĐỘNG KHI MỞ APP (POPUP DIALOG HỖ TRỢ LIVE SCAN)
+// MARK: - BẢNG THÔNG BÁO KIỂM TRA MÁY CHỦ TỰ ĐỘNG KHI MỞ APP (POPUP DIALOG HỖ TRỢ LIVE SCAN MƯỢT MÀ KHÔNG GIẬT)
 
 @MainActor
 private final class SystemDiagnosticStartupPopupViewController: UIViewController
@@ -1968,8 +1969,24 @@ private final class SystemDiagnosticStartupPopupViewController: UIViewController
     private let bodyStack = UIStackView()
     private let primaryActionBtn = UIButton(type: .system)
 
+    // Các thành phần UI giữ cố định (Persistent Subviews) để cập nhật mượt không gây giật layout
+    private let failedBannerBox = UIView()
+    private let failedBannerLabel = UILabel()
+
+    private let scanContainerBox = UIView()
+    private let scanInnerStack = UIStackView()
+    private let liveProgressRow = UIStackView()
+    private let liveSpinner = UIActivityIndicatorView(style: .medium)
+    private let liveStatusLabel = UILabel()
+    private let foundHeaderLabel = UILabel()
+    private let serverButtonsStack = UIStackView()
+
+    private let specialMessageBox = UIView()
+    private let specialMessageLabel = UILabel()
+
     private var serverButtons: [UIButton] = []
     private var healthyServersList: [VerifiedAnisetteServerInfo] = []
+    private var renderedServerSignatures: [String] = []
     private var didSelectServerAndClosing = false
 
     init(
@@ -1994,19 +2011,17 @@ private final class SystemDiagnosticStartupPopupViewController: UIViewController
         super.viewDidLoad()
         overrideUserInterfaceStyle = .light
         setupPopupUI()
-        renderCurrentSummaryState()
+        setupPersistentBodyViews()
+        renderCurrentSummaryState(animatedLayout: false)
     }
 
-    /// Cập nhật trực tiếp luồng dò máy chủ & danh sách máy chủ tốt tìm thấy theo thời gian thực
+    /// Cập nhật trực tiếp luồng dò máy chủ & danh sách máy chủ tốt tìm thấy theo thời gian thực (Không tạo lại View, không giật khung)
     func updateSummary(_ newSummary: AnisetteScanSummary)
     {
         guard !didSelectServerAndClosing else { return }
         self.summary = newSummary
         guard isViewLoaded else { return }
-        renderCurrentSummaryState()
-        UIView.animate(withDuration: 0.18) {
-            self.view.layoutIfNeeded()
-        }
+        renderCurrentSummaryState(animatedLayout: true)
     }
 
     private func setupPopupUI()
@@ -2060,10 +2075,13 @@ private final class SystemDiagnosticStartupPopupViewController: UIViewController
         titleRow.spacing = 9
 
         headerSubLabel.translatesAutoresizingMaskIntoConstraints = false
-        headerSubLabel.font = UIFont.systemFont(ofSize: 12.5, weight: .semibold)
+        headerSubLabel.font = UIFont.monospacedDigitSystemFont(ofSize: 12.5, weight: .semibold)
         headerSubLabel.textColor = UIColor.white.withAlphaComponent(0.95)
         headerSubLabel.textAlignment = .center
-        headerSubLabel.numberOfLines = 2
+        headerSubLabel.numberOfLines = 1
+        headerSubLabel.lineBreakMode = .byTruncatingTail
+        headerSubLabel.adjustsFontSizeToFitWidth = true
+        headerSubLabel.minimumScaleFactor = 0.84
         headerSubLabel.setContentCompressionResistancePriority(.required, for: .vertical)
 
         headerBox.addSubview(titleRow)
@@ -2144,6 +2162,7 @@ private final class SystemDiagnosticStartupPopupViewController: UIViewController
             headerSubLabel.topAnchor.constraint(equalTo: titleRow.bottomAnchor, constant: 5),
             headerSubLabel.leadingAnchor.constraint(equalTo: headerBox.leadingAnchor, constant: 14),
             headerSubLabel.trailingAnchor.constraint(equalTo: headerBox.trailingAnchor, constant: -14),
+            headerSubLabel.heightAnchor.constraint(equalToConstant: 18),
             headerSubLabel.bottomAnchor.constraint(equalTo: headerBox.bottomAnchor, constant: -13),
 
             scroll.topAnchor.constraint(equalTo: headerBox.bottomAnchor, constant: 14),
@@ -2171,44 +2190,282 @@ private final class SystemDiagnosticStartupPopupViewController: UIViewController
         }
     }
 
-    private func renderCurrentSummaryState()
+    private func setupPersistentBodyViews()
     {
-        headerSubLabel.text = makeHeadlineSummaryText()
+        // 1. Khung báo máy chủ hiện tại bị lỗi (gọn 1 câu duy nhất)
+        failedBannerBox.translatesAutoresizingMaskIntoConstraints = false
+        failedBannerBox.backgroundColor = DiagnosticCSSTheme.red.withAlphaComponent(0.08)
+        failedBannerBox.layer.cornerRadius = 13
+        failedBannerBox.layer.borderWidth = 1.1
+        failedBannerBox.layer.borderColor = DiagnosticCSSTheme.red.withAlphaComponent(0.35).cgColor
 
-        bodyStack.arrangedSubviews.forEach {
-            bodyStack.removeArrangedSubview($0)
+        failedBannerLabel.translatesAutoresizingMaskIntoConstraints = false
+        failedBannerLabel.numberOfLines = 0
+        failedBannerLabel.font = UIFont.systemFont(ofSize: 13.5, weight: .bold)
+        failedBannerLabel.textColor = DiagnosticCSSTheme.red
+        failedBannerBox.addSubview(failedBannerLabel)
+
+        NSLayoutConstraint.activate([
+            failedBannerLabel.topAnchor.constraint(equalTo: failedBannerBox.topAnchor, constant: 10),
+            failedBannerLabel.leadingAnchor.constraint(equalTo: failedBannerBox.leadingAnchor, constant: 12),
+            failedBannerLabel.trailingAnchor.constraint(equalTo: failedBannerBox.trailingAnchor, constant: -12),
+            failedBannerLabel.bottomAnchor.constraint(equalTo: failedBannerBox.bottomAnchor, constant: -10)
+        ])
+
+        // 2. Khung tiến trình dò máy chủ & danh sách nút máy chủ tốt
+        scanContainerBox.translatesAutoresizingMaskIntoConstraints = false
+        scanContainerBox.backgroundColor = DiagnosticCSSTheme.light
+        scanContainerBox.layer.cornerRadius = 15
+        scanContainerBox.layer.borderWidth = 1.1
+        scanContainerBox.layer.borderColor = DiagnosticCSSTheme.blue.withAlphaComponent(0.30).cgColor
+
+        scanInnerStack.translatesAutoresizingMaskIntoConstraints = false
+        scanInnerStack.axis = .vertical
+        scanInnerStack.spacing = 9
+        scanContainerBox.addSubview(scanInnerStack)
+
+        liveSpinner.color = DiagnosticCSSTheme.blue
+        liveSpinner.hidesWhenStopped = true
+        liveSpinner.setContentHuggingPriority(.required, for: .horizontal)
+        liveSpinner.setContentCompressionResistancePriority(.required, for: .horizontal)
+
+        // Khóa cố định 1 dòng + font số đều nhau để khi tên máy chủ dài/ngắn thay đổi sẽ KHÔNG nhảy dòng gây giật bên dưới
+        liveStatusLabel.numberOfLines = 1
+        liveStatusLabel.lineBreakMode = .byTruncatingTail
+        liveStatusLabel.font = UIFont.monospacedDigitSystemFont(ofSize: 13, weight: .bold)
+        liveStatusLabel.textColor = DiagnosticCSSTheme.blue
+        liveStatusLabel.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        liveStatusLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+
+        liveProgressRow.translatesAutoresizingMaskIntoConstraints = false
+        liveProgressRow.axis = .horizontal
+        liveProgressRow.alignment = .center
+        liveProgressRow.spacing = 9
+        liveProgressRow.addArrangedSubview(liveSpinner)
+        liveProgressRow.addArrangedSubview(liveStatusLabel)
+        liveProgressRow.heightAnchor.constraint(equalToConstant: 22).isActive = true
+
+        foundHeaderLabel.numberOfLines = 0
+        foundHeaderLabel.font = UIFont.systemFont(ofSize: 13, weight: .heavy)
+        foundHeaderLabel.textColor = DiagnosticCSSTheme.green
+
+        serverButtonsStack.axis = .vertical
+        serverButtonsStack.spacing = 9
+
+        scanInnerStack.addArrangedSubview(liveProgressRow)
+        scanInnerStack.addArrangedSubview(foundHeaderLabel)
+        scanInnerStack.addArrangedSubview(serverButtonsStack)
+
+        NSLayoutConstraint.activate([
+            scanInnerStack.topAnchor.constraint(equalTo: scanContainerBox.topAnchor, constant: 12),
+            scanInnerStack.leadingAnchor.constraint(equalTo: scanContainerBox.leadingAnchor, constant: 12),
+            scanInnerStack.trailingAnchor.constraint(equalTo: scanContainerBox.trailingAnchor, constant: -12),
+            scanInnerStack.bottomAnchor.constraint(equalTo: scanContainerBox.bottomAnchor, constant: -12)
+        ])
+
+        // 3. Khung thông báo đặc biệt (Tất cả máy chủ đều lỗi / Lỗi tài khoản Apple ID)
+        specialMessageBox.translatesAutoresizingMaskIntoConstraints = false
+        specialMessageBox.layer.cornerRadius = 14
+        specialMessageBox.layer.borderWidth = 1.2
+
+        specialMessageLabel.translatesAutoresizingMaskIntoConstraints = false
+        specialMessageLabel.numberOfLines = 0
+        specialMessageLabel.font = UIFont.systemFont(ofSize: 13.5, weight: .bold)
+        specialMessageBox.addSubview(specialMessageLabel)
+
+        NSLayoutConstraint.activate([
+            specialMessageLabel.topAnchor.constraint(equalTo: specialMessageBox.topAnchor, constant: 12),
+            specialMessageLabel.leadingAnchor.constraint(equalTo: specialMessageBox.leadingAnchor, constant: 12),
+            specialMessageLabel.trailingAnchor.constraint(equalTo: specialMessageBox.trailingAnchor, constant: -12),
+            specialMessageLabel.bottomAnchor.constraint(equalTo: specialMessageBox.bottomAnchor, constant: -12)
+        ])
+
+        bodyStack.addArrangedSubview(failedBannerBox)
+        bodyStack.addArrangedSubview(scanContainerBox)
+        bodyStack.addArrangedSubview(specialMessageBox)
+    }
+
+    private func setView(_ target: UIView, hidden: Bool) -> Bool
+    {
+        if target.isHidden != hidden {
+            target.isHidden = hidden
+            return true
+        }
+        return false
+    }
+
+    private func syncHealthyServerButtonsIfNeeded(_ sortedHealthy: [VerifiedAnisetteServerInfo]) -> Bool
+    {
+        self.healthyServersList = sortedHealthy
+        let newSignatures = sortedHealthy.map { "\($0.address)|\($0.pingMs)" }
+        guard newSignatures != renderedServerSignatures else {
+            return false
+        }
+
+        renderedServerSignatures = newSignatures
+        serverButtons.removeAll()
+        serverButtonsStack.arrangedSubviews.forEach {
+            serverButtonsStack.removeArrangedSubview($0)
             $0.removeFromSuperview()
         }
-        serverButtons.removeAll()
-        healthyServersList.removeAll()
 
-        if let anisetteCard = makeAnisetteScanHighlightView() {
-            bodyStack.addArrangedSubview(anisetteCard)
+        for (idx, srv) in sortedHealthy.enumerated() {
+            let fastTag = (idx == 0) ? " • Ping thấp nhất" : ""
+            let btn = makeHealthyServerActionButton(
+                index: idx,
+                server: srv,
+                prefixTitle: "⚡ Chọn",
+                badgeSuffix: fastTag,
+                cornerRadius: 12
+            )
+            btn.addTarget(self, action: #selector(handleQuickSwitchServer(_:)), for: .touchUpInside)
+            serverButtons.append(btn)
+            serverButtonsStack.addArrangedSubview(btn)
         }
+        return true
+    }
 
-        switch summary {
-        case .scanningAlternativesLive(_, _, _, let foundHealthy, _, _):
-            if !foundHealthy.isEmpty {
-                primaryActionBtn.setTitle("Đổi Máy Chủ", for: .normal)
-                primaryActionBtn.isEnabled = true
-                primaryActionBtn.alpha = 1.0
-                primaryActionBtn.backgroundColor = DiagnosticCSSTheme.blue
-            } else {
-                primaryActionBtn.setTitle("Đang dò máy chủ...", for: .normal)
-                primaryActionBtn.isEnabled = false
-                primaryActionBtn.alpha = 0.65
-                primaryActionBtn.backgroundColor = DiagnosticCSSTheme.blue
-            }
-        case .currentFailedFoundAlternatives(_, _, let list, _):
-            primaryActionBtn.setTitle(!list.isEmpty ? "Đổi Máy Chủ" : "Khám Toàn Diện", for: .normal)
-            primaryActionBtn.isEnabled = true
-            primaryActionBtn.alpha = 1.0
-            primaryActionBtn.backgroundColor = DiagnosticCSSTheme.blue
-        default:
+    private func renderCurrentSummaryState(animatedLayout: Bool)
+    {
+        headerSubLabel.text = makeHeadlineSummaryText()
+        var structuralChanged = false
+
+        switch summary
+        {
+        case .currentServerHealthy, .skippedNotSignedIn, .skippedNoNetwork:
+            structuralChanged = setView(failedBannerBox, hidden: true) || structuralChanged
+            structuralChanged = setView(scanContainerBox, hidden: true) || structuralChanged
+            structuralChanged = setView(specialMessageBox, hidden: true) || structuralChanged
+            _ = syncHealthyServerButtonsIfNeeded([])
+
             primaryActionBtn.setTitle("Khám Toàn Diện", for: .normal)
             primaryActionBtn.isEnabled = true
             primaryActionBtn.alpha = 1.0
             primaryActionBtn.backgroundColor = DiagnosticCSSTheme.blue
+
+        case .scanningAlternativesLive(let failedName, _, let progressText, let foundHealthy, _, _):
+            let shortName = DiagnosticSerialHelper.conciseServerName(failedName)
+            failedBannerLabel.text = "⚠️ Máy chủ hiện tại [\(shortName)] bị lỗi."
+
+            structuralChanged = setView(failedBannerBox, hidden: false) || structuralChanged
+            structuralChanged = setView(scanContainerBox, hidden: false) || structuralChanged
+            structuralChanged = setView(specialMessageBox, hidden: true) || structuralChanged
+
+            scanContainerBox.layer.borderColor = DiagnosticCSSTheme.blue.withAlphaComponent(0.30).cgColor
+
+            structuralChanged = setView(liveProgressRow, hidden: false) || structuralChanged
+            if !liveSpinner.isAnimating {
+                liveSpinner.startAnimating()
+            }
+            // Chỉ đổi text trên label 1 dòng cố định -> tuyệt đối không gây nhảy / giật các nút bên dưới
+            liveStatusLabel.text = progressText
+
+            let sortedHealthy = foundHealthy.sorted {
+                if $0.pingMs != $1.pingMs { return $0.pingMs < $1.pingMs }
+                return $0.totalMs < $1.totalMs
+            }
+
+            if sortedHealthy.isEmpty {
+                structuralChanged = setView(foundHeaderLabel, hidden: true) || structuralChanged
+                structuralChanged = setView(serverButtonsStack, hidden: true) || structuralChanged
+                _ = syncHealthyServerButtonsIfNeeded([])
+
+                primaryActionBtn.setTitle("Đang dò máy chủ...", for: .normal)
+                primaryActionBtn.isEnabled = false
+                primaryActionBtn.alpha = 0.65
+                primaryActionBtn.backgroundColor = DiagnosticCSSTheme.blue
+            } else {
+                foundHeaderLabel.textColor = DiagnosticCSSTheme.green
+                foundHeaderLabel.text = "✅ Đã tìm thấy \(sortedHealthy.count) máy chủ tốt (có thể bấm chọn ngay):"
+                structuralChanged = setView(foundHeaderLabel, hidden: false) || structuralChanged
+                structuralChanged = setView(serverButtonsStack, hidden: false) || structuralChanged
+                if syncHealthyServerButtonsIfNeeded(sortedHealthy) {
+                    structuralChanged = true
+                }
+
+                primaryActionBtn.setTitle("Đổi Máy Chủ", for: .normal)
+                primaryActionBtn.isEnabled = true
+                primaryActionBtn.alpha = 1.0
+                primaryActionBtn.backgroundColor = DiagnosticCSSTheme.blue
+            }
+
+        case .currentFailedFoundAlternatives(let failedName, _, let healthyList, let scannedCount):
+            let shortName = DiagnosticSerialHelper.conciseServerName(failedName)
+            failedBannerLabel.text = "⚠️ Máy chủ hiện tại [\(shortName)] bị lỗi."
+
+            structuralChanged = setView(failedBannerBox, hidden: false) || structuralChanged
+            structuralChanged = setView(scanContainerBox, hidden: false) || structuralChanged
+            structuralChanged = setView(specialMessageBox, hidden: true) || structuralChanged
+
+            scanContainerBox.layer.borderColor = DiagnosticCSSTheme.innerBorder.cgColor
+
+            liveSpinner.stopAnimating()
+            structuralChanged = setView(liveProgressRow, hidden: true) || structuralChanged
+
+            let sortedHealthy = healthyList.sorted {
+                if $0.pingMs != $1.pingMs { return $0.pingMs < $1.pingMs }
+                return $0.totalMs < $1.totalMs
+            }
+
+            foundHeaderLabel.textColor = DiagnosticCSSTheme.pureBlack
+            foundHeaderLabel.text = "✅ Đã dò xong \(scannedCount) máy chủ khác — Có \(sortedHealthy.count) máy chủ tốt:"
+            structuralChanged = setView(foundHeaderLabel, hidden: false) || structuralChanged
+            structuralChanged = setView(serverButtonsStack, hidden: sortedHealthy.isEmpty) || structuralChanged
+            if syncHealthyServerButtonsIfNeeded(sortedHealthy) {
+                structuralChanged = true
+            }
+
+            primaryActionBtn.setTitle(!sortedHealthy.isEmpty ? "Đổi Máy Chủ" : "Khám Toàn Diện", for: .normal)
+            primaryActionBtn.isEnabled = true
+            primaryActionBtn.alpha = 1.0
+            primaryActionBtn.backgroundColor = DiagnosticCSSTheme.blue
+
+        case .allServersFailed(let failedName, let totalCount, _):
+            let shortName = DiagnosticSerialHelper.conciseServerName(failedName)
+            failedBannerLabel.text = "⚠️ Máy chủ hiện tại [\(shortName)] bị lỗi."
+
+            liveSpinner.stopAnimating()
+            _ = syncHealthyServerButtonsIfNeeded([])
+
+            specialMessageBox.backgroundColor = DiagnosticCSSTheme.red.withAlphaComponent(0.08)
+            specialMessageBox.layer.borderColor = DiagnosticCSSTheme.red.withAlphaComponent(0.38).cgColor
+            specialMessageLabel.textColor = DiagnosticCSSTheme.red
+            specialMessageLabel.text = "Đã quét toàn bộ \(totalCount) máy chủ nhưng hiện chưa có máy chủ nào phản hồi tốt."
+
+            structuralChanged = setView(failedBannerBox, hidden: false) || structuralChanged
+            structuralChanged = setView(scanContainerBox, hidden: true) || structuralChanged
+            structuralChanged = setView(specialMessageBox, hidden: false) || structuralChanged
+
+            primaryActionBtn.setTitle("Khám Toàn Diện", for: .normal)
+            primaryActionBtn.isEnabled = true
+            primaryActionBtn.alpha = 1.0
+            primaryActionBtn.backgroundColor = DiagnosticCSSTheme.blue
+
+        case .appleAccountIssue(let srv, let detail):
+            let shortName = DiagnosticSerialHelper.conciseServerName(srv)
+            liveSpinner.stopAnimating()
+            _ = syncHealthyServerButtonsIfNeeded([])
+
+            specialMessageBox.backgroundColor = DiagnosticCSSTheme.orange.withAlphaComponent(0.10)
+            specialMessageBox.layer.borderColor = DiagnosticCSSTheme.orange.withAlphaComponent(0.40).cgColor
+            specialMessageLabel.textColor = DiagnosticCSSTheme.pureBlack
+            specialMessageLabel.text = "🔑 Máy chủ [\(shortName)] vẫn sống, nhưng Tài khoản Apple ID cần đăng nhập lại: \(detail)"
+
+            structuralChanged = setView(failedBannerBox, hidden: true) || structuralChanged
+            structuralChanged = setView(scanContainerBox, hidden: true) || structuralChanged
+            structuralChanged = setView(specialMessageBox, hidden: false) || structuralChanged
+
+            primaryActionBtn.setTitle("Khám Toàn Diện", for: .normal)
+            primaryActionBtn.isEnabled = true
+            primaryActionBtn.alpha = 1.0
+            primaryActionBtn.backgroundColor = DiagnosticCSSTheme.blue
+        }
+
+        // Chỉ chạy animation mở rộng bảng khi thực sự có thêm nút máy chủ mới hoặc khi kết thúc dò
+        if animatedLayout && structuralChanged {
+            UIView.animate(withDuration: 0.18, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction, .curveEaseOut]) {
+                self.cardView.layoutIfNeeded()
+            }
         }
     }
 
@@ -2223,7 +2480,7 @@ private final class SystemDiagnosticStartupPopupViewController: UIViewController
             if total > 0 {
                 return "Máy chủ \(shortFailed) lỗi • Đang tự động dò (\(completed)/\(total))..."
             }
-            return "Phát hiện máy chủ \(shortFailed) lỗi • Đang dò máy chủ tốt..."
+            return "Máy chủ \(shortFailed) lỗi • Đang dò máy chủ tốt..."
         case .currentFailedFoundAlternatives(_, _, let healthy, _):
             if let best = healthy.min(by: { $0.pingMs < $1.pingMs }) {
                 return "Gợi ý tốt nhất: \(best.name) (\(best.pingMs)ms)"
@@ -2235,224 +2492,6 @@ private final class SystemDiagnosticStartupPopupViewController: UIViewController
             return "Máy chủ vẫn hoạt động • Cần kiểm tra Apple ID"
         case .currentServerHealthy, .skippedNotSignedIn, .skippedNoNetwork:
             return "Máy chủ Anisette đang hoạt động ổn định"
-        }
-    }
-
-    private func makeFailedCurrentServerBanner(failedName: String, failedReason: String) -> UIView
-    {
-        let shortName = DiagnosticSerialHelper.conciseServerName(failedName)
-        let errBox = UIView()
-        errBox.translatesAutoresizingMaskIntoConstraints = false
-        errBox.backgroundColor = DiagnosticCSSTheme.red.withAlphaComponent(0.08)
-        errBox.layer.cornerRadius = 13
-        errBox.layer.borderWidth = 1.1
-        errBox.layer.borderColor = DiagnosticCSSTheme.red.withAlphaComponent(0.35).cgColor
-
-        let errLbl = UILabel()
-        errLbl.translatesAutoresizingMaskIntoConstraints = false
-        errLbl.numberOfLines = 0
-        errLbl.font = UIFont.systemFont(ofSize: 13, weight: .bold)
-        errLbl.textColor = DiagnosticCSSTheme.red
-        errLbl.text = "⚠️ Máy chủ hiện tại [\(shortName)] đang gặp sự cố:\n\(failedReason)"
-        errBox.addSubview(errLbl)
-
-        NSLayoutConstraint.activate([
-            errLbl.topAnchor.constraint(equalTo: errBox.topAnchor, constant: 10),
-            errLbl.leadingAnchor.constraint(equalTo: errBox.leadingAnchor, constant: 11),
-            errLbl.trailingAnchor.constraint(equalTo: errBox.trailingAnchor, constant: -11),
-            errLbl.bottomAnchor.constraint(equalTo: errBox.bottomAnchor, constant: -10)
-        ])
-        return errBox
-    }
-
-    private func makeAnisetteScanHighlightView() -> UIView?
-    {
-        switch summary
-        {
-        case .currentServerHealthy, .skippedNotSignedIn, .skippedNoNetwork:
-            return nil
-
-        case .scanningAlternativesLive(let failedName, let failedReason, let progressText, let foundHealthy, _, _):
-            let sortedHealthy = foundHealthy.sorted { $0.pingMs < $1.pingMs }
-            self.healthyServersList = sortedHealthy
-
-            let wrapperStack = UIStackView()
-            wrapperStack.translatesAutoresizingMaskIntoConstraints = false
-            wrapperStack.axis = .vertical
-            wrapperStack.spacing = 10
-
-            // Khung trên: Thông báo máy chủ hiện tại đang lỗi ngay lập tức
-            let errBanner = makeFailedCurrentServerBanner(failedName: failedName, failedReason: failedReason)
-            wrapperStack.addArrangedSubview(errBanner)
-
-            // Khung dưới: Hiện luồng đang dò máy chủ & hiện ngay các máy chủ tốt vừa tìm thấy
-            let scanBox = UIView()
-            scanBox.translatesAutoresizingMaskIntoConstraints = false
-            scanBox.backgroundColor = DiagnosticCSSTheme.light
-            scanBox.layer.cornerRadius = 15
-            scanBox.layer.borderWidth = 1.1
-            scanBox.layer.borderColor = DiagnosticCSSTheme.blue.withAlphaComponent(0.30).cgColor
-
-            let scanVStack = UIStackView()
-            scanVStack.translatesAutoresizingMaskIntoConstraints = false
-            scanVStack.axis = .vertical
-            scanVStack.spacing = 9
-            scanBox.addSubview(scanVStack)
-
-            let spinner = UIActivityIndicatorView(style: .medium)
-            spinner.color = DiagnosticCSSTheme.blue
-            spinner.startAnimating()
-            spinner.setContentHuggingPriority(.required, for: .horizontal)
-
-            let liveStatusLbl = UILabel()
-            liveStatusLbl.numberOfLines = 0
-            liveStatusLbl.font = UIFont.systemFont(ofSize: 13, weight: .bold)
-            liveStatusLbl.textColor = DiagnosticCSSTheme.blue
-            liveStatusLbl.text = progressText
-
-            let progressRow = UIStackView(arrangedSubviews: [spinner, liveStatusLbl])
-            progressRow.axis = .horizontal
-            progressRow.alignment = .center
-            progressRow.spacing = 9
-            scanVStack.addArrangedSubview(progressRow)
-
-            if !sortedHealthy.isEmpty {
-                let foundHeaderLbl = UILabel()
-                foundHeaderLbl.numberOfLines = 0
-                foundHeaderLbl.font = UIFont.systemFont(ofSize: 13, weight: .heavy)
-                foundHeaderLbl.textColor = DiagnosticCSSTheme.green
-                foundHeaderLbl.text = "✅ Đã tìm thấy \(sortedHealthy.count) máy chủ tốt (có thể bấm chọn ngay):"
-                scanVStack.addArrangedSubview(foundHeaderLbl)
-
-                for (idx, srv) in sortedHealthy.enumerated() {
-                    let fastTag = (idx == 0) ? " • Ping thấp nhất" : ""
-                    let btn = makeHealthyServerActionButton(
-                        index: idx,
-                        server: srv,
-                        prefixTitle: "⚡ Chọn",
-                        badgeSuffix: fastTag,
-                        cornerRadius: 12
-                    )
-                    btn.addTarget(self, action: #selector(handleQuickSwitchServer(_:)), for: .touchUpInside)
-                    serverButtons.append(btn)
-                    scanVStack.addArrangedSubview(btn)
-                }
-            }
-
-            NSLayoutConstraint.activate([
-                scanVStack.topAnchor.constraint(equalTo: scanBox.topAnchor, constant: 12),
-                scanVStack.leadingAnchor.constraint(equalTo: scanBox.leadingAnchor, constant: 12),
-                scanVStack.trailingAnchor.constraint(equalTo: scanBox.trailingAnchor, constant: -12),
-                scanVStack.bottomAnchor.constraint(equalTo: scanBox.bottomAnchor, constant: -12)
-            ])
-
-            wrapperStack.addArrangedSubview(scanBox)
-            return wrapperStack
-
-        case .currentFailedFoundAlternatives(let failedName, let failedReason, let healthyList, let scannedCount):
-            let sortedHealthy = healthyList.sorted { $0.pingMs < $1.pingMs }
-            self.healthyServersList = sortedHealthy
-
-            let wrapperStack = UIStackView()
-            wrapperStack.translatesAutoresizingMaskIntoConstraints = false
-            wrapperStack.axis = .vertical
-            wrapperStack.spacing = 10
-
-            let errBanner = makeFailedCurrentServerBanner(failedName: failedName, failedReason: failedReason)
-            wrapperStack.addArrangedSubview(errBanner)
-
-            let box = UIView()
-            box.translatesAutoresizingMaskIntoConstraints = false
-            box.backgroundColor = DiagnosticCSSTheme.light
-            box.layer.cornerRadius = 15
-            box.layer.borderWidth = 1.1
-            box.layer.borderColor = DiagnosticCSSTheme.innerBorder.cgColor
-
-            let vStack = UIStackView()
-            vStack.translatesAutoresizingMaskIntoConstraints = false
-            vStack.axis = .vertical
-            vStack.spacing = 9
-            box.addSubview(vStack)
-
-            let titleLbl = UILabel()
-            titleLbl.numberOfLines = 0
-            titleLbl.font = UIFont.systemFont(ofSize: 13.5, weight: .bold)
-            titleLbl.textColor = DiagnosticCSSTheme.pureBlack
-            titleLbl.text = "✅ Đã dò xong \(scannedCount) máy chủ khác — Có \(sortedHealthy.count) máy chủ tốt:"
-            vStack.addArrangedSubview(titleLbl)
-
-            for (idx, srv) in sortedHealthy.enumerated() {
-                let fastTag = (idx == 0) ? " • Ping thấp nhất" : ""
-                let btn = makeHealthyServerActionButton(
-                    index: idx,
-                    server: srv,
-                    prefixTitle: "⚡ Chọn",
-                    badgeSuffix: fastTag,
-                    cornerRadius: 12
-                )
-                btn.addTarget(self, action: #selector(handleQuickSwitchServer(_:)), for: .touchUpInside)
-                serverButtons.append(btn)
-                vStack.addArrangedSubview(btn)
-            }
-
-            NSLayoutConstraint.activate([
-                vStack.topAnchor.constraint(equalTo: box.topAnchor, constant: 12),
-                vStack.leadingAnchor.constraint(equalTo: box.leadingAnchor, constant: 12),
-                vStack.trailingAnchor.constraint(equalTo: box.trailingAnchor, constant: -12),
-                vStack.bottomAnchor.constraint(equalTo: box.bottomAnchor, constant: -12)
-            ])
-            wrapperStack.addArrangedSubview(box)
-            return wrapperStack
-
-        case .allServersFailed(let failedName, let totalCount, let lastDetail):
-            let shortName = DiagnosticSerialHelper.conciseServerName(failedName)
-            let box = UIView()
-            box.translatesAutoresizingMaskIntoConstraints = false
-            box.backgroundColor = DiagnosticCSSTheme.red.withAlphaComponent(0.08)
-            box.layer.cornerRadius = 14
-            box.layer.borderWidth = 1.2
-            box.layer.borderColor = DiagnosticCSSTheme.red.withAlphaComponent(0.38).cgColor
-
-            let lbl = UILabel()
-            lbl.translatesAutoresizingMaskIntoConstraints = false
-            lbl.numberOfLines = 0
-            lbl.font = UIFont.systemFont(ofSize: 13.5, weight: .bold)
-            lbl.textColor = DiagnosticCSSTheme.red
-            lbl.text = "Máy chủ \(shortName) đang lỗi . Đã quét toàn bộ \(totalCount) máy chủ nhưng hiện chưa có máy chủ nào phản hồi tốt.\nChi tiết: \(lastDetail)"
-            box.addSubview(lbl)
-
-            NSLayoutConstraint.activate([
-                lbl.topAnchor.constraint(equalTo: box.topAnchor, constant: 12),
-                lbl.leadingAnchor.constraint(equalTo: box.leadingAnchor, constant: 12),
-                lbl.trailingAnchor.constraint(equalTo: box.trailingAnchor, constant: -12),
-                lbl.bottomAnchor.constraint(equalTo: box.bottomAnchor, constant: -12)
-            ])
-            return box
-
-        case .appleAccountIssue(let srv, let detail):
-            let shortName = DiagnosticSerialHelper.conciseServerName(srv)
-            let box = UIView()
-            box.translatesAutoresizingMaskIntoConstraints = false
-            box.backgroundColor = DiagnosticCSSTheme.orange.withAlphaComponent(0.10)
-            box.layer.cornerRadius = 14
-            box.layer.borderWidth = 1.1
-            box.layer.borderColor = DiagnosticCSSTheme.orange.withAlphaComponent(0.4).cgColor
-
-            let lbl = UILabel()
-            lbl.translatesAutoresizingMaskIntoConstraints = false
-            lbl.numberOfLines = 0
-            lbl.font = UIFont.systemFont(ofSize: 13, weight: .bold)
-            lbl.textColor = DiagnosticCSSTheme.pureBlack
-            lbl.text = "🔑 Máy chủ \(shortName) vẫn sống, nhưng Tài khoản Apple ID cần đăng nhập lại: \(detail)"
-            box.addSubview(lbl)
-
-            NSLayoutConstraint.activate([
-                lbl.topAnchor.constraint(equalTo: box.topAnchor, constant: 11),
-                lbl.leadingAnchor.constraint(equalTo: box.leadingAnchor, constant: 12),
-                lbl.trailingAnchor.constraint(equalTo: box.trailingAnchor, constant: -12),
-                lbl.bottomAnchor.constraint(equalTo: box.bottomAnchor, constant: -11)
-            ])
-            return box
         }
     }
 
@@ -2992,7 +3031,7 @@ final class SystemDiagnosticViewController: UIViewController
         displayedHealthyServers = sortedServers
 
         let shortFailed = DiagnosticSerialHelper.conciseServerName(data.failedLabel)
-        quickServersSummaryLabel.text = "Máy chủ \(shortFailed) đang lỗi . Đã quét \(data.scannedCount) máy chủ khác - Có \(sortedServers.count) máy chủ tốt:"
+        quickServersSummaryLabel.text = "Máy chủ hiện tại [\(shortFailed)] bị lỗi. Đã quét \(data.scannedCount) máy chủ khác - Có \(sortedServers.count) máy chủ tốt:"
 
         for (idx, srv) in sortedServers.enumerated() {
             let bestBadge = (idx == 0) ? " • Ping thấp nhất" : ""

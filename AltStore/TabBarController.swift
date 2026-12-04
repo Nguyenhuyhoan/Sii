@@ -557,12 +557,29 @@ final class SystemDiagnosticEngine
         let verifiedAt: Date
     }
 
+    private struct CandidateServerSpec: Sendable {
+        let name: String
+        let address: String
+    }
+
+    private struct ReachableCandidate: Sendable {
+        let name: String
+        let address: String
+        let url: URL
+        let pingMs: Int
+    }
+
+    private enum CandidateProbeResult: Sendable {
+        case reachable(ReachableCandidate)
+        case failed(String)
+    }
+
     private enum SingleServerCheckOutcome: Sendable {
         case healthy(pingMs: Int, totalMs: Int, testedAppName: String, appleIDVerified: Bool)
         case aliveButNoAppleAccount(pingMs: Int)
         case appleAccountError(pingMs: Int, detail: String)
         case deadServer(detail: String)
-        case fakeOrRejectedServer(pingMs: Int, detail: String)
+        case fakeOrRejectedServer(pingMs: Int, detail: String, appleIDAttempted: Bool)
     }
 
     private static let verifiedServerCooldownSeconds: TimeInterval = 180.0
@@ -595,7 +612,6 @@ final class SystemDiagnosticEngine
         ud.menuAnisetteURL = server.address
         ud.synchronize()
 
-        // Nếu máy chủ mới đã được xác thực Apple ID trong phiên quét vừa rồi, lưu luôn vào Cooldown Cache để khỏi thử lại ID
         if server.appleIDVerified, let adsid = AuthManager.shared.adsid, !adsid.isEmpty {
             let host = URL(string: server.address)?.host ?? server.address
             verifiedServerCache = VerifiedServerCacheEntry(
@@ -1094,32 +1110,46 @@ final class SystemDiagnosticEngine
         }
     }
 
-    /// TẦNG 2B: Kiểm tra chất lượng gói dữ liệu Anisette cục bộ ngay trên máy (0 dùng Apple ID)
-    /// Loại bỏ ngay các máy chủ giả mạo, thiếu trường OTP/MID hoặc lệch đồng hồ hệ thống quá 15 phút
-    private nonisolated static func validateAnisettePayloadLocally(_ data: ALTAnisetteData) -> Result<Void, String>
+    private nonisolated static func isLikelyValidBase64Token(_ raw: String, minDecodedBytes: Int) -> Bool
+    {
+        guard !raw.isEmpty,
+              !raw.contains("<"),
+              !raw.contains("{"),
+              raw.rangeOfCharacter(from: .whitespacesAndNewlines) == nil else {
+            return false
+        }
+        var padded = raw
+            .replacingOccurrences(of: "-", with: "+")
+            .replacingOccurrences(of: "_", with: "/")
+        let remainder = padded.count % 4
+        if remainder > 0 {
+            padded.append(String(repeating: "=", count: 4 - remainder))
+        }
+        guard let decoded = Data(base64Encoded: padded) else {
+            return false
+        }
+        return decoded.count >= minDecodedBytes
+    }
+
+    /// TẦNG 2B: Kiểm tra chất lượng gói dữ liệu Anisette cục bộ ngay trên máy (0 dùng Apple ID).
+    /// Trả về `nil` nếu hợp lệ, hoặc chuỗi mô tả lỗi nếu gói OTP/MID giả mạo / thiếu định danh.
+    private nonisolated static func validateAnisettePayloadLocally(_ data: ALTAnisetteData) -> String?
     {
         let otp = data.oneTimePassword.trimmingCharacters(in: .whitespacesAndNewlines)
         let mid = data.machineID.trimmingCharacters(in: .whitespacesAndNewlines)
         let localUID = data.localUserID.trimmingCharacters(in: .whitespacesAndNewlines)
         let deviceID = data.deviceUniqueIdentifier.trimmingCharacters(in: .whitespacesAndNewlines)
 
-        guard !otp.isEmpty, otp.count >= 16 else {
-            return .failure("Mã OTP rỗng hoặc sai định dạng")
+        guard isLikelyValidBase64Token(otp, minDecodedBytes: 12) else {
+            return "Mã OTP rỗng hoặc sai chuẩn nhị phân Base64"
         }
-        guard !mid.isEmpty, mid.count >= 12 else {
-            return .failure("Machine ID không hợp lệ")
+        guard isLikelyValidBase64Token(mid, minDecodedBytes: 12) else {
+            return "Machine ID rỗng hoặc sai chuẩn nhị phân Base64"
         }
         guard !localUID.isEmpty, !deviceID.isEmpty else {
-            return .failure("Thiếu định danh thiết bị trong gói Anisette")
+            return "Thiếu định danh thiết bị trong gói Anisette"
         }
-
-        // Nếu đồng hồ trên máy chủ Anisette lệch quá 15 phút (900 giây), Apple chắc chắn sẽ từ chối gói xác thực
-        let clockDriftSeconds = abs(data.date.timeIntervalSinceNow)
-        if clockDriftSeconds > 900 {
-            return .failure("Đồng hồ máy chủ lệch \(Int(clockDriftSeconds / 60)) phút")
-        }
-
-        return .success(())
+        return nil
     }
 
     private nonisolated static func isAppleAccountSpecificError(_ error: Error) -> Bool
@@ -1219,9 +1249,9 @@ final class SystemDiagnosticEngine
     }
 
     /// Đánh giá máy chủ theo từng bậc:
-    /// - Luôn kiểm tra gói Anisette + định dạng OTP/MID/Clock cục bộ trước.
+    /// - Luôn kiểm tra gói Anisette + định dạng nhị phân OTP/MID cục bộ trước.
     /// - Chỉ gọi lên Apple Developer bằng Apple ID khi `verifyWithAppleID == true`.
-    /// - Chỉ ghi nhận `adiBlob` mới khi `commitAdiBlob == true` (tránh làm hỏng Blob của máy khi quét dò dự phòng).
+    /// - Chỉ ghi nhận `adiBlob` mới khi `commitAdiBlob == true` (tránh làm bẩn Blob gốc của máy khi quét dò dự phòng).
     private func evaluateReachableRemoteServer(
         url: URL,
         probeElapsedMs: Int? = nil,
@@ -1263,9 +1293,9 @@ final class SystemDiagnosticEngine
             return anisetteFetchMs
         }()
 
-        // TẦNG 2B: Xác thực định dạng OTP / MachineID / Lệch giờ ngay trên iPhone (0 dùng Apple ID)
-        if case .failure(let localInvalidReason) = Self.validateAnisettePayloadLocally(anisetteData) {
-            return .fakeOrRejectedServer(pingMs: pingMs, detail: localInvalidReason)
+        // TẦNG 2B: Xác thực định dạng nhị phân OTP / MachineID ngay trên iPhone (0 dùng Apple ID)
+        if let localInvalidReason = Self.validateAnisettePayloadLocally(anisetteData) {
+            return .fakeOrRejectedServer(pingMs: pingMs, detail: localInvalidReason, appleIDAttempted: false)
         }
 
         guard !Task.isCancelled else {
@@ -1315,13 +1345,13 @@ final class SystemDiagnosticEngine
         } catch is CancellationError {
             return .deadServer(detail: "Đã dừng kiểm tra")
         } catch is ServerCheckTimeoutError {
-            return .fakeOrRejectedServer(pingMs: pingMs, detail: "Quá thời gian xác thực với Apple")
+            return .fakeOrRejectedServer(pingMs: pingMs, detail: "Quá thời gian xác thực với Apple", appleIDAttempted: true)
         } catch {
             let errDetail = Self.conciseErrorText(error)
             if Self.isAppleAccountSpecificError(error) {
                 return .appleAccountError(pingMs: pingMs, detail: errDetail)
             }
-            return .fakeOrRejectedServer(pingMs: pingMs, detail: errDetail)
+            return .fakeOrRejectedServer(pingMs: pingMs, detail: errDetail, appleIDAttempted: true)
         }
     }
 
@@ -1426,10 +1456,10 @@ final class SystemDiagnosticEngine
                 let start = Date()
                 if let odaData = try? await runMainActorWithTimeout(seconds: 3.0, operation: {
                     try await OnDeviceAnisetteManager.shared.fetchAnisetteData()
-                }), case .success = Self.validateAnisettePayloadLocally(odaData) {
+                }), Self.validateAnisettePayloadLocally(odaData) == nil {
                     let freshPing = max(1, Int(Date().timeIntervalSince(start) * 1000))
                     return (
-                        .success("Máy chủ TỐT [\(label)]: Sống khỏe (\(freshPing)ms) & Đã xác thực chuẩn ID '\(cached.testedAppName)' (Tiết kiệm lượt thử ID)."),
+                        .success("Máy chủ TỐT [\(label)]: Sống khỏe (\(freshPing)ms) & Đã xác thực chuẩn ID '\(cached.testedAppName)' (Bảo vệ hạn mức ID)."),
                         nil,
                         .currentServerHealthy(serverLabel: label, pingMs: freshPing, totalMs: max(freshPing, cached.totalMs))
                     )
@@ -1444,7 +1474,7 @@ final class SystemDiagnosticEngine
                 }
                 let pingMs = max(1, Int(Date().timeIntervalSince(start) * 1000))
 
-                if case .failure(let localErr) = Self.validateAnisettePayloadLocally(odaData) {
+                if let localErr = Self.validateAnisettePayloadLocally(odaData) {
                     verifiedServerCache = nil
                     currentFailedLabel = label
                     currentFailedReason = localErr
@@ -1615,7 +1645,7 @@ final class SystemDiagnosticEngine
                     currentFailedLabel = current.name
                     currentFailedReason = "Máy chủ chết — \(detail)"
 
-                case .fakeOrRejectedServer(_, let detail):
+                case .fakeOrRejectedServer(_, let detail, _):
                     verifiedServerCache = nil
                     currentFailedLabel = current.name
                     currentFailedReason = "Máy chủ lỗi OTP / Apple từ chối — \(detail)"
@@ -1667,24 +1697,25 @@ final class SystemDiagnosticEngine
             seenAddresses.insert(normalizedTestedURL)
         }
 
-        var candidateItems: [AnisetteServerItem] = []
+        var candidateSpecs: [CandidateServerSpec] = []
         for item in allServerItems where !item.isHidden {
-            let key = item.address.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            let trimmedAddr = item.address.trimmingCharacters(in: .whitespacesAndNewlines)
+            let key = trimmedAddr.lowercased()
             if !key.isEmpty && !seenAddresses.contains(key) {
                 seenAddresses.insert(key)
-                candidateItems.append(item)
+                candidateSpecs.append(CandidateServerSpec(name: item.name, address: trimmedAddr))
             }
         }
 
-        if candidateItems.isEmpty {
-            let fallbackAddr = AppConstants.Anisette.Servers.defaultServerURL
-            let fallbackKey = fallbackAddr.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if candidateSpecs.isEmpty {
+            let fallbackAddr = AppConstants.Anisette.Servers.defaultServerURL.trimmingCharacters(in: .whitespacesAndNewlines)
+            let fallbackKey = fallbackAddr.lowercased()
             if !seenAddresses.contains(fallbackKey) {
-                candidateItems = [AnisetteServerItem(name: "SideStore Official", address: fallbackAddr, isHidden: false)]
+                candidateSpecs = [CandidateServerSpec(name: "SideStore Official", address: fallbackAddr)]
             }
         }
 
-        guard !candidateItems.isEmpty else {
+        guard !candidateSpecs.isEmpty else {
             return (
                 .failure("Máy chủ [\(currentFailedLabel)] lỗi (\(currentFailedReason)) và không có máy chủ dự phòng nào khác trong danh sách!"),
                 "Tất cả máy chủ Anisette đều không khả dụng: Hãy kiểm tra kết nối mạng Wi-Fi/4G hoặc vào Cài đặt -> Máy chủ Anisette nạp lại danh sách máy chủ mới.",
@@ -1692,63 +1723,52 @@ final class SystemDiagnosticEngine
             )
         }
 
-        let totalOtherCount = candidateItems.count
+        let totalOtherCount = candidateSpecs.count
         onProgress("Bước 1/3: Đang đo Ping song song \(totalOtherCount) máy chủ (Không dùng Apple ID)...")
-
-        struct ReachableCandidate: Sendable {
-            let item: AnisetteServerItem
-            let url: URL
-            let pingMs: Int
-        }
 
         var reachableCandidates: [ReachableCandidate] = []
         var lastAltErrorDetail: String = currentFailedReason
 
         // GIAI ĐOẠN 1: Đua tốc độ HTTP Ping đồng thời cho toàn bộ danh sách (0 gọi Anisette, 0 gọi Apple ID)
-        await withTaskGroup(of: (AnisetteServerItem, Result<(URL, Int), String>).self) { group in
-            for item in candidateItems {
+        await withTaskGroup(of: CandidateProbeResult.self) { group in
+            for spec in candidateSpecs {
                 group.addTask {
                     if Task.isCancelled {
-                        return (item, .failure("Đã dừng kiểm tra"))
+                        return .failed("Đã dừng kiểm tra")
                     }
-                    guard let url = URL(string: item.address.trimmingCharacters(in: .whitespacesAndNewlines)) else {
-                        return (item, .failure("URL không hợp lệ"))
+                    guard let url = URL(string: spec.address) else {
+                        return .failed("URL không hợp lệ")
                     }
 
                     let probeStart = Date()
                     switch await Self.probeAnisetteServerReachable(url: url, timeout: 1.5) {
                     case .failure(let err):
-                        return (item, .failure("Không phản hồi (\(Self.conciseErrorText(err)))"))
+                        return .failed("Không phản hồi (\(Self.conciseErrorText(err)))")
                     case .success(let code) where (502...599).contains(code):
-                        return (item, .failure("Sập cổng máy chủ (HTTP \(code))"))
+                        return .failed("Sập cổng máy chủ (HTTP \(code))")
                     case .success:
                         let probeMs = max(1, Int(Date().timeIntervalSince(probeStart) * 1000))
-                        return (item, .success((url, probeMs)))
+                        return .reachable(
+                            ReachableCandidate(
+                                name: spec.name,
+                                address: spec.address,
+                                url: url,
+                                pingMs: probeMs
+                            )
+                        )
                     }
                 }
             }
 
-            for await (_, result) in group {
+            for await probeResult in group {
                 if Task.isCancelled {
                     group.cancelAll()
                     break
                 }
-                switch result {
-                case .success(let (url, ms)):
-                    if let matchedItem = candidateItems.first(where: {
-                        $0.address.trimmingCharacters(in: .whitespacesAndNewlines).caseInsensitiveCompare(url.absoluteString) == .orderedSame
-                    }) {
-                        reachableCandidates.append(ReachableCandidate(item: matchedItem, url: url, pingMs: ms))
-                    } else {
-                        reachableCandidates.append(
-                            ReachableCandidate(
-                                item: AnisetteServerItem(name: url.host ?? url.absoluteString, address: url.absoluteString, isHidden: false),
-                                url: url,
-                                pingMs: ms
-                            )
-                        )
-                    }
-                case .failure(let detail):
+                switch probeResult {
+                case .reachable(let candidate):
+                    reachableCandidates.append(candidate)
+                case .failed(let detail):
                     lastAltErrorDetail = detail
                 }
             }
@@ -1770,9 +1790,10 @@ final class SystemDiagnosticEngine
         var detectedAppleAccountIssue: (serverName: String, detail: String)? = nil
 
         // QUY TẮC BẢO VỆ APPLE ID:
-        // - Chỉ dùng Apple ID để xác thực cho ứng viên NHANH NHẤT đầu tiên vượt qua kiểm tra OTP cục bộ.
+        // - Chỉ dùng Apple ID để xác thực cho ứng viên NHANH NHẤT đầu tiên vượt qua kiểm tra nhị phân OTP cục bộ.
         // - Ngay khi có 1 máy chủ vượt qua cửa Apple (`hasVerifiedOneWithApple = true`), NGỪNG HOÀN TOÀN việc gọi Apple ID!
-        // - Dù gặp máy chủ xạo liên tiếp, tối đa cũng chỉ cho phép thử Apple ID không quá 2 lần (`maxAppleIDAttempts = 2`).
+        // - Nếu ứng viên rớt ở bước kiểm tra OTP cục bộ (`appleIDAttempted == false`), KHÔNG trừ lượt thử ID.
+        // - Dù gặp máy chủ bị Apple từ chối liên tiếp, tối đa cũng chỉ cho phép thử Apple ID không quá 2 lần (`maxAppleIDAttempts = 2`).
         var hasVerifiedOneWithApple = false
         var appleIDAttemptsUsed = 0
         let maxAppleIDAttempts = 2
@@ -1784,9 +1805,9 @@ final class SystemDiagnosticEngine
             let allowAppleIDTest = hasLoggedInAppleAccount && !hasVerifiedOneWithApple && (appleIDAttemptsUsed < maxAppleIDAttempts)
 
             if allowAppleIDTest {
-                onProgress("Bước 2/3: Đang xác thực thử ứng viên số 1 [\(cand.item.name) • \(cand.pingMs)ms]...")
+                onProgress("Bước 2/3: Đang xác thực thử ứng viên nhanh nhất [\(cand.name) • \(cand.pingMs)ms]...")
             } else {
-                onProgress("Bước 3/3: Kiểm tra gói OTP cục bộ (\(idx + 1)/\(topCandidates.count)): \(cand.item.name)...")
+                onProgress("Bước 3/3: Kiểm tra gói OTP cục bộ (\(idx + 1)/\(topCandidates.count)): \(cand.name)...")
             }
 
             let outcome = await evaluateReachableRemoteServer(
@@ -1806,8 +1827,8 @@ final class SystemDiagnosticEngine
                 }
                 verifiedHealthyServers.append(
                     VerifiedAnisetteServerInfo(
-                        name: cand.item.name,
-                        address: cand.item.address,
+                        name: cand.name,
+                        address: cand.address,
                         pingMs: pingMs,
                         totalMs: totalMs,
                         testedAppName: testedAppName,
@@ -1818,8 +1839,8 @@ final class SystemDiagnosticEngine
             case .aliveButNoAppleAccount(let pingMs):
                 verifiedHealthyServers.append(
                     VerifiedAnisetteServerInfo(
-                        name: cand.item.name,
-                        address: cand.item.address,
+                        name: cand.name,
+                        address: cand.address,
                         pingMs: pingMs,
                         totalMs: pingMs,
                         testedAppName: "OTP chuẩn • Chưa đăng nhập ID",
@@ -1829,11 +1850,10 @@ final class SystemDiagnosticEngine
 
             case .appleAccountError(_, let detail):
                 appleIDAttemptsUsed += 1
-                detectedAppleAccountIssue = (cand.item.name, detail)
+                detectedAppleAccountIssue = (cand.name, detail)
 
-            case .fakeOrRejectedServer(_, let detail):
-                // Nếu rớt ở bước Apple từ chối (tức đã qua bước local validate và có dùng lượt thử ID), tính 1 lượt thử
-                if allowAppleIDTest {
+            case .fakeOrRejectedServer(_, let detail, let attemptedApple):
+                if attemptedApple {
                     appleIDAttemptsUsed += 1
                 }
                 lastAltErrorDetail = detail
@@ -1868,20 +1888,13 @@ final class SystemDiagnosticEngine
             )
         }
 
-        // Nếu đang đăng nhập Apple ID nhưng tất cả ứng viên đem thử ID đều bị Apple từ chối (chưa có server nào verified thật),
-        // không đưa các server chưa kiểm chứng lên làm lựa chọn chính nếu quota thử ID đã hết do lỗi từ phía Apple.
-        if hasLoggedInAppleAccount && !hasVerifiedOneWithApple && appleIDAttemptsUsed >= maxAppleIDAttempts {
-            // Giữ lại các server đã pass OTP cục bộ nếu có, nhưng ưu tiên xếp loại rõ ràng
-            verifiedHealthyServers.sort { $0.pingMs < $1.pingMs }
-        } else {
-            // Ưu tiên máy chủ Đã xác thực Apple ID lên đầu tiên, sau đó sắp xếp theo Ping thấp nhất
-            verifiedHealthyServers.sort {
-                if $0.appleIDVerified != $1.appleIDVerified {
-                    return $0.appleIDVerified && !$1.appleIDVerified
-                }
-                if $0.pingMs != $1.pingMs { return $0.pingMs < $1.pingMs }
-                return $0.totalMs < $1.totalMs
+        // Ưu tiên máy chủ Đã xác thực Apple ID lên vị trí đầu tiên, sau đó sắp xếp theo Ping thấp nhất
+        verifiedHealthyServers.sort {
+            if $0.appleIDVerified != $1.appleIDVerified {
+                return $0.appleIDVerified && !$1.appleIDVerified
             }
+            if $0.pingMs != $1.pingMs { return $0.pingMs < $1.pingMs }
+            return $0.totalMs < $1.totalMs
         }
 
         let shortFailedName = DiagnosticSerialHelper.conciseServerName(currentFailedLabel)

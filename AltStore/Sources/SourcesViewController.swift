@@ -1740,7 +1740,7 @@ private final class GuideTopicRowCell: UITableViewCell {
         subtitleLabel.text = article.previewSubtitle
 
         if isTopPriority {
-            priorityTagLabel.text = " ★ Mới"
+            priorityTagLabel.text = "★ Mới"
             priorityTagLabel.isHidden = false
         } else {
             priorityTagLabel.isHidden = true

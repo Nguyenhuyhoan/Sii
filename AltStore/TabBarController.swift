@@ -657,11 +657,7 @@ final class SystemDiagnosticEngine
         let candidates: [InstalledAppCandidate]
     }
 
-    private struct PreparedAnisetteRequestConfig {
-        let identifier: UUID
-        let existingAdiBlob: Data?
-        let headers: AnisetteRequestHeaders
-    }
+    private typealias IsolatedAnisetteFetcher = @MainActor (URL) async throws -> (ALTAnisetteData, Data?)
 
     private enum ProbeStep1Result: Sendable {
         case passed(pingMs: Int)
@@ -680,7 +676,7 @@ final class SystemDiagnosticEngine
     }
 
     private var activeScanAuthContext: PreparedAppleAuthContext?
-    private var activeAnisetteRequestConfig: PreparedAnisetteRequestConfig?
+    private var activeIsolatedAnisetteFetcher: IsolatedAnisetteFetcher?
 
     private init() {}
 
@@ -1427,7 +1423,7 @@ final class SystemDiagnosticEngine
         guard !Task.isCancelled else {
             return .deadServer(detail: "Đã dừng kiểm tra")
         }
-        guard let reqCfg = activeAnisetteRequestConfig else {
+        guard let fetcher = activeIsolatedAnisetteFetcher else {
             return .deadServer(detail: "Thiếu cấu hình kiểm tra")
         }
 
@@ -1440,22 +1436,7 @@ final class SystemDiagnosticEngine
         do {
             // Mỗi tác vụ dùng 1 bộ AnisetteDataManager() độc lập để chạy song song 100%, không xóa cache qua lại của nhau
             let (fetchedData, freshBlob) = try await runMainActorWithTimeout(seconds: anisetteTimeout) {
-                let isolatedManager = SideSign.AnisetteDataManager()
-                return try await isolatedManager.fetchAnisetteDataWithFailover(
-                    servers: [url],
-                    startIndex: 0,
-                    identifier: reqCfg.identifier,
-                    existingAdiBlob: reqCfg.existingAdiBlob,
-                    headers: reqCfg.headers,
-                    onError: { error in
-                        if let anisetteError = error as? SideSign.AnisetteError,
-                           case .outdatedV1Server = anisetteError {
-                            return true
-                        }
-                        return false
-                    },
-                    onSuccess: { _ in }
-                )
+                try await fetcher(url)
             }
             anisetteData = fetchedData
             newAdiBlobBase64 = freshBlob?.base64EncodedString()
@@ -1569,13 +1550,26 @@ final class SystemDiagnosticEngine
         )
         let httpProbeHeaders = Self.extractHTTPHeaders(from: headers)
 
-        // Snapshot cố định adiBlob ban đầu: không cho các luồng quét dự phòng ghi đè chéo lên nhau
+        // Snapshot cố định adiBlob ban đầu & đóng gói closure dùng AnisetteDataManager() độc lập (Swift tự suy luận kiểu của headers)
         let snapshotExistingBlob = AnisetteConfigManager.shared.anisetteAdiBlob.flatMap { Data(base64Encoded: $0) }
-        activeAnisetteRequestConfig = PreparedAnisetteRequestConfig(
-            identifier: identifier,
-            existingAdiBlob: snapshotExistingBlob,
-            headers: headers
-        )
+        activeIsolatedAnisetteFetcher = { targetURL in
+            let isolatedManager = SideSign.AnisetteDataManager()
+            return try await isolatedManager.fetchAnisetteDataWithFailover(
+                servers: [targetURL],
+                startIndex: 0,
+                identifier: identifier,
+                existingAdiBlob: snapshotExistingBlob,
+                headers: headers,
+                onError: { error in
+                    if let anisetteError = error as? SideSign.AnisetteError,
+                       case .outdatedV1Server = anisetteError {
+                        return true
+                    }
+                    return false
+                },
+                onSuccess: { _ in }
+            )
+        }
 
         let appleAuthContext: PreparedAppleAuthContext? = await {
             guard !Task.isCancelled,
@@ -1596,7 +1590,7 @@ final class SystemDiagnosticEngine
 
         activeScanAuthContext = appleAuthContext
         defer {
-            activeAnisetteRequestConfig = nil
+            activeIsolatedAnisetteFetcher = nil
             activeScanAuthContext = nil
         }
 

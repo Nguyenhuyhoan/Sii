@@ -168,6 +168,23 @@ struct VerifiedAnisetteServerInfo: Sendable, Hashable {
     let pingMs: Int
     let totalMs: Int
     let testedAppName: String
+    let appleIDVerified: Bool
+
+    init(
+        name: String,
+        address: String,
+        pingMs: Int,
+        totalMs: Int,
+        testedAppName: String,
+        appleIDVerified: Bool = true
+    ) {
+        self.name = name
+        self.address = address
+        self.pingMs = pingMs
+        self.totalMs = totalMs
+        self.testedAppName = testedAppName
+        self.appleIDVerified = appleIDVerified
+    }
 }
 
 enum AnisetteScanSummary: Sendable {
@@ -528,16 +545,31 @@ final class SystemDiagnosticEngine
         let candidates: [InstalledAppCandidate]
     }
 
+    /// Bộ nhớ đệm xác thực ngắn hạn (Cooldown Cache) để tránh gọi Apple ID lặp lại liên tục trên cùng 1 máy chủ tốt
+    private struct VerifiedServerCacheEntry: Sendable {
+        let serverKey: String
+        let accountDSID: String
+        let serverDisplayName: String
+        let hostLabel: String
+        let pingMs: Int
+        let totalMs: Int
+        let testedAppName: String
+        let verifiedAt: Date
+    }
+
     private enum SingleServerCheckOutcome: Sendable {
-        case healthy(pingMs: Int, totalMs: Int, testedAppName: String)
+        case healthy(pingMs: Int, totalMs: Int, testedAppName: String, appleIDVerified: Bool)
         case aliveButNoAppleAccount(pingMs: Int)
         case appleAccountError(pingMs: Int, detail: String)
         case deadServer(detail: String)
         case fakeOrRejectedServer(pingMs: Int, detail: String)
     }
 
+    private static let verifiedServerCooldownSeconds: TimeInterval = 180.0
+    private var verifiedServerCache: VerifiedServerCacheEntry?
+
     private var activeScanAuthContext: PreparedAppleAuthContext?
-    private var activeAnisetteFetcher: (@MainActor (URL) async throws -> ALTAnisetteData)?
+    private var activeAnisetteFetcher: (@MainActor (_ url: URL, _ commitAdiBlob: Bool) async throws -> ALTAnisetteData)?
 
     private init() {}
 
@@ -562,6 +594,23 @@ final class SystemDiagnosticEngine
         ud.customAnisetteURL = nil
         ud.menuAnisetteURL = server.address
         ud.synchronize()
+
+        // Nếu máy chủ mới đã được xác thực Apple ID trong phiên quét vừa rồi, lưu luôn vào Cooldown Cache để khỏi thử lại ID
+        if server.appleIDVerified, let adsid = AuthManager.shared.adsid, !adsid.isEmpty {
+            let host = URL(string: server.address)?.host ?? server.address
+            verifiedServerCache = VerifiedServerCacheEntry(
+                serverKey: server.address.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+                accountDSID: adsid,
+                serverDisplayName: server.name,
+                hostLabel: "\(server.name) (\(host))",
+                pingMs: server.pingMs,
+                totalMs: server.totalMs,
+                testedAppName: server.testedAppName,
+                verifiedAt: Date()
+            )
+        } else {
+            verifiedServerCache = nil
+        }
 
         SideSign.AnisetteDataManager.shared.clearCache()
         NotificationCenter.default.post(
@@ -764,7 +813,7 @@ final class SystemDiagnosticEngine
             try? await Task.sleep(nanoseconds: 500_000_000)
         }
 
-        // BƯỚC 3: MÁY CHỦ ANISETTE (ĐÃ TỐI ƯU TỐC ĐỘ CAO & QUÉT SONG SONG)
+        // BƯỚC 3: MÁY CHỦ ANISETTE (PHỄU LỌC 4 TẦNG THÔNG MINH - HẠN CHẾ TỐI ĐA GỌI APPLE ID)
         let anisetteResult = await verifyAndScanAnisetteServers(
             scanAlternativesIfCurrentFails: scanAlternativeServersOnFailure,
             onProgress: { progressText in
@@ -923,7 +972,7 @@ final class SystemDiagnosticEngine
         #endif
     }
 
-    // MARK: - Chi tiết Kiểm tra & Quét siêu tốc Máy chủ Anisette (Bước 3 & Chạy ngầm)
+    // MARK: - Phễu Lọc Thông Minh 4 Tầng cho Máy chủ Anisette (Bảo vệ Apple ID & Tối ưu tốc độ)
 
     private func withSerializedAnisetteFetch<T>(
         _ body: () async throws -> T
@@ -1028,7 +1077,8 @@ final class SystemDiagnosticEngine
         return nil
     }
 
-    private nonisolated static func probeAnisetteServerReachable(url: URL, timeout: TimeInterval = 1.6) async -> Result<Int, Error>
+    /// TẦNG 1: Đo tốc độ kết nối HTTP thô (0 dùng Anisette, 0 dùng Apple ID)
+    private nonisolated static func probeAnisetteServerReachable(url: URL, timeout: TimeInterval = 1.5) async -> Result<Int, Error>
     {
         var request = URLRequest(url: url)
         request.httpMethod = "GET"
@@ -1042,6 +1092,34 @@ final class SystemDiagnosticEngine
         } catch {
             return .failure(error)
         }
+    }
+
+    /// TẦNG 2B: Kiểm tra chất lượng gói dữ liệu Anisette cục bộ ngay trên máy (0 dùng Apple ID)
+    /// Loại bỏ ngay các máy chủ giả mạo, thiếu trường OTP/MID hoặc lệch đồng hồ hệ thống quá 15 phút
+    private nonisolated static func validateAnisettePayloadLocally(_ data: ALTAnisetteData) -> Result<Void, String>
+    {
+        let otp = data.oneTimePassword.trimmingCharacters(in: .whitespacesAndNewlines)
+        let mid = data.machineID.trimmingCharacters(in: .whitespacesAndNewlines)
+        let localUID = data.localUserID.trimmingCharacters(in: .whitespacesAndNewlines)
+        let deviceID = data.deviceUniqueIdentifier.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        guard !otp.isEmpty, otp.count >= 16 else {
+            return .failure("Mã OTP rỗng hoặc sai định dạng")
+        }
+        guard !mid.isEmpty, mid.count >= 12 else {
+            return .failure("Machine ID không hợp lệ")
+        }
+        guard !localUID.isEmpty, !deviceID.isEmpty else {
+            return .failure("Thiếu định danh thiết bị trong gói Anisette")
+        }
+
+        // Nếu đồng hồ trên máy chủ Anisette lệch quá 15 phút (900 giây), Apple chắc chắn sẽ từ chối gói xác thực
+        let clockDriftSeconds = abs(data.date.timeIntervalSinceNow)
+        if clockDriftSeconds > 900 {
+            return .failure("Đồng hồ máy chủ lệch \(Int(clockDriftSeconds / 60)) phút")
+        }
+
+        return .success(())
     }
 
     private nonisolated static func isAppleAccountSpecificError(_ error: Error) -> Bool
@@ -1140,11 +1218,17 @@ final class SystemDiagnosticEngine
         return candidates.first?.name ?? "Apple Developer"
     }
 
+    /// Đánh giá máy chủ theo từng bậc:
+    /// - Luôn kiểm tra gói Anisette + định dạng OTP/MID/Clock cục bộ trước.
+    /// - Chỉ gọi lên Apple Developer bằng Apple ID khi `verifyWithAppleID == true`.
+    /// - Chỉ ghi nhận `adiBlob` mới khi `commitAdiBlob == true` (tránh làm hỏng Blob của máy khi quét dò dự phòng).
     private func evaluateReachableRemoteServer(
         url: URL,
         probeElapsedMs: Int? = nil,
         anisetteTimeout: TimeInterval,
-        appleVerifyTimeout: TimeInterval
+        appleVerifyTimeout: TimeInterval,
+        verifyWithAppleID: Bool,
+        commitAdiBlob: Bool
     ) async -> SingleServerCheckOutcome
     {
         guard !Task.isCancelled else {
@@ -1157,11 +1241,12 @@ final class SystemDiagnosticEngine
         let overallStart = Date()
         let fetchStart = Date()
 
+        // TẦNG 2A: Lấy gói dữ liệu Anisette từ máy chủ
         let anisetteData: ALTAnisetteData
         do {
             anisetteData = try await withSerializedAnisetteFetch {
                 try await self.runMainActorWithTimeout(seconds: anisetteTimeout) {
-                    try await fetcher(url)
+                    try await fetcher(url, commitAdiBlob)
                 }
             }
         } catch is CancellationError {
@@ -1178,6 +1263,11 @@ final class SystemDiagnosticEngine
             return anisetteFetchMs
         }()
 
+        // TẦNG 2B: Xác thực định dạng OTP / MachineID / Lệch giờ ngay trên iPhone (0 dùng Apple ID)
+        if case .failure(let localInvalidReason) = Self.validateAnisettePayloadLocally(anisetteData) {
+            return .fakeOrRejectedServer(pingMs: pingMs, detail: localInvalidReason)
+        }
+
         guard !Task.isCancelled else {
             return .deadServer(detail: "Đã dừng kiểm tra")
         }
@@ -1186,6 +1276,18 @@ final class SystemDiagnosticEngine
             return .aliveButNoAppleAccount(pingMs: pingMs)
         }
 
+        // Nếu đã tìm được 1 máy chủ chính chuẩn 100% trước đó -> Không đem Apple ID ra thử thêm nữa!
+        guard verifyWithAppleID else {
+            let localTotalMs = max(pingMs, anisetteFetchMs + (probeElapsedMs ?? 0))
+            return .healthy(
+                pingMs: pingMs,
+                totalMs: localTotalMs,
+                testedAppName: "OTP chuẩn • Sẵn sàng",
+                appleIDVerified: false
+            )
+        }
+
+        // TẦNG 3: Xác thực thật với Apple Developer (Chỉ thực thi tối đa 1-2 lần cho ứng viên tốt nhất)
         let testSession = ALTAppleAPISession(
             dsid: auth.adsid,
             authToken: auth.xcodeToken,
@@ -1204,7 +1306,12 @@ final class SystemDiagnosticEngine
             )
             let verifyElapsedMs = max(1, Int(Date().timeIntervalSince(overallStart) * 1000)) + (probeElapsedMs ?? 0)
             let totalMs = max(pingMs, verifyElapsedMs)
-            return .healthy(pingMs: pingMs, totalMs: totalMs, testedAppName: matchedDisplayName)
+            return .healthy(
+                pingMs: pingMs,
+                totalMs: totalMs,
+                testedAppName: matchedDisplayName,
+                appleIDVerified: true
+            )
         } catch is CancellationError {
             return .deadServer(detail: "Đã dừng kiểm tra")
         } catch is ServerCheckTimeoutError {
@@ -1261,7 +1368,7 @@ final class SystemDiagnosticEngine
             )
         }()
 
-        activeAnisetteFetcher = { @MainActor url in
+        activeAnisetteFetcher = { @MainActor url, commitAdiBlob in
             SideSign.AnisetteDataManager.shared.clearCache()
             let existingBlob = AnisetteConfigManager.shared.anisetteAdiBlob.flatMap { Data(base64Encoded: $0) }
             let (fetchedData, newAdiBlob) = try await SideSign.AnisetteDataManager.shared.fetchAnisetteDataWithFailover(
@@ -1279,7 +1386,8 @@ final class SystemDiagnosticEngine
                 },
                 onSuccess: { _ in }
             )
-            if let freshBlob = newAdiBlob {
+            // Bảo vệ ADI Blob gốc: chỉ lưu Blob mới khi kiểm tra máy chủ đang chọn thật
+            if commitAdiBlob, let freshBlob = newAdiBlob {
                 AnisetteConfigManager.shared.anisetteAdiBlob = freshBlob.base64EncodedString()
             }
             return fetchedData
@@ -1306,6 +1414,28 @@ final class SystemDiagnosticEngine
 
         if useODA {
             let label = "Anisette Nội bộ (On-Device)"
+            let odaCacheKey = "oda://on-device-anisette"
+
+            // TẦNG 0 (ODA): Kiểm tra Cooldown Cache để tránh gọi Apple ID lặp lại liên tục trong 3 phút
+            if let auth = appleAuthContext,
+               let cached = verifiedServerCache,
+               cached.serverKey == odaCacheKey,
+               cached.accountDSID == auth.adsid,
+               Date().timeIntervalSince(cached.verifiedAt) < Self.verifiedServerCooldownSeconds {
+                onProgress("Đang kiểm tra nhanh \(label)...")
+                let start = Date()
+                if let odaData = try? await runMainActorWithTimeout(seconds: 3.0, operation: {
+                    try await OnDeviceAnisetteManager.shared.fetchAnisetteData()
+                }), case .success = Self.validateAnisettePayloadLocally(odaData) {
+                    let freshPing = max(1, Int(Date().timeIntervalSince(start) * 1000))
+                    return (
+                        .success("Máy chủ TỐT [\(label)]: Sống khỏe (\(freshPing)ms) & Đã xác thực chuẩn ID '\(cached.testedAppName)' (Tiết kiệm lượt thử ID)."),
+                        nil,
+                        .currentServerHealthy(serverLabel: label, pingMs: freshPing, totalMs: max(freshPing, cached.totalMs))
+                    )
+                }
+            }
+
             onProgress("Đang kiểm tra nhanh \(label)...")
             let start = Date()
             do {
@@ -1314,7 +1444,11 @@ final class SystemDiagnosticEngine
                 }
                 let pingMs = max(1, Int(Date().timeIntervalSince(start) * 1000))
 
-                if let auth = appleAuthContext {
+                if case .failure(let localErr) = Self.validateAnisettePayloadLocally(odaData) {
+                    verifiedServerCache = nil
+                    currentFailedLabel = label
+                    currentFailedReason = localErr
+                } else if let auth = appleAuthContext {
                     let session = ALTAppleAPISession(
                         dsid: auth.adsid,
                         authToken: auth.xcodeToken,
@@ -1330,6 +1464,16 @@ final class SystemDiagnosticEngine
                         candidates: auth.candidates
                     )
                     let totalMs = max(pingMs, Int(Date().timeIntervalSince(start) * 1000))
+                    verifiedServerCache = VerifiedServerCacheEntry(
+                        serverKey: odaCacheKey,
+                        accountDSID: auth.adsid,
+                        serverDisplayName: label,
+                        hostLabel: label,
+                        pingMs: pingMs,
+                        totalMs: totalMs,
+                        testedAppName: appName,
+                        verifiedAt: Date()
+                    )
                     return (
                         .success("Máy chủ TỐT [\(label)]: Sống khỏe (\(pingMs)ms) & Đã xin thử thành công ID '\(appName)' từ Apple (Tổng \(totalMs)ms)."),
                         nil,
@@ -1337,12 +1481,13 @@ final class SystemDiagnosticEngine
                     )
                 } else {
                     return (
-                        .warning("[\(label)] hoạt động (\(pingMs)ms), nhưng chưa đăng nhập Apple ID để kiểm chứng Tầng 2."),
+                        .warning("[\(label)] hoạt động (\(pingMs)ms), nhưng chưa đăng nhập Apple ID để kiểm chứng Tầng 3."),
                         "Chưa đăng nhập Apple ID: Hãy đăng nhập tài khoản trong tab Cài đặt -> Tài khoản.",
                         .currentServerAliveNeedsAppleAuth(serverLabel: label, pingMs: pingMs)
                     )
                 }
             } catch {
+                verifiedServerCache = nil
                 if Task.isCancelled {
                     return (
                         .idle,
@@ -1363,15 +1508,30 @@ final class SystemDiagnosticEngine
             }
         } else if let current = resolveCurrentAnisetteServer(cachedItems: initialServerItems) {
             let hostLabel = "\(current.name) (\(current.url.host ?? current.url.absoluteString))"
+            let normalizedCurrentKey = current.url.absoluteString.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
             currentTestedURLString = current.url.absoluteString
-            onProgress("Đang kiểm tra tốc độ cao máy chủ [\(current.name)]...")
 
-            let outcome = await evaluateReachableRemoteServer(
-                url: current.url,
-                probeElapsedMs: nil,
-                anisetteTimeout: 2.8,
-                appleVerifyTimeout: 4.0
-            )
+            onProgress("Đang kiểm tra kết nối máy chủ [\(current.name)]...")
+
+            // TẦNG 1 CHO MÁY CHỦ HIỆN TẠI: Ping HTTP nhẹ trước, nếu sập mạng/502 thì không tốn công gọi Anisette
+            let currentProbeStart = Date()
+            let currentProbeResult = await Self.probeAnisetteServerReachable(url: current.url, timeout: 1.8)
+            var currentProbeMs: Int? = nil
+            var isCurrentHttpAlive = false
+
+            switch currentProbeResult {
+            case .failure(let err):
+                verifiedServerCache = nil
+                currentFailedLabel = current.name
+                currentFailedReason = "Máy chủ chết — Không phản hồi (\(Self.conciseErrorText(err)))"
+            case .success(let code) where (502...599).contains(code):
+                verifiedServerCache = nil
+                currentFailedLabel = current.name
+                currentFailedReason = "Máy chủ chết — Sập cổng HTTP \(code)"
+            case .success:
+                isCurrentHttpAlive = true
+                currentProbeMs = max(1, Int(Date().timeIntervalSince(currentProbeStart) * 1000))
+            }
 
             if Task.isCancelled {
                 return (
@@ -1381,37 +1541,88 @@ final class SystemDiagnosticEngine
                 )
             }
 
-            switch outcome {
-            case .healthy(let pingMs, let totalMs, let appName):
-                return (
-                    .success("Máy chủ TỐT [\(current.name)]: Sống khỏe (\(pingMs)ms) & Đã xin thử thành công ID '\(appName)' từ Apple (Tổng \(totalMs)ms)."),
-                    nil,
-                    .currentServerHealthy(serverLabel: hostLabel, pingMs: pingMs, totalMs: totalMs)
+            if isCurrentHttpAlive {
+                // TẦNG 0 (COOLDOWN CACHE): Nếu máy chủ này vừa mới xác thực Apple ID thành công trong 3 phút gần đây
+                // và HTTP Ping hiện tại vẫn sống khỏe -> Trả kết quả ngay, 0 tốn thêm lượt thử Apple ID!
+                if let auth = appleAuthContext,
+                   let cached = verifiedServerCache,
+                   cached.serverKey == normalizedCurrentKey,
+                   cached.accountDSID == auth.adsid,
+                   Date().timeIntervalSince(cached.verifiedAt) < Self.verifiedServerCooldownSeconds,
+                   let freshPing = currentProbeMs {
+                    return (
+                        .success("Máy chủ TỐT [\(current.name)]: Sống khỏe (\(freshPing)ms) & Đã xác thực chuẩn ID '\(cached.testedAppName)' (Bảo vệ hạn mức ID)."),
+                        nil,
+                        .currentServerHealthy(serverLabel: hostLabel, pingMs: freshPing, totalMs: max(freshPing, cached.totalMs))
+                    )
+                }
+
+                onProgress("Đang kiểm tra mã OTP & xác thực máy chủ [\(current.name)]...")
+                let outcome = await evaluateReachableRemoteServer(
+                    url: current.url,
+                    probeElapsedMs: currentProbeMs,
+                    anisetteTimeout: 2.6,
+                    appleVerifyTimeout: 4.0,
+                    verifyWithAppleID: true,
+                    commitAdiBlob: true
                 )
 
-            case .aliveButNoAppleAccount(let pingMs):
-                return (
-                    .warning("Máy chủ [\(current.name)] đang sống (\(pingMs)ms), nhưng chưa đăng nhập Apple ID nên chưa thể xin thử ID từ Apple."),
-                    "Chưa đăng nhập Apple ID: Hãy đăng nhập tài khoản Apple ID trong tab Cài đặt -> Tài khoản để Bác sĩ kiểm chứng toàn diện nhé!",
-                    .currentServerAliveNeedsAppleAuth(serverLabel: hostLabel, pingMs: pingMs)
-                )
+                if Task.isCancelled {
+                    return (
+                        .idle,
+                        nil,
+                        .allServersFailed(failedServerLabel: current.name, totalScannedCount: 0, lastErrorDetail: "Đã dừng kiểm tra")
+                    )
+                }
 
-            case .appleAccountError(_, let detail):
-                return (
-                    .failure("Máy chủ [\(current.name)] vẫn sống, nhưng Tài khoản Apple ID báo lỗi: \(detail)"),
-                    "Lỗi Phiên đăng nhập / Hạn mức Apple ID: Máy chủ Anisette vẫn hoạt động bình thường nhưng Apple từ chối tài khoản (\(detail)). Hãy vào Cài đặt -> Tài khoản đăng nhập lại Apple ID nhé!",
-                    .appleAccountIssue(serverLabel: current.name, errorDetail: detail)
-                )
+                switch outcome {
+                case .healthy(let pingMs, let totalMs, let appName, _):
+                    if let auth = appleAuthContext {
+                        verifiedServerCache = VerifiedServerCacheEntry(
+                            serverKey: normalizedCurrentKey,
+                            accountDSID: auth.adsid,
+                            serverDisplayName: current.name,
+                            hostLabel: hostLabel,
+                            pingMs: pingMs,
+                            totalMs: totalMs,
+                            testedAppName: appName,
+                            verifiedAt: Date()
+                        )
+                    }
+                    return (
+                        .success("Máy chủ TỐT [\(current.name)]: Sống khỏe (\(pingMs)ms) & Đã xin thử thành công ID '\(appName)' từ Apple (Tổng \(totalMs)ms)."),
+                        nil,
+                        .currentServerHealthy(serverLabel: hostLabel, pingMs: pingMs, totalMs: totalMs)
+                    )
 
-            case .deadServer(let detail):
-                currentFailedLabel = current.name
-                currentFailedReason = "Máy chủ chết — \(detail)"
+                case .aliveButNoAppleAccount(let pingMs):
+                    return (
+                        .warning("Máy chủ [\(current.name)] đang sống (\(pingMs)ms • OTP hợp lệ), nhưng chưa đăng nhập Apple ID nên chưa xin thử ID."),
+                        "Chưa đăng nhập Apple ID: Hãy đăng nhập tài khoản Apple ID trong tab Cài đặt -> Tài khoản để Bác sĩ kiểm chứng toàn diện nhé!",
+                        .currentServerAliveNeedsAppleAuth(serverLabel: hostLabel, pingMs: pingMs)
+                    )
 
-            case .fakeOrRejectedServer(_, let detail):
-                currentFailedLabel = current.name
-                currentFailedReason = "Máy chủ xạo / Apple từ chối cấp ID — \(detail)"
+                case .appleAccountError(_, let detail):
+                    verifiedServerCache = nil
+                    return (
+                        .failure("Máy chủ [\(current.name)] vẫn sống, nhưng Tài khoản Apple ID báo lỗi: \(detail)"),
+                        "Lỗi Phiên đăng nhập / Hạn mức Apple ID: Máy chủ Anisette vẫn hoạt động bình thường nhưng Apple từ chối tài khoản (\(detail)). Hãy vào Cài đặt -> Tài khoản đăng nhập lại Apple ID nhé!",
+                        .appleAccountIssue(serverLabel: current.name, errorDetail: detail)
+                    )
+
+                case .deadServer(let detail):
+                    verifiedServerCache = nil
+                    currentFailedLabel = current.name
+                    currentFailedReason = "Máy chủ chết — \(detail)"
+
+                case .fakeOrRejectedServer(_, let detail):
+                    verifiedServerCache = nil
+                    currentFailedLabel = current.name
+                    currentFailedReason = "Máy chủ lỗi OTP / Apple từ chối — \(detail)"
+                }
             }
         } else {
+            verifiedServerCache = nil
             currentFailedLabel = "Chưa cấu hình"
             currentFailedReason = "Địa chỉ máy chủ Anisette trống hoặc không hợp lệ"
         }
@@ -1432,7 +1643,10 @@ final class SystemDiagnosticEngine
             )
         }
 
-        onProgress("Máy chủ [\(currentFailedLabel)] lỗi! Đang dò song song các máy chủ Anisette khác...")
+        // =========================================================================
+        // QUÉT DỰ PHÒNG THÔNG MINH PHÂN TẦNG (TIẾT KIỆM TỐI ĐA LƯỢT THỬ APPLE ID)
+        // =========================================================================
+        onProgress("Máy chủ [\(currentFailedLabel)] lỗi! Đang chuẩn bị phễu lọc máy chủ dự phòng...")
 
         var allServerItems = initialServerItems
         if allServerItems.count <= 1 {
@@ -1442,16 +1656,30 @@ final class SystemDiagnosticEngine
                 allServerItems = synced
             }
         } else {
-            // Đồng bộ danh sách dự phòng chạy nền cho lần sau, không chặn luồng quét hiện tại
             Task {
                 await AnisetteServersManager.shared.syncOnFailureIfNeeded()
             }
         }
 
-        var candidateItems = allServerItems.filter { !$0.isHidden && $0.address != currentTestedURLString }
+        let normalizedTestedURL = currentTestedURLString?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        var seenAddresses = Set<String>()
+        if let normalizedTestedURL {
+            seenAddresses.insert(normalizedTestedURL)
+        }
+
+        var candidateItems: [AnisetteServerItem] = []
+        for item in allServerItems where !item.isHidden {
+            let key = item.address.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            if !key.isEmpty && !seenAddresses.contains(key) {
+                seenAddresses.insert(key)
+                candidateItems.append(item)
+            }
+        }
+
         if candidateItems.isEmpty {
             let fallbackAddr = AppConstants.Anisette.Servers.defaultServerURL
-            if fallbackAddr != currentTestedURLString {
+            let fallbackKey = fallbackAddr.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            if !seenAddresses.contains(fallbackKey) {
                 candidateItems = [AnisetteServerItem(name: "SideStore Official", address: fallbackAddr, isHidden: false)]
             }
         }
@@ -1465,88 +1693,162 @@ final class SystemDiagnosticEngine
         }
 
         let totalOtherCount = candidateItems.count
-        onProgress("Đang dò siêu tốc đồng thời \(totalOtherCount) máy chủ dự phòng...")
+        onProgress("Bước 1/3: Đang đo Ping song song \(totalOtherCount) máy chủ (Không dùng Apple ID)...")
 
-        var verifiedHealthyServers: [VerifiedAnisetteServerInfo] = []
+        struct ReachableCandidate: Sendable {
+            let item: AnisetteServerItem
+            let url: URL
+            let pingMs: Int
+        }
+
+        var reachableCandidates: [ReachableCandidate] = []
         var lastAltErrorDetail: String = currentFailedReason
-        var detectedAppleAccountIssue: (serverName: String, detail: String)? = nil
 
-        await withTaskGroup(of: (AnisetteServerItem, SingleServerCheckOutcome).self) { group in
+        // GIAI ĐOẠN 1: Đua tốc độ HTTP Ping đồng thời cho toàn bộ danh sách (0 gọi Anisette, 0 gọi Apple ID)
+        await withTaskGroup(of: (AnisetteServerItem, Result<(URL, Int), String>).self) { group in
             for item in candidateItems {
-                group.addTask { [weak self] in
+                group.addTask {
                     if Task.isCancelled {
-                        return (item, .deadServer(detail: "Đã dừng kiểm tra"))
+                        return (item, .failure("Đã dừng kiểm tra"))
                     }
                     guard let url = URL(string: item.address.trimmingCharacters(in: .whitespacesAndNewlines)) else {
-                        return (item, .deadServer(detail: "URL không hợp lệ"))
+                        return (item, .failure("URL không hợp lệ"))
                     }
 
                     let probeStart = Date()
-                    switch await Self.probeAnisetteServerReachable(url: url, timeout: 1.6) {
+                    switch await Self.probeAnisetteServerReachable(url: url, timeout: 1.5) {
                     case .failure(let err):
-                        return (item, .deadServer(detail: "Không phản hồi (\(Self.conciseErrorText(err)))"))
+                        return (item, .failure("Không phản hồi (\(Self.conciseErrorText(err)))"))
                     case .success(let code) where (502...599).contains(code):
-                        return (item, .deadServer(detail: "Sập cổng máy chủ (HTTP \(code))"))
+                        return (item, .failure("Sập cổng máy chủ (HTTP \(code))"))
                     case .success:
-                        break
+                        let probeMs = max(1, Int(Date().timeIntervalSince(probeStart) * 1000))
+                        return (item, .success((url, probeMs)))
                     }
-
-                    let probeMs = max(1, Int(Date().timeIntervalSince(probeStart) * 1000))
-                    guard !Task.isCancelled, let self else {
-                        return (item, .deadServer(detail: "Đã dừng kiểm tra"))
-                    }
-
-                    let outcome = await self.evaluateReachableRemoteServer(
-                        url: url,
-                        probeElapsedMs: probeMs,
-                        anisetteTimeout: 2.2,
-                        appleVerifyTimeout: 3.5
-                    )
-                    return (item, outcome)
                 }
             }
 
-            var completedCount = 0
-            for await (item, outcome) in group {
+            for await (_, result) in group {
                 if Task.isCancelled {
                     group.cancelAll()
                     break
                 }
-
-                completedCount += 1
-                onProgress("Đang dò siêu tốc (\(completedCount)/\(totalOtherCount)): \(item.name)...")
-
-                switch outcome {
-                case .healthy(let pingMs, let totalMs, let testedAppName):
-                    verifiedHealthyServers.append(
-                        VerifiedAnisetteServerInfo(
-                            name: item.name,
-                            address: item.address,
-                            pingMs: pingMs,
-                            totalMs: totalMs,
-                            testedAppName: testedAppName
+                switch result {
+                case .success(let (url, ms)):
+                    if let matchedItem = candidateItems.first(where: {
+                        $0.address.trimmingCharacters(in: .whitespacesAndNewlines).caseInsensitiveCompare(url.absoluteString) == .orderedSame
+                    }) {
+                        reachableCandidates.append(ReachableCandidate(item: matchedItem, url: url, pingMs: ms))
+                    } else {
+                        reachableCandidates.append(
+                            ReachableCandidate(
+                                item: AnisetteServerItem(name: url.host ?? url.absoluteString, address: url.absoluteString, isHidden: false),
+                                url: url,
+                                pingMs: ms
+                            )
                         )
-                    )
-                case .aliveButNoAppleAccount(let pingMs):
-                    verifiedHealthyServers.append(
-                        VerifiedAnisetteServerInfo(
-                            name: item.name,
-                            address: item.address,
-                            pingMs: pingMs,
-                            totalMs: pingMs,
-                            testedAppName: "Đã phản hồi mã bảo mật"
-                        )
-                    )
-                case .appleAccountError(_, let detail):
-                    detectedAppleAccountIssue = (item.name, detail)
-                    group.cancelAll()
-                case .deadServer(let detail), .fakeOrRejectedServer(_, let detail):
+                    }
+                case .failure(let detail):
                     lastAltErrorDetail = detail
                 }
+            }
+        }
 
-                if detectedAppleAccountIssue != nil {
-                    break
+        if Task.isCancelled {
+            return (
+                .idle,
+                nil,
+                .allServersFailed(failedServerLabel: currentFailedLabel, totalScannedCount: 0, lastErrorDetail: "Đã dừng kiểm tra")
+            )
+        }
+
+        // Sắp xếp từ Ping thấp nhất đến cao nhất và chỉ chọn tối đa Top 5 máy chủ phản hồi nhanh nhất để lọc sâu
+        reachableCandidates.sort { $0.pingMs < $1.pingMs }
+        let topCandidates = Array(reachableCandidates.prefix(5))
+
+        var verifiedHealthyServers: [VerifiedAnisetteServerInfo] = []
+        var detectedAppleAccountIssue: (serverName: String, detail: String)? = nil
+
+        // QUY TẮC BẢO VỆ APPLE ID:
+        // - Chỉ dùng Apple ID để xác thực cho ứng viên NHANH NHẤT đầu tiên vượt qua kiểm tra OTP cục bộ.
+        // - Ngay khi có 1 máy chủ vượt qua cửa Apple (`hasVerifiedOneWithApple = true`), NGỪNG HOÀN TOÀN việc gọi Apple ID!
+        // - Dù gặp máy chủ xạo liên tiếp, tối đa cũng chỉ cho phép thử Apple ID không quá 2 lần (`maxAppleIDAttempts = 2`).
+        var hasVerifiedOneWithApple = false
+        var appleIDAttemptsUsed = 0
+        let maxAppleIDAttempts = 2
+        let hasLoggedInAppleAccount = (appleAuthContext != nil)
+
+        for (idx, cand) in topCandidates.enumerated() {
+            if Task.isCancelled { break }
+
+            let allowAppleIDTest = hasLoggedInAppleAccount && !hasVerifiedOneWithApple && (appleIDAttemptsUsed < maxAppleIDAttempts)
+
+            if allowAppleIDTest {
+                onProgress("Bước 2/3: Đang xác thực thử ứng viên số 1 [\(cand.item.name) • \(cand.pingMs)ms]...")
+            } else {
+                onProgress("Bước 3/3: Kiểm tra gói OTP cục bộ (\(idx + 1)/\(topCandidates.count)): \(cand.item.name)...")
+            }
+
+            let outcome = await evaluateReachableRemoteServer(
+                url: cand.url,
+                probeElapsedMs: cand.pingMs,
+                anisetteTimeout: 2.2,
+                appleVerifyTimeout: 3.5,
+                verifyWithAppleID: allowAppleIDTest,
+                commitAdiBlob: false
+            )
+
+            switch outcome {
+            case .healthy(let pingMs, let totalMs, let testedAppName, let appleVerified):
+                if appleVerified {
+                    appleIDAttemptsUsed += 1
+                    hasVerifiedOneWithApple = true
                 }
+                verifiedHealthyServers.append(
+                    VerifiedAnisetteServerInfo(
+                        name: cand.item.name,
+                        address: cand.item.address,
+                        pingMs: pingMs,
+                        totalMs: totalMs,
+                        testedAppName: testedAppName,
+                        appleIDVerified: appleVerified
+                    )
+                )
+
+            case .aliveButNoAppleAccount(let pingMs):
+                verifiedHealthyServers.append(
+                    VerifiedAnisetteServerInfo(
+                        name: cand.item.name,
+                        address: cand.item.address,
+                        pingMs: pingMs,
+                        totalMs: pingMs,
+                        testedAppName: "OTP chuẩn • Chưa đăng nhập ID",
+                        appleIDVerified: false
+                    )
+                )
+
+            case .appleAccountError(_, let detail):
+                appleIDAttemptsUsed += 1
+                detectedAppleAccountIssue = (cand.item.name, detail)
+
+            case .fakeOrRejectedServer(_, let detail):
+                // Nếu rớt ở bước Apple từ chối (tức đã qua bước local validate và có dùng lượt thử ID), tính 1 lượt thử
+                if allowAppleIDTest {
+                    appleIDAttemptsUsed += 1
+                }
+                lastAltErrorDetail = detail
+
+            case .deadServer(let detail):
+                lastAltErrorDetail = detail
+            }
+
+            if detectedAppleAccountIssue != nil {
+                break
+            }
+
+            // Dừng sớm ngay khi đã gom đủ Top 3 máy chủ khỏe nhất cho người dùng chọn
+            if verifiedHealthyServers.count >= 3 {
+                break
             }
         }
 
@@ -1566,10 +1868,20 @@ final class SystemDiagnosticEngine
             )
         }
 
-        // Sắp xếp ưu tiên máy chủ có ping thấp nhất lên đầu
-        verifiedHealthyServers.sort {
-            if $0.pingMs != $1.pingMs { return $0.pingMs < $1.pingMs }
-            return $0.totalMs < $1.totalMs
+        // Nếu đang đăng nhập Apple ID nhưng tất cả ứng viên đem thử ID đều bị Apple từ chối (chưa có server nào verified thật),
+        // không đưa các server chưa kiểm chứng lên làm lựa chọn chính nếu quota thử ID đã hết do lỗi từ phía Apple.
+        if hasLoggedInAppleAccount && !hasVerifiedOneWithApple && appleIDAttemptsUsed >= maxAppleIDAttempts {
+            // Giữ lại các server đã pass OTP cục bộ nếu có, nhưng ưu tiên xếp loại rõ ràng
+            verifiedHealthyServers.sort { $0.pingMs < $1.pingMs }
+        } else {
+            // Ưu tiên máy chủ Đã xác thực Apple ID lên đầu tiên, sau đó sắp xếp theo Ping thấp nhất
+            verifiedHealthyServers.sort {
+                if $0.appleIDVerified != $1.appleIDVerified {
+                    return $0.appleIDVerified && !$1.appleIDVerified
+                }
+                if $0.pingMs != $1.pingMs { return $0.pingMs < $1.pingMs }
+                return $0.totalMs < $1.totalMs
+            }
         }
 
         let shortFailedName = DiagnosticSerialHelper.conciseServerName(currentFailedLabel)
@@ -1578,7 +1890,7 @@ final class SystemDiagnosticEngine
             let namesList = verifiedHealthyServers.map { "\($0.name) (\($0.pingMs)ms)" }.joined(separator: ", ")
             return (
                 .failure("Máy chủ \(shortFailedName) đang lỗi . Đã quét \(totalOtherCount) máy chủ khác - Có \(verifiedHealthyServers.count) máy chủ tốt: [\(namesList)]."),
-                "Đổi Máy chủ Anisette: Máy chủ đang chọn \(shortFailedName) đang lỗi. Đã quét \(totalOtherCount) máy chủ khác và tìm thấy \(verifiedHealthyServers.count) máy chủ tốt: [\(namesList)].",
+                "Đổi Máy chủ Anisette: Máy chủ đang chọn \(shortFailedName) đang lỗi. Đã lọc thông minh \(totalOtherCount) máy chủ khác và chọn ra \(verifiedHealthyServers.count) máy chủ tốt nhất: [\(namesList)].",
                 .currentFailedFoundAlternatives(
                     failedServerLabel: shortFailedName,
                     failedReason: currentFailedReason,
@@ -1589,7 +1901,7 @@ final class SystemDiagnosticEngine
         } else {
             let totalScannedAll = totalOtherCount + 1
             return (
-                .failure("Cả \(totalScannedAll) máy chủ Anisette đều đang lỗi! Không có máy chủ nào xin được ID từ Apple."),
+                .failure("Cả \(totalScannedAll) máy chủ Anisette đều đang lỗi! Không có máy chủ nào cấp được mã hợp lệ."),
                 "Tất cả \(totalScannedAll) máy chủ Anisette hiện tại đều không hoạt động (\(lastAltErrorDetail)): Bạn hãy kiểm tra lại kết nối mạng Internet, bật chế độ Anisette Nội bộ (On-Device) trong Cài đặt, hoặc thử lại sau ít phút!",
                 .allServersFailed(
                     failedServerLabel: shortFailedName,
@@ -1791,6 +2103,25 @@ private func makeHealthyServerActionButton(
         btn.contentEdgeInsets = UIEdgeInsets(top: 10, left: 13, bottom: 10, right: 13)
         return btn
     }
+}
+
+@MainActor
+private func sortVerifiedServersForDisplay(_ list: [VerifiedAnisetteServerInfo]) -> [VerifiedAnisetteServerInfo] {
+    return list.sorted {
+        if $0.appleIDVerified != $1.appleIDVerified {
+            return $0.appleIDVerified && !$1.appleIDVerified
+        }
+        if $0.pingMs != $1.pingMs { return $0.pingMs < $1.pingMs }
+        return $0.totalMs < $1.totalMs
+    }
+}
+
+@MainActor
+private func badgeSuffixForServer(_ srv: VerifiedAnisetteServerInfo, index: Int) -> String {
+    if index == 0 {
+        return srv.appleIDVerified ? " • Đã xác thực ID" : " • Ping thấp nhất"
+    }
+    return srv.appleIDVerified ? " • Đã xác thực ID" : " • OTP chuẩn"
 }
 
 // MARK: - BẢNG THÔNG BÁO KIỂM TRA MÁY CHỦ TỰ ĐỘNG KHI MỞ APP (POPUP DIALOG)
@@ -2011,8 +2342,9 @@ private final class SystemDiagnosticStartupPopupViewController: UIViewController
     {
         switch summary {
         case .currentFailedFoundAlternatives(_, _, let healthy, _):
-            if let best = healthy.min(by: { $0.pingMs < $1.pingMs }) {
-                return "Gợi ý tốt nhất: \(best.name) (\(best.pingMs)ms)"
+            let sorted = sortVerifiedServersForDisplay(healthy)
+            if let best = sorted.first {
+                return "Khuyên dùng: \(best.name) (\(best.pingMs)ms)"
             }
             return "Tìm thấy \(healthy.count) máy chủ hoạt động ổn định"
         case .allServersFailed(_, let total, _):
@@ -2032,7 +2364,7 @@ private final class SystemDiagnosticStartupPopupViewController: UIViewController
             return nil
 
         case .currentFailedFoundAlternatives(let failedName, _, let healthyList, let scannedCount):
-            let sortedHealthy = healthyList.sorted { $0.pingMs < $1.pingMs }
+            let sortedHealthy = sortVerifiedServersForDisplay(healthyList)
             self.healthyServersList = sortedHealthy
 
             let box = UIView()
@@ -2053,16 +2385,16 @@ private final class SystemDiagnosticStartupPopupViewController: UIViewController
             titleLbl.numberOfLines = 0
             titleLbl.font = UIFont.systemFont(ofSize: 13.5, weight: .bold)
             titleLbl.textColor = DiagnosticCSSTheme.pureBlack
-            titleLbl.text = "Máy chủ \(shortName) đang lỗi . Đã quét \(scannedCount) máy chủ khác - Có \(sortedHealthy.count) máy chủ tốt:"
+            titleLbl.text = "Máy chủ \(shortName) đang lỗi . Đã lọc thông minh \(scannedCount) máy chủ khác - Có \(sortedHealthy.count) máy chủ tốt:"
             vStack.addArrangedSubview(titleLbl)
 
             for (idx, srv) in sortedHealthy.enumerated() {
-                let fastTag = (idx == 0) ? " • Ping thấp nhất" : ""
+                let tagSuffix = badgeSuffixForServer(srv, index: idx)
                 let btn = makeHealthyServerActionButton(
                     index: idx,
                     server: srv,
                     prefixTitle: "⚡ Chọn",
-                    badgeSuffix: fastTag,
+                    badgeSuffix: tagSuffix,
                     cornerRadius: 12
                 )
                 btn.addTarget(self, action: #selector(handleQuickSwitchServer(_:)), for: .touchUpInside)
@@ -2177,15 +2509,14 @@ private final class SystemDiagnosticStartupPopupViewController: UIViewController
 
     @objc private func handlePrimaryActionTapped(_ sender: UIButton)
     {
-        if let lowestPingServer = healthyServersList.min(by: { $0.pingMs < $1.pingMs }) {
-            let matchedIdx = healthyServersList.firstIndex(of: lowestPingServer) ?? 0
-            let targetBtn = (matchedIdx < serverButtons.count) ? serverButtons[matchedIdx] : nil
+        if let bestServer = healthyServersList.first {
+            let targetBtn = serverButtons.first
 
             sender.setTitle("✓ Đã Đổi", for: .normal)
             sender.backgroundColor = DiagnosticCSSTheme.green
             sender.isEnabled = false
 
-            applyServerSwitchAndDismiss(chosen: lowestPingServer, tappedButton: targetBtn)
+            applyServerSwitchAndDismiss(chosen: bestServer, tappedButton: targetBtn)
         } else {
             let action = self.onOpenFullDoctor
             self.dismiss(animated: true) {
@@ -2251,7 +2582,7 @@ final class SystemDiagnosticViewController: UIViewController
     private let stepSpecs: [StepSpec] = [
         StepSpec(title: "1. Kết nối LocalDevVPN", symbol: "network.badge.shield.half.filled", accentColor: DiagnosticCSSTheme.blue),
         StepSpec(title: "2. Đường truyền ngầm & File Pairing", symbol: "cable.connector.horizontal", accentColor: DiagnosticCSSTheme.purple),
-        StepSpec(title: "3. Máy chủ Anisette (Tự dò & Xin thử ID)", symbol: "server.rack", accentColor: DiagnosticCSSTheme.teal),
+        StepSpec(title: "3. Máy chủ Anisette (Phễu lọc thông minh)", symbol: "server.rack", accentColor: DiagnosticCSSTheme.teal),
         StepSpec(title: "4. Chứng chỉ gốc (Certificate)", symbol: "checkmark.seal.fill", accentColor: DiagnosticCSSTheme.purple),
         StepSpec(title: "5. Đồng bộ Chứng chỉ các App đang cài", symbol: "square.stack.3d.up.badge.a.fill", accentColor: DiagnosticCSSTheme.indigo),
         StepSpec(title: "6. Chuẩn Gộp ID Mở rộng (Tối ưu Làm mới)", symbol: "puzzlepiece.extension.fill", accentColor: DiagnosticCSSTheme.orange)
@@ -2472,7 +2803,7 @@ final class SystemDiagnosticViewController: UIViewController
 
         let subLabel = UILabel()
         subLabel.translatesAutoresizingMaskIntoConstraints = false
-        subLabel.text = "✨ Tự dò Máy chủ Anisette ngầm khi mở App • Kiểm tra toàn diện VPN, Pairing, Chứng chỉ & Chuẩn ID"
+        subLabel.text = "✨ Dò Máy chủ Anisette phân tầng (Bảo vệ Apple ID) • Kiểm tra VPN, Pairing, Chứng chỉ & Chuẩn ID"
         subLabel.font = UIFont.systemFont(ofSize: 12.5, weight: .semibold)
         subLabel.textColor = DiagnosticCSSTheme.white.withAlphaComponent(0.96)
         subLabel.textAlignment = .center
@@ -2648,14 +2979,14 @@ final class SystemDiagnosticViewController: UIViewController
             return
         }
 
-        let sortedServers = healthyServers.sorted { $0.pingMs < $1.pingMs }
+        let sortedServers = sortVerifiedServersForDisplay(healthyServers)
         displayedHealthyServers = sortedServers
 
         let shortFailed = DiagnosticSerialHelper.conciseServerName(failedLabel)
-        quickServersSummaryLabel.text = "Máy chủ \(shortFailed) đang lỗi . Đã quét \(scannedCount) máy chủ khác - Có \(sortedServers.count) máy chủ tốt:"
+        quickServersSummaryLabel.text = "Máy chủ \(shortFailed) đang lỗi . Đã lọc thông minh \(scannedCount) máy chủ khác - Có \(sortedServers.count) máy chủ tốt:"
 
         for (idx, srv) in sortedServers.enumerated() {
-            let bestBadge = (idx == 0) ? " • Ping thấp nhất" : ""
+            let bestBadge = badgeSuffixForServer(srv, index: idx)
             let btn = makeHealthyServerActionButton(
                 index: idx,
                 server: srv,
@@ -2686,7 +3017,10 @@ final class SystemDiagnosticViewController: UIViewController
             pingMs: chosen.pingMs,
             totalMs: chosen.totalMs
         )
-        updateStep(2, state: .success("Đã đổi sang máy chủ TỐT [\(chosen.name)] (\(chosen.pingMs)ms • Đã xin thử thành công ID '\(chosen.testedAppName)')."))
+        let detailNote = chosen.appleIDVerified
+            ? "Đã xác thực thành công ID '\(chosen.testedAppName)'"
+            : "OTP chuẩn • Sẵn sàng sử dụng"
+        updateStep(2, state: .success("Đã đổi sang máy chủ TỐT [\(chosen.name)] (\(chosen.pingMs)ms • \(detailNote))."))
         quickServersWrapper.isHidden = true
     }
 

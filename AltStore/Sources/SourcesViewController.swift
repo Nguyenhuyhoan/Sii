@@ -955,6 +955,13 @@ private struct GuideArticle: Hashable {
         }.count
     }
 
+    var attachmentCount: Int {
+        return blocks.filter {
+            if case .githubAttachment = $0.type { return true }
+            return false
+        }.count
+    }
+
     var previewSubtitle: String {
         for block in blocks {
             if case .text(let text) = block.type {
@@ -1569,7 +1576,25 @@ private final class GuidesHeroHeaderView: UIView {
     }
 }
 
-// MARK: - 🗂️ THANH TIÊU ĐỀ HƯỚNG DẪN
+// MARK: - 🗂️ NHÃN TAG PILL GỌN ĐẸP CÓ PADDING CHUẨN (CÁCH 1)
+private final class GuidePillTagLabel: UILabel {
+    var textInsets = UIEdgeInsets(top: 3.5, left: 7.5, bottom: 3.5, right: 7.5)
+
+    override func drawText(in rect: CGRect) {
+        super.drawText(in: rect.inset(by: textInsets))
+    }
+
+    override var intrinsicContentSize: CGSize {
+        let size = super.intrinsicContentSize
+        guard size.width > 0 else { return .zero }
+        return CGSize(
+            width: ceil(size.width + textInsets.left + textInsets.right),
+            height: ceil(size.height + textInsets.top + textInsets.bottom)
+        )
+    }
+}
+
+// MARK: - 🗂️ THANH TIÊU ĐỀ HƯỚNG DẪN (ĐÃ TỐI ƯU GỌN ICON + SỐ & KHÓA CHỐNG TRÀN KHUNG)
 private final class GuideTopicRowCell: UITableViewCell {
     static let reuseIdentifier = "GuideTopicRowCell"
 
@@ -1582,9 +1607,9 @@ private final class GuideTopicRowCell: UITableViewCell {
     private let titleLabel = UILabel()
     private let subtitleLabel = UILabel()
     private let metaStackView = UIStackView()
-    private let stepsTagLabel = UILabel()
-    private let imagesTagLabel = UILabel()
-    private let priorityTagLabel = UILabel()
+    private let priorityTagLabel = GuidePillTagLabel()
+    private let stepsTagLabel = GuidePillTagLabel()
+    private let imagesTagLabel = GuidePillTagLabel()
     private let chevronContainer = UIView()
     private let chevronImageView = UIImageView()
 
@@ -1656,10 +1681,22 @@ private final class GuideTopicRowCell: UITableViewCell {
         metaStackView.axis = .horizontal
         metaStackView.spacing = 6
         metaStackView.alignment = .center
+        metaStackView.distribution = .fill
 
         styleTagLabel(priorityTagLabel, bgColor: SourcesCSSTheme.magenta.withAlphaComponent(0.13), textColor: SourcesCSSTheme.magenta)
         styleTagLabel(stepsTagLabel, bgColor: SourcesCSSTheme.blue.withAlphaComponent(0.12), textColor: SourcesCSSTheme.blue)
         styleTagLabel(imagesTagLabel, bgColor: SourcesCSSTheme.purple.withAlphaComponent(0.12), textColor: SourcesCSSTheme.purple)
+
+        // Ưu tiên giữ nguyên chữ của Mới và Bước, cho phép thẻ Media co nhẹ chữ nếu màn hình quá hẹp
+        priorityTagLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
+        stepsTagLabel.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
+        imagesTagLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        imagesTagLabel.adjustsFontSizeToFitWidth = true
+        imagesTagLabel.minimumScaleFactor = 0.82
+
+        priorityTagLabel.setContentHuggingPriority(.required, for: .horizontal)
+        stepsTagLabel.setContentHuggingPriority(.required, for: .horizontal)
+        imagesTagLabel.setContentHuggingPriority(.required, for: .horizontal)
 
         metaStackView.addArrangedSubview(priorityTagLabel)
         metaStackView.addArrangedSubview(stepsTagLabel)
@@ -1721,16 +1758,22 @@ private final class GuideTopicRowCell: UITableViewCell {
             subtitleLabel.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: 4),
 
             metaStackView.leadingAnchor.constraint(equalTo: titleLabel.leadingAnchor),
+            metaStackView.trailingAnchor.constraint(lessThanOrEqualTo: chevronContainer.leadingAnchor, constant: -10),
             metaStackView.topAnchor.constraint(equalTo: subtitleLabel.bottomAnchor, constant: 8),
             metaStackView.bottomAnchor.constraint(equalTo: cardView.bottomAnchor, constant: -13)
         ])
     }
 
-    private func styleTagLabel(_ label: UILabel, bgColor: UIColor, textColor: UIColor) {
-        label.font = UIFont.systemFont(ofSize: 10.5, weight: .heavy)
+    private func styleTagLabel(_ label: GuidePillTagLabel, bgColor: UIColor, textColor: UIColor) {
+        label.font = UIFont.systemFont(ofSize: 11, weight: .heavy)
         label.textColor = textColor
         label.backgroundColor = bgColor
-        label.layer.cornerRadius = 7
+        label.numberOfLines = 1
+        label.lineBreakMode = .byTruncatingTail
+        label.layer.cornerRadius = 7.5
+        if #available(iOS 13.0, tvOS 13.0, *) {
+            label.layer.cornerCurve = .continuous
+        }
         label.layer.masksToBounds = true
     }
 
@@ -1747,19 +1790,20 @@ private final class GuideTopicRowCell: UITableViewCell {
         }
 
         let steps = article.stepCount
-        stepsTagLabel.text = steps > 0 ? "  • \(steps) mục " : "  • Chi tiết  "
+        stepsTagLabel.text = steps > 0 ? "\(steps) bước" : "Chi tiết"
 
-        let imgs = article.imageCount
+        // Gộp ảnh + đính kèm thành con số gọn gàng theo Cách 1: [🖼 1  🎬 2  ⬇️ 1]
+        let imgs = article.imageCount + article.attachmentCount
         let vids = article.videoCount
         let dls = article.downloadCount
 
         var mediaParts: [String] = []
-        if imgs > 0 { mediaParts.append("🖼 \(imgs) ảnh") }
-        if vids > 0 { mediaParts.append("🎬 \(vids) video") }
-        if dls > 0 { mediaParts.append("⬇️ \(dls) tệp") }
+        if imgs > 0 { mediaParts.append("🖼 \(imgs)") }
+        if vids > 0 { mediaParts.append("🎬 \(vids)") }
+        if dls > 0 { mediaParts.append("⬇️ \(dls)") }
 
         if !mediaParts.isEmpty {
-            imagesTagLabel.text = "  " + mediaParts.joined(separator: " • ") + "  "
+            imagesTagLabel.text = mediaParts.joined(separator: "  ")
             imagesTagLabel.isHidden = false
         } else {
             imagesTagLabel.isHidden = true

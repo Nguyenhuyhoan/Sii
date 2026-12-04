@@ -47,93 +47,107 @@ private enum DiagnosticSerialHelper {
 private enum DiagnosticNetworkProbe {
     static let session: URLSession = {
         let config = URLSessionConfiguration.ephemeral
-        config.timeoutIntervalForRequest = 2.2
-        config.timeoutIntervalForResource = 2.6
+        config.timeoutIntervalForRequest = 2.0
+        config.timeoutIntervalForResource = 2.2
         config.waitsForConnectivity = false
         config.requestCachePolicy = .reloadIgnoringLocalAndRemoteCacheData
         config.urlCache = nil
         config.httpCookieStorage = nil
-        config.httpMaximumConnectionsPerHost = 4
+        config.httpMaximumConnectionsPerHost = 2
         return URLSession(configuration: config)
     }()
 
-    /// Cho phép sai lệch đồng hồ tối đa 5 phút (Anisette/Apple yêu cầu đồng bộ thời gian chặt chẽ)
-    static let maxAllowedClockSkewSeconds: TimeInterval = 300.0
-
-    private static let httpDateFormatters: [DateFormatter] = {
-        let formats = [
-            "EEE, dd MMM yyyy HH:mm:ss zzz",
-            "EEEE, dd-MMM-yy HH:mm:ss zzz",
-            "EEE MMM d HH:mm:ss yyyy"
-        ]
-        return formats.map { fmt in
-            let df = DateFormatter()
-            df.locale = Locale(identifier: "en_US_POSIX")
-            df.timeZone = TimeZone(secondsFromGMT: 0)
-            df.dateFormat = fmt
-            return df
+    /// Kiểm tra nhanh thiết bị có mạng Internet hay đang Mất mạng / Chế độ máy bay
+    static func hasActiveInternetConnection() async -> Bool {
+        // Kiểm tra nhanh bảng định tuyến socket ngoài (loại bỏ trường hợp chỉ có mỗi utun nội bộ 10.7.x.x ở Chế độ máy bay)
+        if !hasExternalNetworkInterface() {
+            return false
         }
-    }()
 
-    static func parseHTTPDate(_ rawHeader: String?) -> Date? {
-        guard let raw = rawHeader?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else {
-            return nil
-        }
-        for formatter in httpDateFormatters {
-            if let date = formatter.date(from: raw) {
-                return date
-            }
-        }
-        return nil
-    }
-
-    static func isOfflineURLError(_ error: Error) -> Bool {
-        let nsErr = error as NSError
-        guard nsErr.domain == NSURLErrorDomain else { return false }
-        let offlineCodes: Set<Int> = [
-            NSURLErrorNotConnectedToInternet,
-            NSURLErrorDataNotAllowed,
-            NSURLErrorInternationalRoamingOff,
-            NSURLErrorCallIsActive,
-            NSURLErrorNetworkConnectionLost
-        ]
-        return offlineCodes.contains(nsErr.code)
-    }
-
-    /// Kiểm tra nhanh trạng thái kết nối mạng thực tế (Mất mạng / Chế độ máy bay)
-    static func hasActiveInternetPath(timeout: TimeInterval = 0.45) async -> Bool {
-        await withCheckedContinuation { continuation in
+        return await withCheckedContinuation { continuation in
             let monitor = NWPathMonitor()
-            let queue = DispatchQueue(label: "com.sidestore.diagnostic.netpath")
-            final class ResumeGuard: @unchecked Sendable {
+            let queue = DispatchQueue(label: "SideStore.DiagnosticNetworkCheck")
+            final class ResumeGate: @unchecked Sendable {
                 private let lock = NSLock()
                 private var resumed = false
-                func tryResume(_ body: () -> Void) {
+                func tryEnter() -> Bool {
                     lock.lock()
                     defer { lock.unlock() }
-                    guard !resumed else { return }
+                    if resumed { return false }
                     resumed = true
-                    body()
+                    return true
                 }
             }
-            let guardBox = ResumeGuard()
+            let gate = ResumeGate()
 
             monitor.pathUpdateHandler = { path in
-                guardBox.tryResume {
-                    monitor.cancel()
-                    continuation.resume(returning: path.status == .satisfied)
-                }
+                guard gate.tryEnter() else { return }
+                monitor.cancel()
+                let satisfied = (path.status == .satisfied) && (
+                    path.usesInterfaceType(.wifi) ||
+                    path.usesInterfaceType(.cellular) ||
+                    path.usesInterfaceType(.wiredEthernet)
+                )
+                continuation.resume(returning: satisfied)
             }
             monitor.start(queue: queue)
 
-            queue.asyncAfter(deadline: .now() + timeout) {
-                guardBox.tryResume {
-                    let currentSatisfied = (monitor.currentPath.status == .satisfied)
-                    monitor.cancel()
-                    continuation.resume(returning: currentSatisfied)
-                }
+            queue.asyncAfter(deadline: .now() + 0.6) {
+                guard gate.tryEnter() else { return }
+                let currentPath = monitor.currentPath
+                monitor.cancel()
+                let satisfied = (currentPath.status == .satisfied)
+                continuation.resume(returning: satisfied)
             }
         }
+    }
+
+    private static func hasExternalNetworkInterface() -> Bool {
+        #if targetEnvironment(simulator)
+        return true
+        #else
+        var ifaddr: UnsafeMutablePointer<ifaddrs>?
+        guard getifaddrs(&ifaddr) == 0, let firstAddr = ifaddr else { return false }
+        defer { freeifaddrs(ifaddr) }
+
+        var ptr: UnsafeMutablePointer<ifaddrs>? = firstAddr
+        while let current = ptr {
+            let flags = Int32(current.pointee.ifa_flags)
+            let isUp = (flags & IFF_UP) != 0 && (flags & IFF_RUNNING) != 0
+            let isLoopback = (flags & IFF_LOOPBACK) != 0
+
+            if isUp && !isLoopback,
+               let namePtr = current.pointee.ifa_name,
+               let addr = current.pointee.ifa_addr {
+                let name = String(cString: namePtr)
+                // en* (Wi-Fi/Ethernet), pdp_ip* (Cellular 4G/5G), bridge*
+                if name.hasPrefix("en") || name.hasPrefix("pdp_ip") || name.hasPrefix("bridge") {
+                    let family = Int32(addr.pointee.sa_family)
+                    if family == AF_INET {
+                        let sin = addr.withMemoryRebound(to: sockaddr_in.self, capacity: 1) { $0.pointee }
+                        var buffer = [CChar](repeating: 0, count: Int(INET_ADDRSTRLEN))
+                        var addrCopy = sin.sin_addr
+                        inet_ntop(AF_INET, &addrCopy, &buffer, socklen_t(INET_ADDRSTRLEN))
+                        let ip = String(cString: buffer)
+                        if !ip.isEmpty && !ip.hasPrefix("169.254.") && ip != "0.0.0.0" {
+                            return true
+                        }
+                    } else if family == AF_INET6 {
+                        let sin6 = addr.withMemoryRebound(to: sockaddr_in6.self, capacity: 1) { $0.pointee }
+                        var buffer = [CChar](repeating: 0, count: Int(INET6_ADDRSTRLEN))
+                        var addr6Copy = sin6.sin6_addr
+                        inet_ntop(AF_INET6, &addr6Copy, &buffer, socklen_t(INET6_ADDRSTRLEN))
+                        let ip6 = String(cString: buffer).lowercased()
+                        if !ip6.isEmpty && !ip6.hasPrefix("fe80:") && ip6 != "::1" {
+                            return true
+                        }
+                    }
+                }
+            }
+            ptr = current.pointee.ifa_next
+        }
+        return false
+        #endif
     }
 }
 
@@ -248,62 +262,20 @@ struct VerifiedAnisetteServerInfo: Sendable, Hashable {
     let pingMs: Int
     let totalMs: Int
     let testedAppName: String
-    let freshAdiBlobBase64: String?
-
-    init(
-        name: String,
-        address: String,
-        pingMs: Int,
-        totalMs: Int,
-        testedAppName: String,
-        freshAdiBlobBase64: String? = nil
-    ) {
-        self.name = name
-        self.address = address
-        self.pingMs = pingMs
-        self.totalMs = totalMs
-        self.testedAppName = testedAppName
-        self.freshAdiBlobBase64 = freshAdiBlobBase64
-    }
-
-    static func == (lhs: VerifiedAnisetteServerInfo, rhs: VerifiedAnisetteServerInfo) -> Bool {
-        lhs.name == rhs.name &&
-        lhs.address == rhs.address &&
-        lhs.pingMs == rhs.pingMs &&
-        lhs.totalMs == rhs.totalMs &&
-        lhs.testedAppName == rhs.testedAppName
-    }
-
-    func hash(into hasher: inout Hasher) {
-        hasher.combine(name)
-        hasher.combine(address)
-        hasher.combine(pingMs)
-        hasher.combine(totalMs)
-        hasher.combine(testedAppName)
-    }
-}
-
-/// Dữ liệu cập nhật trực tiếp (Real-time) khi máy chủ hiện tại lỗi và đang dò máy chủ khác
-struct AnisetteLiveScanProgress: Sendable {
-    let failedServerLabel: String
-    let failedReason: String
-    let statusLine: String
-    let isScanning: Bool
-    let healthyServers: [VerifiedAnisetteServerInfo]
-    let totalCandidateCount: Int
 }
 
 enum AnisetteScanSummary: Sendable {
+    case skippedNotSignedIn
+    case skippedNoNetwork
     case currentServerHealthy(serverLabel: String, pingMs: Int, totalMs: Int)
-    case currentServerAliveNeedsAppleAuth(serverLabel: String, pingMs: Int)
-    case networkOffline(detail: String)
     case appleAccountIssue(serverLabel: String, errorDetail: String)
-    case currentFailedScanningAlternatives(
+    case scanningAlternativesLive(
         failedServerLabel: String,
         failedReason: String,
-        statusText: String,
-        healthyServersSoFar: [VerifiedAnisetteServerInfo],
-        totalCandidateCount: Int
+        progressText: String,
+        foundHealthyServers: [VerifiedAnisetteServerInfo],
+        completedCount: Int,
+        totalOtherCount: Int
     )
     case currentFailedFoundAlternatives(
         failedServerLabel: String,
@@ -319,9 +291,9 @@ enum AnisetteScanSummary: Sendable {
 
     var isAnisetteHealthy: Bool {
         switch self {
-        case .currentServerHealthy, .currentServerAliveNeedsAppleAuth:
+        case .currentServerHealthy, .skippedNotSignedIn, .skippedNoNetwork:
             return true
-        case .networkOffline, .appleAccountIssue, .currentFailedScanningAlternatives, .currentFailedFoundAlternatives, .allServersFailed:
+        case .appleAccountIssue, .scanningAlternativesLive, .currentFailedFoundAlternatives, .allServersFailed:
             return false
         }
     }
@@ -641,6 +613,9 @@ final class SystemDiagnosticEngine
     private var backgroundStartupTaskID: UUID?
     private weak var activeStartupPopup: SystemDiagnosticStartupPopupViewController?
 
+    private var isFetchingAnisetteData = false
+    private var anisetteFetchWaiters: [CheckedContinuation<Void, Never>] = []
+
     struct InstalledAppCandidate: Sendable {
         let name: String
         let bundleIdentifier: String
@@ -657,30 +632,19 @@ final class SystemDiagnosticEngine
         let candidates: [InstalledAppCandidate]
     }
 
-    private typealias IsolatedAnisetteFetcher = @MainActor (URL) async throws -> (ALTAnisetteData, Data?)
-
-    private enum ProbeStep1Result: Sendable {
-        case passed(pingMs: Int)
-        case offline(detail: String)
-        case clockSkew(skewSeconds: Int)
-        case dead(detail: String)
-    }
-
     private enum SingleServerCheckOutcome: Sendable {
-        case healthy(pingMs: Int, totalMs: Int, testedAppName: String, freshAdiBlobBase64: String?)
-        case aliveButNoAppleAccount(pingMs: Int, freshAdiBlobBase64: String?)
+        case healthy(pingMs: Int, totalMs: Int, testedAppName: String)
         case appleAccountError(pingMs: Int, detail: String)
-        case networkOffline(detail: String)
         case deadServer(detail: String)
         case fakeOrRejectedServer(pingMs: Int, detail: String)
     }
 
     private var activeScanAuthContext: PreparedAppleAuthContext?
-    private var activeIsolatedAnisetteFetcher: IsolatedAnisetteFetcher?
+    private var activeAnisetteFetcher: (@MainActor (URL) async throws -> ALTAnisetteData)?
 
     private init() {}
 
-    /// Dừng ngay lập tức tiến trình kiểm tra máy chủ Anisette chạy ngầm (khi người dùng chủ động nhấn Khám bệnh hoặc chọn máy chủ ngay lúc đang quét)
+    /// Dừng ngay lập tức tiến trình kiểm tra máy chủ Anisette chạy ngầm (khi người dùng chủ động nhấn Khám bệnh hoặc đã chọn đổi máy chủ)
     func cancelBackgroundStartupCheck()
     {
         backgroundStartupTaskID = nil
@@ -702,11 +666,6 @@ final class SystemDiagnosticEngine
         ud.menuAnisetteURL = server.address
         ud.synchronize()
 
-        // Chỉ cập nhật anisetteAdiBlob đúng của máy chủ được người dùng chọn (tránh lỗi ghi đè loạn xạ khi quét song song)
-        if let freshBlobBase64 = server.freshAdiBlobBase64, !freshBlobBase64.isEmpty {
-            AnisetteConfigManager.shared.anisetteAdiBlob = freshBlobBase64
-        }
-
         SideSign.AnisetteDataManager.shared.clearCache()
         NotificationCenter.default.post(
             name: .anisetteActiveServerDidChange,
@@ -716,7 +675,29 @@ final class SystemDiagnosticEngine
         debugLog("[AutoDoctor] Switched active Anisette server to: \(server.name) (\(server.address))")
     }
 
-    /// Chạy ngầm khi mở App: Nếu máy chủ hiện tại lỗi -> hiện bảng NGAY LẬP TỨC, ở dưới chạy trực tiếp luồng dò 2 bước song song & hiện máy chủ tốt ngay khi tìm thấy
+    /// Kiểm tra nhanh đã đăng nhập Apple ID hợp lệ hay chưa
+    private func loadPreparedAppleAuthContext(xcodeVersion: String) async -> PreparedAppleAuthContext?
+    {
+        guard !Task.isCancelled,
+              let adsid = AuthManager.shared.adsid, !adsid.isEmpty,
+              let xcodeToken = AuthManager.shared.xcodeToken, !xcodeToken.isEmpty,
+              let team = try? await AuthManager.shared.getAuthenticatedTeam() else {
+            return nil
+        }
+        let cands = self.loadInstalledAppCandidates(preferredTeamID: team.identifier)
+        return PreparedAppleAuthContext(
+            adsid: adsid,
+            xcodeToken: xcodeToken,
+            team: team,
+            xcodeVersion: xcodeVersion,
+            candidates: cands
+        )
+    }
+
+    /// Chạy ngầm khi mở App: Chỉ kiểm tra chuyên biệt Máy chủ Anisette từ xa
+    /// - Dừng ngay nếu Mất mạng / Chế độ máy bay
+    /// - Dừng ngay nếu chưa đăng nhập Apple ID
+    /// - Nếu máy chủ hiện tại lỗi: Hiện bảng liền lập tức & cập nhật luồng đang dò trực tiếp phía dưới
     func runBackgroundStartupCheckIfNeeded(on tabBarController: TabBarController)
     {
         cancelBackgroundStartupCheck()
@@ -739,10 +720,23 @@ final class SystemDiagnosticEngine
 
             guard !Task.isCancelled, self.backgroundStartupTaskID == taskID, !self.isRunningFullDiagnostic else { return }
 
-            // Kiểm tra mất mạng / Chế độ máy bay trước để không báo động giả
-            let hasInternet = await DiagnosticNetworkProbe.hasActiveInternetPath()
+            // 1. Nếu Mất mạng / Chế độ máy bay -> Không kiểm tra
+            let hasInternet = await DiagnosticNetworkProbe.hasActiveInternetConnection()
             guard hasInternet else {
-                debugLog("[AutoDoctor] Device is offline / Airplane mode. Skipping startup Anisette check to avoid false alarm.")
+                debugLog("[AutoDoctor] Offline / Airplane Mode detected. Skipping startup Anisette check.")
+                self.backgroundStartupTask = nil
+                self.backgroundStartupTaskID = nil
+                return
+            }
+
+            guard !Task.isCancelled, self.backgroundStartupTaskID == taskID, !self.isRunningFullDiagnostic else { return }
+
+            // 2. Nếu chưa đăng nhập Apple ID -> Dừng kiểm tra ngay (vì kiểm tra lúc đó không chính xác)
+            guard let adsid = AuthManager.shared.adsid, !adsid.isEmpty,
+                  let xcodeToken = AuthManager.shared.xcodeToken, !xcodeToken.isEmpty else {
+                debugLog("[AutoDoctor] Apple ID not signed in. Stopping startup Anisette check.")
+                self.backgroundStartupTask = nil
+                self.backgroundStartupTaskID = nil
                 return
             }
 
@@ -753,19 +747,14 @@ final class SystemDiagnosticEngine
             let anisetteCheck = await self.verifyAndScanAnisetteServers(
                 scanAlternativesIfCurrentFails: true,
                 onProgress: { _ in },
-                onLiveScanUpdate: { [weak self, weak tabBarController] liveProgress in
-                    guard let self, let tabBarController else { return }
-                    guard !Task.isCancelled, self.backgroundStartupTaskID == taskID, !self.isRunningFullDiagnostic else { return }
-
-                    let liveSummary: AnisetteScanSummary = .currentFailedScanningAlternatives(
-                        failedServerLabel: liveProgress.failedServerLabel,
-                        failedReason: liveProgress.failedReason,
-                        statusText: liveProgress.statusLine,
-                        healthyServersSoFar: liveProgress.healthyServers,
-                        totalCandidateCount: liveProgress.totalCandidateCount
-                    )
+                onLiveSummaryUpdate: { [weak self, weak tabBarController] liveSummary in
+                    guard let self,
+                          !Task.isCancelled,
+                          self.backgroundStartupTaskID == taskID,
+                          !self.isRunningFullDiagnostic,
+                          let tabBarController else { return }
                     self.latestStartupAnisetteSummary = liveSummary
-                    self.presentOrUpdateStartupPopup(summary: liveSummary, on: tabBarController)
+                    self.presentOrUpdateStartupAlert(summary: liveSummary, on: tabBarController)
                 }
             )
 
@@ -776,7 +765,7 @@ final class SystemDiagnosticEngine
                     self.isRunningBackgroundCheck = false
                     self.isRunning = self.isRunningFullDiagnostic
                 }
-                debugLog("[AutoDoctor] Background Anisette server check stopped because manual diagnostic or user selection took over.")
+                debugLog("[AutoDoctor] Background Anisette server check stopped because manual diagnostic took over or user switched server.")
                 return
             }
 
@@ -788,38 +777,34 @@ final class SystemDiagnosticEngine
             let summary = anisetteCheck.summary
             self.latestStartupAnisetteSummary = summary
 
-            // Nếu khỏe mạnh hoặc mất mạng giữa chừng (Airplane mode / rớt mạng) -> Không hiện báo động giả
             if summary.isAnisetteHealthy {
-                debugLog("[AutoDoctor] Current Anisette server is healthy. Staying silent.")
-                return
-            }
-            if case .networkOffline = summary {
-                debugLog("[AutoDoctor] Network went offline during check. Dismissing/skipping false alarm.")
-                if let popup = self.activeStartupPopup, !popup.isBeingDismissed {
-                    popup.dismiss(animated: true)
-                }
-                self.activeStartupPopup = nil
+                debugLog("[AutoDoctor] Current Anisette server is healthy (or skipped). Staying silent.")
                 return
             }
 
-            debugLog("[AutoDoctor] Finalizing startup Anisette popup with final summary.")
-            self.presentOrUpdateStartupPopup(summary: summary, on: tabBarController)
+            debugLog("[AutoDoctor] Finalizing startup Anisette server popup with scan results...")
+            self.presentOrUpdateStartupAlert(summary: summary, on: tabBarController)
         }
     }
 
-    private func presentOrUpdateStartupPopup(summary: AnisetteScanSummary, on tabBarController: TabBarController)
+    private func presentOrUpdateStartupAlert(summary: AnisetteScanSummary, on tabBarController: TabBarController)
     {
         guard !isRunningFullDiagnostic else { return }
         guard UIApplication.shared.applicationState == .active else { return }
 
-        // Nếu bảng thông báo đã hiện sẵn từ lúc phát hiện lỗi máy chủ hiện tại -> cập nhật trực tiếp luồng dò & danh sách máy chủ tốt
+        // Nếu bảng thông báo đã hiển thị sẵn (từ lúc vừa phát hiện máy chủ hiện tại lỗi), cập nhật trực tiếp nội dung dò máy chủ
         if let existingPopup = activeStartupPopup, existingPopup.presentingViewController != nil, !existingPopup.isBeingDismissed {
-            existingPopup.applyLiveSummary(summary)
+            existingPopup.updateSummary(summary)
             return
         }
 
         let presenter = tabBarController.topMostPresenter()
-        if presenter is SystemDiagnosticViewController || presenter is SystemDiagnosticStartupPopupViewController || presenter is UIAlertController {
+        if let presentedPopup = presenter as? SystemDiagnosticStartupPopupViewController, !presentedPopup.isBeingDismissed {
+            activeStartupPopup = presentedPopup
+            presentedPopup.updateSummary(summary)
+            return
+        }
+        if presenter is SystemDiagnosticViewController || presenter is UIAlertController {
             return
         }
         if tabBarController.selectedViewController is SystemDiagnosticViewController {
@@ -834,7 +819,7 @@ final class SystemDiagnosticEngine
             summary: summary,
             onSelectServer: { [weak self, weak tabBarController] chosenServer in
                 guard let self else { return }
-                // Hủy ngay luồng quét ngầm nếu người dùng bấm chọn ngay một máy chủ tốt đang hiện ra
+                // Người dùng đã bấm chọn máy chủ tốt ngay khi đang dò hoặc sau khi dò xong -> Hủy ngay luồng dò còn lại
                 self.cancelBackgroundStartupCheck()
                 self.switchActiveAnisetteServer(to: chosenServer)
                 self.latestStartupAnisetteSummary = .currentServerHealthy(
@@ -842,7 +827,6 @@ final class SystemDiagnosticEngine
                     pingMs: chosenServer.pingMs,
                     totalMs: chosenServer.totalMs
                 )
-                self.activeStartupPopup = nil
                 if let nav = tabBarController?.selectedViewController as? UINavigationController,
                    let diagVC = nav.visibleViewController as? SystemDiagnosticViewController {
                     diagVC.applyExternalReportIfAvailable()
@@ -850,12 +834,10 @@ final class SystemDiagnosticEngine
             },
             onOpenFullDoctor: { [weak self, weak tabBarController] in
                 self?.cancelBackgroundStartupCheck()
-                self?.activeStartupPopup = nil
                 tabBarController?.navigateToSystemDiagnostic()
             },
-            onDismissPopup: { [weak self] in
+            onDismissCancelScan: { [weak self] in
                 self?.cancelBackgroundStartupCheck()
-                self?.activeStartupPopup = nil
             }
         )
         activeStartupPopup = popup
@@ -868,8 +850,7 @@ final class SystemDiagnosticEngine
         allowCellularShortcutToggle: Bool,
         scanAlternativeServersOnFailure: Bool,
         onStepUpdate: ((Int, DiagnosticCheckState) -> Void)?,
-        onStep5CountUpdate: ((Int) -> Void)?,
-        onLiveAnisetteScanUpdate: ((AnisetteScanSummary) -> Void)? = nil
+        onStep5CountUpdate: ((Int) -> Void)?
     ) async -> FullSystemDiagnosticReport
     {
         cancelBackgroundStartupCheck()
@@ -955,25 +936,15 @@ final class SystemDiagnosticEngine
             try? await Task.sleep(nanoseconds: 500_000_000)
         }
 
-        // BƯỚC 3: MÁY CHỦ ANISETTE (2 BƯỚC SONG SONG THỰC THỤ + HIỆN KẾT QUẢ TRỰC TIẾP)
+        // BƯỚC 3: MÁY CHỦ ANISETTE TỪ XA (BỎ QUA KHI MẤT MẠNG HOẶC CHƯA ĐĂNG NHẬP APPLE ID)
         let anisetteResult = await verifyAndScanAnisetteServers(
             scanAlternativesIfCurrentFails: scanAlternativeServersOnFailure,
             onProgress: { progressText in
                 setStep(2, .running(progressText))
             },
-            onLiveScanUpdate: { liveProgress in
-                let liveSummary: AnisetteScanSummary = .currentFailedScanningAlternatives(
-                    failedServerLabel: liveProgress.failedServerLabel,
-                    failedReason: liveProgress.failedReason,
-                    statusText: liveProgress.statusLine,
-                    healthyServersSoFar: liveProgress.healthyServers,
-                    totalCandidateCount: liveProgress.totalCandidateCount
-                )
-                onLiveAnisetteScanUpdate?(liveSummary)
-            }
+            onLiveSummaryUpdate: nil
         )
         anisetteSummary = anisetteResult.summary
-        onLiveAnisetteScanUpdate?(anisetteResult.summary)
         setStep(2, anisetteResult.stepState)
         if let tip = anisetteResult.remediationTip {
             remediationTips.append(tip)
@@ -1125,7 +1096,30 @@ final class SystemDiagnosticEngine
         #endif
     }
 
-    // MARK: - Chi tiết Kiểm tra & Quét 2 Bước Song Song Máy chủ Anisette (Bước 3 & Chạy ngầm)
+    // MARK: - Chi tiết Kiểm tra & Quét siêu tốc Máy chủ Anisette (Bước 3 & Chạy ngầm)
+
+    private func withSerializedAnisetteFetch<T>(
+        _ body: () async throws -> T
+    ) async throws -> T {
+        while isFetchingAnisetteData {
+            if Task.isCancelled {
+                throw CancellationError()
+            }
+            await withCheckedContinuation { continuation in
+                anisetteFetchWaiters.append(continuation)
+            }
+        }
+        isFetchingAnisetteData = true
+        defer {
+            isFetchingAnisetteData = false
+            if !anisetteFetchWaiters.isEmpty {
+                let next = anisetteFetchWaiters.removeFirst()
+                next.resume()
+            }
+        }
+        try Task.checkCancellation()
+        return try await body()
+    }
 
     private func runMainActorWithTimeout<Value>(
         seconds: TimeInterval,
@@ -1207,111 +1201,19 @@ final class SystemDiagnosticEngine
         return nil
     }
 
-    private nonisolated static func extractHTTPHeaders(from rawHeaders: Any) -> [String: String]
+    private nonisolated static func probeAnisetteServerReachable(url: URL, timeout: TimeInterval = 1.6) async -> Result<Int, Error>
     {
-        if let dict = rawHeaders as? [String: String] {
-            return dict
-        }
-        var result: [String: String] = [:]
-        for child in Mirror(reflecting: rawHeaders).children {
-            if let dict = child.value as? [String: String] {
-                for (k, v) in dict {
-                    result[k] = v
-                }
-            }
-        }
-        return result
-    }
+        var request = URLRequest(url: url)
+        request.httpMethod = "GET"
+        request.timeoutInterval = timeout
+        request.cachePolicy = .reloadIgnoringLocalAndRemoteCacheData
 
-    /// BƯỚC 1 QUÉT SERVER: Ping HTTP tương thích đầy đủ cả Server V1 lẫn V3 + Kiểm tra sai lệch thời gian (Clock Skew) + Nhận diện mất mạng
-    private nonisolated static func probeAnisetteServerStep1(
-        baseURL: URL,
-        headers: [String: String],
-        timeout: TimeInterval = 1.9
-    ) async -> ProbeStep1Result
-    {
-        func makeProbeRequest(targetURL: URL) -> URLRequest {
-            var req = URLRequest(url: targetURL)
-            req.httpMethod = "GET"
-            req.timeoutInterval = timeout
-            req.cachePolicy = .reloadIgnoringLocalAndRemoteCacheData
-            req.setValue("application/json", forHTTPHeaderField: "Accept")
-            for (k, v) in headers {
-                req.setValue(v, forHTTPHeaderField: k)
-            }
-            return req
-        }
-
-        func buildV3ClientInfoURL(from base: URL) -> URL? {
-            let cleanPath = base.path.lowercased()
-            if cleanPath.hasSuffix("/v3/client_info") {
-                return base
-            }
-            return base.appendingPathComponent("v3").appendingPathComponent("client_info")
-        }
-
-        func validateClockSkew(from httpResponse: HTTPURLResponse?) -> Int? {
-            guard let dateHeader = httpResponse?.value(forHTTPHeaderField: "Date"),
-                  let serverDate = DiagnosticNetworkProbe.parseHTTPDate(dateHeader) else {
-                return nil
-            }
-            let diff = abs(serverDate.timeIntervalSinceNow)
-            if diff > DiagnosticNetworkProbe.maxAllowedClockSkewSeconds {
-                return Int(diff)
-            }
-            return nil
-        }
-
-        func isDeadGatewayStatus(_ code: Int) -> Bool {
-            // 502..599 (Bad Gateway / Timeout / Cloudflare 520-530) chắc chắn chết.
-            // Lưu ý: Server V3 khi GET vào '/' có thể trả 404, 405, 400 hoặc 200; một số bản trả 500 trên '/' nhưng sống ở '/v3/client_info'.
-            return (502...599).contains(code)
-        }
-
-        let start = Date()
         do {
-            let (_, response) = try await DiagnosticNetworkProbe.session.data(for: makeProbeRequest(targetURL: baseURL))
-            let elapsedMs = max(1, Int(Date().timeIntervalSince(start) * 1000))
-            let httpResp = response as? HTTPURLResponse
-            let statusCode = httpResp?.statusCode ?? 200
-
-            if let skew = validateClockSkew(from: httpResp) {
-                return .clockSkew(skewSeconds: skew)
-            }
-
-            if isDeadGatewayStatus(statusCode) {
-                return .dead(detail: "Sập cổng máy chủ (HTTP \(statusCode))")
-            }
-
-            // Nếu root trả 500 hoặc 501 hoặc 403, thử xác minh thêm '/v3/client_info' để không bỏ sót hoặc hiểu nhầm Server V3
-            if statusCode == 500 || statusCode == 501 || statusCode == 403,
-               let v3URL = buildV3ClientInfoURL(from: baseURL),
-               v3URL != baseURL
-            {
-                let v3Start = Date()
-                if let (_, v3Resp) = try? await DiagnosticNetworkProbe.session.data(for: makeProbeRequest(targetURL: v3URL)),
-                   let v3HTTP = v3Resp as? HTTPURLResponse
-                {
-                    if let skew = validateClockSkew(from: v3HTTP) {
-                        return .clockSkew(skewSeconds: skew)
-                    }
-                    if isDeadGatewayStatus(v3HTTP.statusCode) || v3HTTP.statusCode == 403 || v3HTTP.statusCode == 500 {
-                        return .dead(detail: "Máy chủ báo lỗi HTTP \(v3HTTP.statusCode)")
-                    }
-                    let v3Ms = max(1, Int(Date().timeIntervalSince(v3Start) * 1000))
-                    return .passed(pingMs: min(elapsedMs, v3Ms))
-                }
-                if statusCode >= 500 {
-                    return .dead(detail: "Lỗi máy chủ nội bộ (HTTP \(statusCode))")
-                }
-            }
-
-            return .passed(pingMs: elapsedMs)
+            let (_, response) = try await DiagnosticNetworkProbe.session.data(for: request)
+            let statusCode = (response as? HTTPURLResponse)?.statusCode ?? 200
+            return .success(statusCode)
         } catch {
-            if DiagnosticNetworkProbe.isOfflineURLError(error) {
-                return .offline(detail: Self.conciseErrorText(error))
-            }
-            return .dead(detail: "Không phản hồi (\(Self.conciseErrorText(error)))")
+            return .failure(error)
         }
     }
 
@@ -1411,11 +1313,9 @@ final class SystemDiagnosticEngine
         return candidates.first?.name ?? "Apple Developer"
     }
 
-    /// BƯỚC 2 QUÉT SERVER: Quét độc lập hoàn toàn cho từng URL (dùng instance `AnisetteDataManager()` riêng biệt -> chạy SONG SONG thực sự, không khóa tuần tự và KHÔNG ghi đè `anisetteAdiBlob` bừa bãi)
     private func evaluateReachableRemoteServer(
         url: URL,
         probeElapsedMs: Int? = nil,
-        persistAdiBlobImmediately: Bool,
         anisetteTimeout: TimeInterval,
         appleVerifyTimeout: TimeInterval
     ) async -> SingleServerCheckOutcome
@@ -1423,34 +1323,23 @@ final class SystemDiagnosticEngine
         guard !Task.isCancelled else {
             return .deadServer(detail: "Đã dừng kiểm tra")
         }
-        guard let fetcher = activeIsolatedAnisetteFetcher else {
-            return .deadServer(detail: "Thiếu cấu hình kiểm tra")
+        guard let fetcher = activeAnisetteFetcher, let auth = activeScanAuthContext else {
+            return .deadServer(detail: "Thiếu cấu hình đăng nhập Apple ID")
         }
 
         let overallStart = Date()
         let fetchStart = Date()
 
         let anisetteData: ALTAnisetteData
-        let newAdiBlobBase64: String?
-
         do {
-            // Mỗi tác vụ dùng 1 bộ AnisetteDataManager() độc lập để chạy song song 100%, không xóa cache qua lại của nhau
-            let (fetchedData, freshBlob) = try await runMainActorWithTimeout(seconds: anisetteTimeout) {
-                try await fetcher(url)
-            }
-            anisetteData = fetchedData
-            newAdiBlobBase64 = freshBlob?.base64EncodedString()
-
-            // CHỈ lưu vào cấu hình nếu đây là máy chủ đang dùng hiện tại!
-            if persistAdiBlobImmediately, let validBase64 = newAdiBlobBase64 {
-                AnisetteConfigManager.shared.anisetteAdiBlob = validBase64
+            anisetteData = try await withSerializedAnisetteFetch {
+                try await self.runMainActorWithTimeout(seconds: anisetteTimeout) {
+                    try await fetcher(url)
+                }
             }
         } catch is CancellationError {
             return .deadServer(detail: "Đã dừng kiểm tra")
         } catch {
-            if DiagnosticNetworkProbe.isOfflineURLError(error) {
-                return .networkOffline(detail: Self.conciseErrorText(error))
-            }
             return .deadServer(detail: "Không cấp được mã bảo mật (\(Self.conciseErrorText(error)))")
         }
 
@@ -1464,10 +1353,6 @@ final class SystemDiagnosticEngine
 
         guard !Task.isCancelled else {
             return .deadServer(detail: "Đã dừng kiểm tra")
-        }
-
-        guard let auth = activeScanAuthContext else {
-            return .aliveButNoAppleAccount(pingMs: pingMs, freshAdiBlobBase64: newAdiBlobBase64)
         }
 
         let testSession = ALTAppleAPISession(
@@ -1488,20 +1373,12 @@ final class SystemDiagnosticEngine
             )
             let verifyElapsedMs = max(1, Int(Date().timeIntervalSince(overallStart) * 1000)) + (probeElapsedMs ?? 0)
             let totalMs = max(pingMs, verifyElapsedMs)
-            return .healthy(
-                pingMs: pingMs,
-                totalMs: totalMs,
-                testedAppName: matchedDisplayName,
-                freshAdiBlobBase64: newAdiBlobBase64
-            )
+            return .healthy(pingMs: pingMs, totalMs: totalMs, testedAppName: matchedDisplayName)
         } catch is CancellationError {
             return .deadServer(detail: "Đã dừng kiểm tra")
         } catch is ServerCheckTimeoutError {
             return .fakeOrRejectedServer(pingMs: pingMs, detail: "Quá thời gian xác thực với Apple")
         } catch {
-            if DiagnosticNetworkProbe.isOfflineURLError(error) {
-                return .networkOffline(detail: Self.conciseErrorText(error))
-            }
             let errDetail = Self.conciseErrorText(error)
             if Self.isAppleAccountSpecificError(error) {
                 return .appleAccountError(pingMs: pingMs, detail: errDetail)
@@ -1513,7 +1390,7 @@ final class SystemDiagnosticEngine
     private func verifyAndScanAnisetteServers(
         scanAlternativesIfCurrentFails: Bool,
         onProgress: @escaping (String) -> Void,
-        onLiveScanUpdate: ((AnisetteLiveScanProgress) -> Void)? = nil
+        onLiveSummaryUpdate: ((AnisetteScanSummary) -> Void)?
     ) async -> (stepState: DiagnosticCheckState, remediationTip: String?, summary: AnisetteScanSummary)
     {
         if Task.isCancelled {
@@ -1524,19 +1401,17 @@ final class SystemDiagnosticEngine
             )
         }
 
-        // Bước 0: Kiểm tra ngay Mất mạng / Chế độ máy bay để tránh báo động giả "Sập toàn bộ máy chủ"
-        onProgress("Đang kiểm tra kết nối mạng Internet...")
-        let hasInternet = await DiagnosticNetworkProbe.hasActiveInternetPath()
-        if !hasInternet {
-            let offlineMsg = "Thiết bị đang mất kết nối mạng hoặc đang bật Chế độ máy bay!"
+        // 1. Kiểm tra Mất mạng / Chế độ máy bay -> Không kiểm tra
+        let hasInternet = await DiagnosticNetworkProbe.hasActiveInternetConnection()
+        guard hasInternet else {
             return (
-                .warning("Không thể kiểm tra máy chủ Anisette: \(offlineMsg)"),
-                "Mất kết nối Internet / Chế độ máy bay: Hãy tắt Chế độ máy bay và bật Wi-Fi hoặc Dữ liệu di động (4G/5G) trước khi kiểm tra máy chủ Anisette nhé!",
-                .networkOffline(detail: offlineMsg)
+                .warning("Thiết bị đang Mất mạng hoặc ở Chế độ máy bay — Bỏ qua kiểm tra máy chủ Anisette."),
+                nil,
+                .skippedNoNetwork
             )
         }
 
-        // Chuẩn bị song song toàn bộ cấu hình cần thiết 1 lần duy nhất
+        // 2. Chuẩn bị cấu hình & Kiểm tra đăng nhập Apple ID
         async let xcodeVersionTask = AnisetteConfigManager.shared.resolvedXcodeVersion()
         async let identifierTask = AnisetteConfigManager.shared.resolveDeviceIdentifier()
         async let headersTask = AnisetteConfigManager.shared.makeRequestHeaders()
@@ -1548,17 +1423,24 @@ final class SystemDiagnosticEngine
             headersTask,
             localServersTask
         )
-        let httpProbeHeaders = Self.extractHTTPHeaders(from: headers)
 
-        // Snapshot cố định adiBlob ban đầu & đóng gói closure dùng AnisetteDataManager() độc lập (Swift tự suy luận kiểu của headers)
-        let snapshotExistingBlob = AnisetteConfigManager.shared.anisetteAdiBlob.flatMap { Data(base64Encoded: $0) }
-        activeIsolatedAnisetteFetcher = { targetURL in
-            let isolatedManager = SideSign.AnisetteDataManager()
-            return try await isolatedManager.fetchAnisetteDataWithFailover(
-                servers: [targetURL],
+        // Nếu chưa đăng nhập Apple ID -> Dừng kiểm tra ngay lập tức
+        guard let appleAuthContext = await loadPreparedAppleAuthContext(xcodeVersion: xcodeVersion) else {
+            return (
+                .warning("Chưa đăng nhập Apple ID — Tạm dừng kiểm tra máy chủ Anisette để đảm bảo độ chính xác."),
+                "Chưa đăng nhập Apple ID: Hãy đăng nhập tài khoản Apple ID trong tab Cài đặt -> Tài khoản trước khi kiểm tra máy chủ Anisette.",
+                .skippedNotSignedIn
+            )
+        }
+
+        activeAnisetteFetcher = { @MainActor url in
+            SideSign.AnisetteDataManager.shared.clearCache()
+            let existingBlob = AnisetteConfigManager.shared.anisetteAdiBlob.flatMap { Data(base64Encoded: $0) }
+            let (fetchedData, newAdiBlob) = try await SideSign.AnisetteDataManager.shared.fetchAnisetteDataWithFailover(
+                servers: [url],
                 startIndex: 0,
                 identifier: identifier,
-                existingAdiBlob: snapshotExistingBlob,
+                existingAdiBlob: existingBlob,
                 headers: headers,
                 onError: { error in
                     if let anisetteError = error as? SideSign.AnisetteError,
@@ -1569,28 +1451,14 @@ final class SystemDiagnosticEngine
                 },
                 onSuccess: { _ in }
             )
-        }
-
-        let appleAuthContext: PreparedAppleAuthContext? = await {
-            guard !Task.isCancelled,
-                  let adsid = AuthManager.shared.adsid, !adsid.isEmpty,
-                  let xcodeToken = AuthManager.shared.xcodeToken, !xcodeToken.isEmpty,
-                  let team = try? await AuthManager.shared.getAuthenticatedTeam() else {
-                return nil
+            if let freshBlob = newAdiBlob {
+                AnisetteConfigManager.shared.anisetteAdiBlob = freshBlob.base64EncodedString()
             }
-            let cands = self.loadInstalledAppCandidates(preferredTeamID: team.identifier)
-            return PreparedAppleAuthContext(
-                adsid: adsid,
-                xcodeToken: xcodeToken,
-                team: team,
-                xcodeVersion: xcodeVersion,
-                candidates: cands
-            )
-        }()
-
+            return fetchedData
+        }
         activeScanAuthContext = appleAuthContext
         defer {
-            activeIsolatedAnisetteFetcher = nil
+            activeAnisetteFetcher = nil
             activeScanAuthContext = nil
         }
 
@@ -1602,165 +1470,68 @@ final class SystemDiagnosticEngine
             )
         }
 
-        let useODA = UserDefaults.standard.useOnDeviceAnisette
-
+        // 3. Đã tắt On-Device Anisette mặc định -> Chỉ kiểm tra máy chủ Anisette từ xa hiện tại
         var currentFailedLabel: String = ""
         var currentFailedReason: String = ""
         var currentTestedURLString: String? = nil
 
-        if useODA {
-            let label = "Anisette Nội bộ (On-Device)"
-            onProgress("Đang kiểm tra nhanh \(label)...")
-            let start = Date()
-            do {
-                let odaData = try await runMainActorWithTimeout(seconds: 3.5) {
-                    try await OnDeviceAnisetteManager.shared.fetchAnisetteData()
-                }
-                let pingMs = max(1, Int(Date().timeIntervalSince(start) * 1000))
-
-                if let auth = appleAuthContext {
-                    let session = ALTAppleAPISession(
-                        dsid: auth.adsid,
-                        authToken: auth.xcodeToken,
-                        anisetteData: odaData,
-                        xcodeVersion: auth.xcodeVersion
-                    )
-                    let portalAppIDs = try await runMainActorWithTimeout(seconds: 4.0) {
-                        try await ALTAppleAPI.shared.fetchAppIDs(for: auth.team, session: session)
-                    }
-                    let appName = Self.resolveMatchedAppDisplayName(
-                        portalAppIDs: portalAppIDs,
-                        teamIdentifier: auth.team.identifier,
-                        candidates: auth.candidates
-                    )
-                    let totalMs = max(pingMs, Int(Date().timeIntervalSince(start) * 1000))
-                    return (
-                        .success("Máy chủ TỐT [\(label)]: Sống khỏe (\(pingMs)ms) & Đã xin thử thành công ID '\(appName)' từ Apple (Tổng \(totalMs)ms)."),
-                        nil,
-                        .currentServerHealthy(serverLabel: label, pingMs: pingMs, totalMs: totalMs)
-                    )
-                } else {
-                    return (
-                        .warning("[\(label)] hoạt động (\(pingMs)ms), nhưng chưa đăng nhập Apple ID để kiểm chứng Tầng 2."),
-                        "Chưa đăng nhập Apple ID: Hãy đăng nhập tài khoản trong tab Cài đặt -> Tài khoản.",
-                        .currentServerAliveNeedsAppleAuth(serverLabel: label, pingMs: pingMs)
-                    )
-                }
-            } catch {
-                if Task.isCancelled {
-                    return (
-                        .idle,
-                        nil,
-                        .allServersFailed(failedServerLabel: label, totalScannedCount: 0, lastErrorDetail: "Đã dừng kiểm tra")
-                    )
-                }
-                if DiagnosticNetworkProbe.isOfflineURLError(error) {
-                    let detail = Self.conciseErrorText(error)
-                    return (
-                        .warning("Thiết bị đang mất kết nối mạng (\(detail)). Chưa thể xác thực máy chủ."),
-                        "Mất kết nối Internet: Vui lòng kiểm tra lại Wi-Fi / 4G hoặc tắt Chế độ máy bay.",
-                        .networkOffline(detail: detail)
-                    )
-                }
-                if Self.isAppleAccountSpecificError(error) {
-                    let detail = Self.conciseErrorText(error)
-                    return (
-                        .failure("Lỗi Tài khoản Apple ID trên [\(label)]: \(detail)"),
-                        "Tài khoản Apple ID cần đăng nhập lại hoặc đã chạm hạn mức: Vui lòng vào Cài đặt -> Tài khoản đăng nhập lại Apple ID (\(detail)).",
-                        .appleAccountIssue(serverLabel: label, errorDetail: detail)
-                    )
-                }
-                currentFailedLabel = label
-                currentFailedReason = Self.conciseErrorText(error)
-            }
-        } else if let current = resolveCurrentAnisetteServer(cachedItems: initialServerItems) {
+        if let current = resolveCurrentAnisetteServer(cachedItems: initialServerItems) {
             let hostLabel = "\(current.name) (\(current.url.host ?? current.url.absoluteString))"
             currentTestedURLString = current.url.absoluteString
             onProgress("Đang kiểm tra tốc độ cao máy chủ [\(current.name)]...")
 
-            // Kiểm tra HTTP + đồng hồ thời gian của máy chủ hiện tại trước
-            let step1Current = await Self.probeAnisetteServerStep1(baseURL: current.url, headers: httpProbeHeaders, timeout: 2.0)
-            switch step1Current {
-            case .offline(let detail):
+            let outcome = await evaluateReachableRemoteServer(
+                url: current.url,
+                probeElapsedMs: nil,
+                anisetteTimeout: 2.8,
+                appleVerifyTimeout: 4.0
+            )
+
+            if Task.isCancelled {
                 return (
-                    .warning("Thiết bị đang mất kết nối mạng (\(detail)). Không phải lỗi sập máy chủ Anisette."),
-                    "Mất kết nối Internet / Chế độ máy bay: Hãy kiểm tra lại kết nối Wi-Fi hoặc 4G/5G nhé!",
-                    .networkOffline(detail: detail)
+                    .idle,
+                    nil,
+                    .allServersFailed(failedServerLabel: current.name, totalScannedCount: 0, lastErrorDetail: "Đã dừng kiểm tra")
                 )
-            case .clockSkew(let skewSec):
-                currentFailedLabel = current.name
-                currentFailedReason = "Sai lệch thời gian hệ thống (\(skewSec)s)"
-            case .dead(let detail):
+            }
+
+            // Nếu mất mạng đột ngột ngay trong lúc thử -> Bỏ qua không báo lỗi ảo
+            if !(await DiagnosticNetworkProbe.hasActiveInternetConnection()) {
+                return (
+                    .warning("Thiết bị vừa mất kết nối mạng — Dừng kiểm tra máy chủ Anisette."),
+                    nil,
+                    .skippedNoNetwork
+                )
+            }
+
+            switch outcome {
+            case .healthy(let pingMs, let totalMs, let appName):
+                return (
+                    .success("Máy chủ TỐT [\(current.name)]: Sống khỏe (\(pingMs)ms) & Đã xin thử thành công ID '\(appName)' từ Apple (Tổng \(totalMs)ms)."),
+                    nil,
+                    .currentServerHealthy(serverLabel: hostLabel, pingMs: pingMs, totalMs: totalMs)
+                )
+
+            case .appleAccountError(_, let detail):
+                let accountSummary = AnisetteScanSummary.appleAccountIssue(serverLabel: current.name, errorDetail: detail)
+                onLiveSummaryUpdate?(accountSummary)
+                return (
+                    .failure("Máy chủ [\(current.name)] vẫn sống, nhưng Tài khoản Apple ID báo lỗi: \(detail)"),
+                    "Lỗi Phiên đăng nhập / Hạn mức Apple ID: Máy chủ Anisette vẫn hoạt động bình thường nhưng Apple từ chối tài khoản (\(detail)). Hãy vào Cài đặt -> Tài khoản đăng nhập lại Apple ID nhé!",
+                    accountSummary
+                )
+
+            case .deadServer(let detail):
                 currentFailedLabel = current.name
                 currentFailedReason = "Máy chủ chết — \(detail)"
-            case .passed(let probeMs):
-                let outcome = await evaluateReachableRemoteServer(
-                    url: current.url,
-                    probeElapsedMs: probeMs,
-                    persistAdiBlobImmediately: true, // Máy chủ đang chọn -> được phép lưu adiBlob mới
-                    anisetteTimeout: 2.8,
-                    appleVerifyTimeout: 4.0
-                )
 
-                if Task.isCancelled {
-                    return (
-                        .idle,
-                        nil,
-                        .allServersFailed(failedServerLabel: current.name, totalScannedCount: 0, lastErrorDetail: "Đã dừng kiểm tra")
-                    )
-                }
-
-                switch outcome {
-                case .healthy(let pingMs, let totalMs, let appName, _):
-                    return (
-                        .success("Máy chủ TỐT [\(current.name)]: Sống khỏe (\(pingMs)ms) & Đã xin thử thành công ID '\(appName)' từ Apple (Tổng \(totalMs)ms)."),
-                        nil,
-                        .currentServerHealthy(serverLabel: hostLabel, pingMs: pingMs, totalMs: totalMs)
-                    )
-
-                case .aliveButNoAppleAccount(let pingMs, _):
-                    return (
-                        .warning("Máy chủ [\(current.name)] đang sống (\(pingMs)ms), nhưng chưa đăng nhập Apple ID nên chưa thể xin thử ID từ Apple."),
-                        "Chưa đăng nhập Apple ID: Hãy đăng nhập tài khoản Apple ID trong tab Cài đặt -> Tài khoản để Bác sĩ kiểm chứng toàn diện nhé!",
-                        .currentServerAliveNeedsAppleAuth(serverLabel: hostLabel, pingMs: pingMs)
-                    )
-
-                case .appleAccountError(_, let detail):
-                    return (
-                        .failure("Máy chủ [\(current.name)] vẫn sống, nhưng Tài khoản Apple ID báo lỗi: \(detail)"),
-                        "Lỗi Phiên đăng nhập / Hạn mức Apple ID: Máy chủ Anisette vẫn hoạt động bình thường nhưng Apple từ chối tài khoản (\(detail)). Hãy vào Cài đặt -> Tài khoản đăng nhập lại Apple ID nhé!",
-                        .appleAccountIssue(serverLabel: current.name, errorDetail: detail)
-                    )
-
-                case .networkOffline(let detail):
-                    return (
-                        .warning("Mất kết nối mạng Internet khi đang kiểm tra (\(detail))."),
-                        "Mất kết nối Internet / Chế độ máy bay: Hãy kiểm tra lại Wi-Fi hoặc 4G/5G nhé!",
-                        .networkOffline(detail: detail)
-                    )
-
-                case .deadServer(let detail):
-                    currentFailedLabel = current.name
-                    currentFailedReason = "Máy chủ chết — \(detail)"
-
-                case .fakeOrRejectedServer(_, let detail):
-                    currentFailedLabel = current.name
-                    currentFailedReason = "Máy chủ xạo / Apple từ chối cấp ID — \(detail)"
-                }
+            case .fakeOrRejectedServer(_, let detail):
+                currentFailedLabel = current.name
+                currentFailedReason = "Máy chủ xạo / Apple từ chối cấp ID — \(detail)"
             }
         } else {
             currentFailedLabel = "Chưa cấu hình"
             currentFailedReason = "Địa chỉ máy chủ Anisette trống hoặc không hợp lệ"
-        }
-
-        // Kiểm tra lại mạng ngay lúc máy chủ hiện tại vừa báo lỗi (phòng trường hợp vừa bật Chế độ máy bay)
-        if !(await DiagnosticNetworkProbe.hasActiveInternetPath()) {
-            let offlineMsg = "Thiết bị đang mất mạng hoặc bật Chế độ máy bay"
-            return (
-                .warning("Không có kết nối Internet (\(offlineMsg)) — Tạm dừng dò máy chủ để tránh báo lỗi giả."),
-                "Mất kết nối Internet: Vui lòng tắt Chế độ máy bay và kết nối Wi-Fi / 4G rồi thử lại.",
-                .networkOffline(detail: offlineMsg)
-            )
         }
 
         let shortFailedName = DiagnosticSerialHelper.conciseServerName(currentFailedLabel)
@@ -1781,17 +1552,19 @@ final class SystemDiagnosticEngine
             )
         }
 
-        // HIỆN BẢNG NGAY LẬP TỨC KHI MÁY CHỦ HIỆN TẠI LỖI!
-        onLiveScanUpdate?(
-            AnisetteLiveScanProgress(
+        // 4. MÁY CHỦ HIỆN TẠI LỖI -> HIỆN BẢNG LIỀN NGAY LẬP TỨC VÀ CẬP NHẬT LUỒNG DÒ BÊN DƯỚI
+        onLiveSummaryUpdate?(
+            .scanningAlternativesLive(
                 failedServerLabel: shortFailedName,
                 failedReason: currentFailedReason,
-                statusLine: "Máy chủ \(shortFailedName) lỗi! Đang chuẩn bị danh sách máy chủ dự phòng...",
-                isScanning: true,
-                healthyServers: [],
-                totalCandidateCount: max(1, initialServerItems.count - 1)
+                progressText: "Đang chuẩn bị danh sách máy chủ dự phòng để dò tự động...",
+                foundHealthyServers: [],
+                completedCount: 0,
+                totalOtherCount: max(0, initialServerItems.filter { !$0.isHidden && $0.address != currentTestedURLString }.count)
             )
         )
+
+        onProgress("Máy chủ [\(currentFailedLabel)] lỗi! Đang dò song song các máy chủ Anisette khác...")
 
         var allServerItems = initialServerItems
         if allServerItems.count <= 1 {
@@ -1815,212 +1588,101 @@ final class SystemDiagnosticEngine
         }
 
         guard !candidateItems.isEmpty else {
+            let finalFail = AnisetteScanSummary.allServersFailed(
+                failedServerLabel: shortFailedName,
+                totalScannedCount: 1,
+                lastErrorDetail: currentFailedReason
+            )
+            onLiveSummaryUpdate?(finalFail)
             return (
                 .failure("Máy chủ [\(currentFailedLabel)] lỗi (\(currentFailedReason)) và không có máy chủ dự phòng nào khác trong danh sách!"),
                 "Tất cả máy chủ Anisette đều không khả dụng: Hãy kiểm tra kết nối mạng Wi-Fi/4G hoặc vào Cài đặt -> Máy chủ Anisette nạp lại danh sách máy chủ mới.",
-                .allServersFailed(failedServerLabel: shortFailedName, totalScannedCount: 1, lastErrorDetail: currentFailedReason)
+                finalFail
             )
         }
 
         let totalOtherCount = candidateItems.count
-
-        // =========================================================================
-        // BƯỚC 1: PING ĐỒNG THỜI TẤT CẢ MÁY CHỦ — CHẾT HOẶC SAI THỜI GIAN BỎ QUA NGAY
-        // =========================================================================
-        let step1StartMsg = "Bước 1/2: Đang Ping đồng thời \(totalOtherCount) máy chủ (lọc máy chủ chết / sai giờ)..."
-        onProgress(step1StartMsg)
-        onLiveScanUpdate?(
-            AnisetteLiveScanProgress(
+        let initialScanMsg = "Đang dò siêu tốc đồng thời 0/\(totalOtherCount) máy chủ dự phòng..."
+        onProgress(initialScanMsg)
+        onLiveSummaryUpdate?(
+            .scanningAlternativesLive(
                 failedServerLabel: shortFailedName,
                 failedReason: currentFailedReason,
-                statusLine: step1StartMsg,
-                isScanning: true,
-                healthyServers: [],
-                totalCandidateCount: totalOtherCount
-            )
-        )
-
-        var passedStep1Servers: [(item: AnisetteServerItem, url: URL, pingMs: Int)] = []
-        var offlineCountInStep1 = 0
-        var lastAltErrorDetail: String = currentFailedReason
-
-        await withTaskGroup(of: (AnisetteServerItem, URL?, ProbeStep1Result).self) { group in
-            for item in candidateItems {
-                group.addTask {
-                    if Task.isCancelled {
-                        return (item, nil, .dead(detail: "Đã dừng kiểm tra"))
-                    }
-                    let trimmedAddr = item.address.trimmingCharacters(in: .whitespacesAndNewlines)
-                    guard let url = URL(string: trimmedAddr) else {
-                        return (item, nil, .dead(detail: "URL không hợp lệ"))
-                    }
-                    let res = await Self.probeAnisetteServerStep1(baseURL: url, headers: httpProbeHeaders, timeout: 1.9)
-                    return (item, url, res)
-                }
-            }
-
-            var step1Done = 0
-            for await (item, urlOpt, probeRes) in group {
-                if Task.isCancelled {
-                    group.cancelAll()
-                    break
-                }
-                step1Done += 1
-                switch probeRes {
-                case .passed(let pingMs):
-                    if let url = urlOpt {
-                        passedStep1Servers.append((item: item, url: url, pingMs: pingMs))
-                    }
-                case .clockSkew(let sec):
-                    lastAltErrorDetail = "\(item.name) sai lệch giờ (\(sec)s)"
-                case .offline(let detail):
-                    offlineCountInStep1 += 1
-                    lastAltErrorDetail = detail
-                case .dead(let detail):
-                    lastAltErrorDetail = detail
-                }
-
-                let liveStep1Text = "Bước 1/2: Đã Ping \(step1Done)/\(totalOtherCount) máy chủ • Qua vòng lọc: \(passedStep1Servers.count)"
-                onProgress(liveStep1Text)
-                onLiveScanUpdate?(
-                    AnisetteLiveScanProgress(
-                        failedServerLabel: shortFailedName,
-                        failedReason: currentFailedReason,
-                        statusLine: liveStep1Text,
-                        isScanning: true,
-                        healthyServers: [],
-                        totalCandidateCount: totalOtherCount
-                    )
-                )
-            }
-        }
-
-        if Task.isCancelled {
-            return (
-                .idle,
-                nil,
-                .allServersFailed(failedServerLabel: shortFailedName, totalScannedCount: 0, lastErrorDetail: "Đã dừng kiểm tra")
-            )
-        }
-
-        // Nếu tất cả đều lỗi do mất mạng / Chế độ máy bay -> Tránh báo động giả "Sập toàn bộ máy chủ"
-        if passedStep1Servers.isEmpty && (offlineCountInStep1 == totalOtherCount || !(await DiagnosticNetworkProbe.hasActiveInternetPath())) {
-            let offlineMsg = "Không có kết nối Internet (Mất mạng hoặc đang bật Chế độ máy bay)"
-            return (
-                .warning("Tạm dừng kiểm tra máy chủ: \(offlineMsg)."),
-                "Mất kết nối Internet / Chế độ máy bay: Không phải toàn bộ máy chủ bị sập — bạn hãy kiểm tra lại kết nối Wi-Fi hoặc 4G/5G nhé!",
-                .networkOffline(detail: offlineMsg)
-            )
-        }
-
-        guard !passedStep1Servers.isEmpty else {
-            let totalScannedAll = totalOtherCount + 1
-            return (
-                .failure("Cả \(totalScannedAll) máy chủ Anisette đều đang lỗi hoặc sai thời gian! (\(lastAltErrorDetail))"),
-                "Tất cả \(totalScannedAll) máy chủ Anisette hiện tại đều không phản hồi hoặc sai thời gian (\(lastAltErrorDetail)): Bạn hãy bật chế độ Anisette Nội bộ (On-Device) trong Cài đặt, hoặc thử lại sau ít phút!",
-                .allServersFailed(
-                    failedServerLabel: shortFailedName,
-                    totalScannedCount: totalScannedAll,
-                    lastErrorDetail: lastAltErrorDetail
-                )
-            )
-        }
-
-        // Ưu tiên xếp theo ping Bước 1 từ nhanh đến chậm
-        passedStep1Servers.sort { $0.pingMs < $1.pingMs }
-
-        // =========================================================================
-        // BƯỚC 2: QUÉT SONG SONG THỰC SỰ CÁC MÁY CHỦ ĐÃ QUA BƯỚC 1 & HIỆN NGAY MÁY CHỦ TỐT
-        // =========================================================================
-        let step2Total = passedStep1Servers.count
-        let step2StartMsg = "Bước 2/2: Quét song song \(step2Total) máy chủ sống để xin thử ID Apple..."
-        onProgress(step2StartMsg)
-        onLiveScanUpdate?(
-            AnisetteLiveScanProgress(
-                failedServerLabel: shortFailedName,
-                failedReason: currentFailedReason,
-                statusLine: step2StartMsg,
-                isScanning: true,
-                healthyServers: [],
-                totalCandidateCount: totalOtherCount
+                progressText: initialScanMsg,
+                foundHealthyServers: [],
+                completedCount: 0,
+                totalOtherCount: totalOtherCount
             )
         )
 
         var verifiedHealthyServers: [VerifiedAnisetteServerInfo] = []
+        var lastAltErrorDetail: String = currentFailedReason
         var detectedAppleAccountIssue: (serverName: String, detail: String)? = nil
-        var offlineCountInStep2 = 0
 
         await withTaskGroup(of: (AnisetteServerItem, SingleServerCheckOutcome).self) { group in
-            for entry in passedStep1Servers {
+            for item in candidateItems {
                 group.addTask { [weak self] in
                     if Task.isCancelled {
-                        return (entry.item, .deadServer(detail: "Đã dừng kiểm tra"))
+                        return (item, .deadServer(detail: "Đã dừng kiểm tra"))
                     }
-                    guard let self else {
-                        return (entry.item, .deadServer(detail: "Đã dừng kiểm tra"))
+                    guard let url = URL(string: item.address.trimmingCharacters(in: .whitespacesAndNewlines)) else {
+                        return (item, .deadServer(detail: "URL không hợp lệ"))
                     }
-                    // persistAdiBlobImmediately = false -> Tuyệt đối không ghi đè anisetteAdiBlob khi đang quét song song nhiều server!
+
+                    let probeStart = Date()
+                    switch await Self.probeAnisetteServerReachable(url: url, timeout: 1.6) {
+                    case .failure(let err):
+                        return (item, .deadServer(detail: "Không phản hồi (\(Self.conciseErrorText(err)))"))
+                    case .success(let code) where (502...599).contains(code):
+                        return (item, .deadServer(detail: "Sập cổng máy chủ (HTTP \(code))"))
+                    case .success:
+                        break
+                    }
+
+                    let probeMs = max(1, Int(Date().timeIntervalSince(probeStart) * 1000))
+                    guard !Task.isCancelled, let self else {
+                        return (item, .deadServer(detail: "Đã dừng kiểm tra"))
+                    }
+
                     let outcome = await self.evaluateReachableRemoteServer(
-                        url: entry.url,
-                        probeElapsedMs: entry.pingMs,
-                        persistAdiBlobImmediately: false,
-                        anisetteTimeout: 2.6,
-                        appleVerifyTimeout: 3.8
+                        url: url,
+                        probeElapsedMs: probeMs,
+                        anisetteTimeout: 2.2,
+                        appleVerifyTimeout: 3.5
                     )
-                    return (entry.item, outcome)
+                    return (item, outcome)
                 }
             }
 
-            var step2Completed = 0
+            var completedCount = 0
             for await (item, outcome) in group {
                 if Task.isCancelled {
                     group.cancelAll()
                     break
                 }
 
-                step2Completed += 1
+                completedCount += 1
+                let liveStepText = "Đang dò máy chủ (\(completedCount)/\(totalOtherCount)): \(item.name)..."
+                onProgress(liveStepText)
 
                 switch outcome {
-                case .healthy(let pingMs, let totalMs, let testedAppName, let freshBlobBase64):
+                case .healthy(let pingMs, let totalMs, let testedAppName):
                     verifiedHealthyServers.append(
                         VerifiedAnisetteServerInfo(
                             name: item.name,
                             address: item.address,
                             pingMs: pingMs,
                             totalMs: totalMs,
-                            testedAppName: testedAppName,
-                            freshAdiBlobBase64: freshBlobBase64
+                            testedAppName: testedAppName
                         )
                     )
                     verifiedHealthyServers.sort {
                         if $0.pingMs != $1.pingMs { return $0.pingMs < $1.pingMs }
                         return $0.totalMs < $1.totalMs
                     }
-
-                case .aliveButNoAppleAccount(let pingMs, let freshBlobBase64):
-                    verifiedHealthyServers.append(
-                        VerifiedAnisetteServerInfo(
-                            name: item.name,
-                            address: item.address,
-                            pingMs: pingMs,
-                            totalMs: pingMs,
-                            testedAppName: "Đã phản hồi mã bảo mật",
-                            freshAdiBlobBase64: freshBlobBase64
-                        )
-                    )
-                    verifiedHealthyServers.sort {
-                        if $0.pingMs != $1.pingMs { return $0.pingMs < $1.pingMs }
-                        return $0.totalMs < $1.totalMs
-                    }
-
                 case .appleAccountError(_, let detail):
                     detectedAppleAccountIssue = (item.name, detail)
                     group.cancelAll()
-
-                case .networkOffline(let detail):
-                    offlineCountInStep2 += 1
-                    lastAltErrorDetail = detail
-
                 case .deadServer(let detail), .fakeOrRejectedServer(_, let detail):
                     lastAltErrorDetail = detail
                 }
@@ -2029,16 +1691,15 @@ final class SystemDiagnosticEngine
                     break
                 }
 
-                let liveStep2Msg = "Bước 2/2: Đã xác thực \(step2Completed)/\(step2Total) máy chủ • Tìm thấy \(verifiedHealthyServers.count) máy chủ tốt"
-                onProgress(liveStep2Msg)
-                onLiveScanUpdate?(
-                    AnisetteLiveScanProgress(
+                // Cập nhật trực tiếp luồng đang dò & các máy chủ tốt vừa tìm được lên Popup ngay lập tức
+                onLiveSummaryUpdate?(
+                    .scanningAlternativesLive(
                         failedServerLabel: shortFailedName,
                         failedReason: currentFailedReason,
-                        statusLine: liveStep2Msg,
-                        isScanning: step2Completed < step2Total,
-                        healthyServers: verifiedHealthyServers,
-                        totalCandidateCount: totalOtherCount
+                        progressText: liveStepText,
+                        foundHealthyServers: verifiedHealthyServers,
+                        completedCount: completedCount,
+                        totalOtherCount: totalOtherCount
                     )
                 )
             }
@@ -2053,22 +1714,16 @@ final class SystemDiagnosticEngine
         }
 
         if let accountIssue = detectedAppleAccountIssue {
+            let accSummary = AnisetteScanSummary.appleAccountIssue(serverLabel: accountIssue.serverName, errorDetail: accountIssue.detail)
+            onLiveSummaryUpdate?(accSummary)
             return (
                 .failure("Máy chủ [\(accountIssue.serverName)] sống nhưng Tài khoản Apple ID gặp lỗi: \(accountIssue.detail)"),
                 "Tài khoản Apple ID cần đăng nhập lại: Vui lòng vào Cài đặt -> Tài khoản đăng nhập lại Apple ID (\(accountIssue.detail)).",
-                .appleAccountIssue(serverLabel: accountIssue.serverName, errorDetail: accountIssue.detail)
+                accSummary
             )
         }
 
-        if verifiedHealthyServers.isEmpty && (offlineCountInStep2 == step2Total || !(await DiagnosticNetworkProbe.hasActiveInternetPath())) {
-            let offlineMsg = "Mất kết nối mạng Internet trong lúc xác thực máy chủ"
-            return (
-                .warning("Không thể hoàn tất dò máy chủ: \(offlineMsg)."),
-                "Mất kết nối Internet / Chế độ máy bay: Hãy kiểm tra lại kết nối Wi-Fi hoặc 4G/5G nhé!",
-                .networkOffline(detail: offlineMsg)
-            )
-        }
-
+        // Sắp xếp ưu tiên máy chủ có ping thấp nhất lên đầu
         verifiedHealthyServers.sort {
             if $0.pingMs != $1.pingMs { return $0.pingMs < $1.pingMs }
             return $0.totalMs < $1.totalMs
@@ -2076,26 +1731,30 @@ final class SystemDiagnosticEngine
 
         if !verifiedHealthyServers.isEmpty {
             let namesList = verifiedHealthyServers.map { "\($0.name) (\($0.pingMs)ms)" }.joined(separator: ", ")
+            let foundSummary = AnisetteScanSummary.currentFailedFoundAlternatives(
+                failedServerLabel: shortFailedName,
+                failedReason: currentFailedReason,
+                healthyServers: verifiedHealthyServers,
+                totalScannedOtherCount: totalOtherCount
+            )
+            onLiveSummaryUpdate?(foundSummary)
             return (
                 .failure("Máy chủ \(shortFailedName) đang lỗi . Đã quét \(totalOtherCount) máy chủ khác - Có \(verifiedHealthyServers.count) máy chủ tốt: [\(namesList)]."),
                 "Đổi Máy chủ Anisette: Máy chủ đang chọn \(shortFailedName) đang lỗi. Đã quét \(totalOtherCount) máy chủ khác và tìm thấy \(verifiedHealthyServers.count) máy chủ tốt: [\(namesList)].",
-                .currentFailedFoundAlternatives(
-                    failedServerLabel: shortFailedName,
-                    failedReason: currentFailedReason,
-                    healthyServers: verifiedHealthyServers,
-                    totalScannedOtherCount: totalOtherCount
-                )
+                foundSummary
             )
         } else {
             let totalScannedAll = totalOtherCount + 1
+            let allFailSummary = AnisetteScanSummary.allServersFailed(
+                failedServerLabel: shortFailedName,
+                totalScannedCount: totalScannedAll,
+                lastErrorDetail: lastAltErrorDetail
+            )
+            onLiveSummaryUpdate?(allFailSummary)
             return (
                 .failure("Cả \(totalScannedAll) máy chủ Anisette đều đang lỗi! Không có máy chủ nào xin được ID từ Apple."),
-                "Tất cả \(totalScannedAll) máy chủ Anisette hiện tại đều không hoạt động (\(lastAltErrorDetail)): Bạn hãy kiểm tra lại kết nối mạng Internet, bật chế độ Anisette Nội bộ (On-Device) trong Cài đặt, hoặc thử lại sau ít phút!",
-                .allServersFailed(
-                    failedServerLabel: shortFailedName,
-                    totalScannedCount: totalScannedAll,
-                    lastErrorDetail: lastAltErrorDetail
-                )
+                "Tất cả \(totalScannedAll) máy chủ Anisette hiện tại đều không hoạt động (\(lastAltErrorDetail)): Bạn hãy kiểm tra lại kết nối mạng Internet hoặc thử lại sau ít phút!",
+                allFailSummary
             )
         }
     }
@@ -2293,7 +1952,7 @@ private func makeHealthyServerActionButton(
     }
 }
 
-// MARK: - BẢNG THÔNG BÁO KIỂM TRA MÁY CHỦ TỰ ĐỘNG KHI MỞ APP (POPUP DIALOG HỖ TRỢ LIVE STREAMING)
+// MARK: - BẢNG THÔNG BÁO KIỂM TRA MÁY CHỦ TỰ ĐỘNG KHI MỞ APP (POPUP DIALOG HỖ TRỢ LIVE SCAN)
 
 @MainActor
 private final class SystemDiagnosticStartupPopupViewController: UIViewController
@@ -2301,7 +1960,7 @@ private final class SystemDiagnosticStartupPopupViewController: UIViewController
     private var summary: AnisetteScanSummary
     private let onSelectServer: (VerifiedAnisetteServerInfo) -> Void
     private let onOpenFullDoctor: () -> Void
-    private let onDismissPopup: () -> Void
+    private let onDismissCancelScan: () -> Void
 
     private let dimView = UIView()
     private let cardView = UIView()
@@ -2311,18 +1970,18 @@ private final class SystemDiagnosticStartupPopupViewController: UIViewController
 
     private var serverButtons: [UIButton] = []
     private var healthyServersList: [VerifiedAnisetteServerInfo] = []
-    private var didUserPickServer = false
+    private var didSelectServerAndClosing = false
 
     init(
         summary: AnisetteScanSummary,
         onSelectServer: @escaping (VerifiedAnisetteServerInfo) -> Void,
         onOpenFullDoctor: @escaping () -> Void,
-        onDismissPopup: @escaping () -> Void = {}
+        onDismissCancelScan: @escaping () -> Void
     ) {
         self.summary = summary
         self.onSelectServer = onSelectServer
         self.onOpenFullDoctor = onOpenFullDoctor
-        self.onDismissPopup = onDismissPopup
+        self.onDismissCancelScan = onDismissCancelScan
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -2335,16 +1994,19 @@ private final class SystemDiagnosticStartupPopupViewController: UIViewController
         super.viewDidLoad()
         overrideUserInterfaceStyle = .light
         setupPopupUI()
-        rebuildDynamicBody()
+        renderCurrentSummaryState()
     }
 
-    /// Cập nhật trực tiếp luồng dò máy chủ và danh sách máy chủ tốt ngay khi đang quét
-    func applyLiveSummary(_ newSummary: AnisetteScanSummary)
+    /// Cập nhật trực tiếp luồng dò máy chủ & danh sách máy chủ tốt tìm thấy theo thời gian thực
+    func updateSummary(_ newSummary: AnisetteScanSummary)
     {
-        guard !didUserPickServer else { return }
+        guard !didSelectServerAndClosing else { return }
         self.summary = newSummary
         guard isViewLoaded else { return }
-        rebuildDynamicBody()
+        renderCurrentSummaryState()
+        UIView.animate(withDuration: 0.18) {
+            self.view.layoutIfNeeded()
+        }
     }
 
     private func setupPopupUI()
@@ -2509,7 +2171,7 @@ private final class SystemDiagnosticStartupPopupViewController: UIViewController
         }
     }
 
-    private func rebuildDynamicBody()
+    private func renderCurrentSummaryState()
     {
         headerSubLabel.text = makeHeadlineSummaryText()
 
@@ -2520,33 +2182,48 @@ private final class SystemDiagnosticStartupPopupViewController: UIViewController
         serverButtons.removeAll()
         healthyServersList.removeAll()
 
-        if let contentCard = makeAnisetteScanHighlightView() {
-            bodyStack.addArrangedSubview(contentCard)
+        if let anisetteCard = makeAnisetteScanHighlightView() {
+            bodyStack.addArrangedSubview(anisetteCard)
         }
 
-        let hasHealthyAlternative = !healthyServersList.isEmpty
-        if case .currentFailedScanningAlternatives = summary, !hasHealthyAlternative {
-            primaryActionBtn.setTitle("Đang dò...", for: .normal)
-            primaryActionBtn.isEnabled = false
-            primaryActionBtn.alpha = 0.65
-        } else {
-            primaryActionBtn.setTitle(hasHealthyAlternative ? "Đổi Máy Chủ" : "Khám Toàn Diện", for: .normal)
+        switch summary {
+        case .scanningAlternativesLive(_, _, _, let foundHealthy, _, _):
+            if !foundHealthy.isEmpty {
+                primaryActionBtn.setTitle("Đổi Máy Chủ", for: .normal)
+                primaryActionBtn.isEnabled = true
+                primaryActionBtn.alpha = 1.0
+                primaryActionBtn.backgroundColor = DiagnosticCSSTheme.blue
+            } else {
+                primaryActionBtn.setTitle("Đang dò máy chủ...", for: .normal)
+                primaryActionBtn.isEnabled = false
+                primaryActionBtn.alpha = 0.65
+                primaryActionBtn.backgroundColor = DiagnosticCSSTheme.blue
+            }
+        case .currentFailedFoundAlternatives(_, _, let list, _):
+            primaryActionBtn.setTitle(!list.isEmpty ? "Đổi Máy Chủ" : "Khám Toàn Diện", for: .normal)
             primaryActionBtn.isEnabled = true
             primaryActionBtn.alpha = 1.0
+            primaryActionBtn.backgroundColor = DiagnosticCSSTheme.blue
+        default:
+            primaryActionBtn.setTitle("Khám Toàn Diện", for: .normal)
+            primaryActionBtn.isEnabled = true
+            primaryActionBtn.alpha = 1.0
+            primaryActionBtn.backgroundColor = DiagnosticCSSTheme.blue
         }
-
-        view.layoutIfNeeded()
     }
 
     private func makeHeadlineSummaryText() -> String
     {
         switch summary {
-        case .currentFailedScanningAlternatives(let failedName, _, _, let healthySoFar, _):
-            let shortName = DiagnosticSerialHelper.conciseServerName(failedName)
-            if let best = healthySoFar.min(by: { $0.pingMs < $1.pingMs }) {
-                return "Đang quét thêm • Gợi ý tốt nhất: \(best.name) (\(best.pingMs)ms)"
+        case .scanningAlternativesLive(let failedLabel, _, _, let foundHealthy, let completed, let total):
+            let shortFailed = DiagnosticSerialHelper.conciseServerName(failedLabel)
+            if let best = foundHealthy.min(by: { $0.pingMs < $1.pingMs }) {
+                return "Đang dò (\(completed)/\(total)) • Đã thấy: \(best.name) (\(best.pingMs)ms)"
             }
-            return "Máy chủ \(shortName) lỗi • Đang dò song song máy chủ tốt..."
+            if total > 0 {
+                return "Máy chủ \(shortFailed) lỗi • Đang tự động dò (\(completed)/\(total))..."
+            }
+            return "Phát hiện máy chủ \(shortFailed) lỗi • Đang dò máy chủ tốt..."
         case .currentFailedFoundAlternatives(_, _, let healthy, _):
             if let best = healthy.min(by: { $0.pingMs < $1.pingMs }) {
                 return "Gợi ý tốt nhất: \(best.name) (\(best.pingMs)ms)"
@@ -2554,93 +2231,98 @@ private final class SystemDiagnosticStartupPopupViewController: UIViewController
             return "Tìm thấy \(healthy.count) máy chủ hoạt động ổn định"
         case .allServersFailed(_, let total, _):
             return "Cả \(total) máy chủ Anisette đều đang gián đoạn"
-        case .networkOffline:
-            return "Thiết bị đang mất kết nối mạng Internet"
         case .appleAccountIssue:
             return "Máy chủ vẫn hoạt động • Cần kiểm tra Apple ID"
-        case .currentServerHealthy, .currentServerAliveNeedsAppleAuth:
+        case .currentServerHealthy, .skippedNotSignedIn, .skippedNoNetwork:
             return "Máy chủ Anisette đang hoạt động ổn định"
         }
+    }
+
+    private func makeFailedCurrentServerBanner(failedName: String, failedReason: String) -> UIView
+    {
+        let shortName = DiagnosticSerialHelper.conciseServerName(failedName)
+        let errBox = UIView()
+        errBox.translatesAutoresizingMaskIntoConstraints = false
+        errBox.backgroundColor = DiagnosticCSSTheme.red.withAlphaComponent(0.08)
+        errBox.layer.cornerRadius = 13
+        errBox.layer.borderWidth = 1.1
+        errBox.layer.borderColor = DiagnosticCSSTheme.red.withAlphaComponent(0.35).cgColor
+
+        let errLbl = UILabel()
+        errLbl.translatesAutoresizingMaskIntoConstraints = false
+        errLbl.numberOfLines = 0
+        errLbl.font = UIFont.systemFont(ofSize: 13, weight: .bold)
+        errLbl.textColor = DiagnosticCSSTheme.red
+        errLbl.text = "⚠️ Máy chủ hiện tại [\(shortName)] đang gặp sự cố:\n\(failedReason)"
+        errBox.addSubview(errLbl)
+
+        NSLayoutConstraint.activate([
+            errLbl.topAnchor.constraint(equalTo: errBox.topAnchor, constant: 10),
+            errLbl.leadingAnchor.constraint(equalTo: errBox.leadingAnchor, constant: 11),
+            errLbl.trailingAnchor.constraint(equalTo: errBox.trailingAnchor, constant: -11),
+            errLbl.bottomAnchor.constraint(equalTo: errBox.bottomAnchor, constant: -10)
+        ])
+        return errBox
     }
 
     private func makeAnisetteScanHighlightView() -> UIView?
     {
         switch summary
         {
-        case .currentServerHealthy, .currentServerAliveNeedsAppleAuth:
+        case .currentServerHealthy, .skippedNotSignedIn, .skippedNoNetwork:
             return nil
 
-        case .currentFailedScanningAlternatives(let failedName, let failedReason, let statusText, let healthySoFar, _):
-            let sortedHealthy = healthySoFar.sorted { $0.pingMs < $1.pingMs }
+        case .scanningAlternativesLive(let failedName, let failedReason, let progressText, let foundHealthy, _, _):
+            let sortedHealthy = foundHealthy.sorted { $0.pingMs < $1.pingMs }
             self.healthyServersList = sortedHealthy
 
-            let box = UIView()
-            box.translatesAutoresizingMaskIntoConstraints = false
-            box.backgroundColor = DiagnosticCSSTheme.light
-            box.layer.cornerRadius = 15
-            box.layer.borderWidth = 1.1
-            box.layer.borderColor = DiagnosticCSSTheme.innerBorder.cgColor
+            let wrapperStack = UIStackView()
+            wrapperStack.translatesAutoresizingMaskIntoConstraints = false
+            wrapperStack.axis = .vertical
+            wrapperStack.spacing = 10
 
-            let vStack = UIStackView()
-            vStack.translatesAutoresizingMaskIntoConstraints = false
-            vStack.axis = .vertical
-            vStack.spacing = 9
-            box.addSubview(vStack)
+            // Khung trên: Thông báo máy chủ hiện tại đang lỗi ngay lập tức
+            let errBanner = makeFailedCurrentServerBanner(failedName: failedName, failedReason: failedReason)
+            wrapperStack.addArrangedSubview(errBanner)
 
-            // Khung báo lỗi máy chủ hiện tại ngay đầu bảng
-            let shortName = DiagnosticSerialHelper.conciseServerName(failedName)
-            let errBanner = UIView()
-            errBanner.translatesAutoresizingMaskIntoConstraints = false
-            errBanner.backgroundColor = DiagnosticCSSTheme.red.withAlphaComponent(0.09)
-            errBanner.layer.cornerRadius = 11
-            errBanner.layer.borderWidth = 1.0
-            errBanner.layer.borderColor = DiagnosticCSSTheme.red.withAlphaComponent(0.32).cgColor
+            // Khung dưới: Hiện luồng đang dò máy chủ & hiện ngay các máy chủ tốt vừa tìm thấy
+            let scanBox = UIView()
+            scanBox.translatesAutoresizingMaskIntoConstraints = false
+            scanBox.backgroundColor = DiagnosticCSSTheme.light
+            scanBox.layer.cornerRadius = 15
+            scanBox.layer.borderWidth = 1.1
+            scanBox.layer.borderColor = DiagnosticCSSTheme.blue.withAlphaComponent(0.30).cgColor
 
-            let errLbl = UILabel()
-            errLbl.translatesAutoresizingMaskIntoConstraints = false
-            errLbl.numberOfLines = 0
-            errLbl.font = UIFont.systemFont(ofSize: 13, weight: .bold)
-            errLbl.textColor = DiagnosticCSSTheme.red
-            errLbl.text = "⚠️ Máy chủ hiện tại [\(shortName)] đang lỗi:\n\(failedReason)"
-            errBanner.addSubview(errLbl)
-            NSLayoutConstraint.activate([
-                errLbl.topAnchor.constraint(equalTo: errBanner.topAnchor, constant: 9),
-                errLbl.leadingAnchor.constraint(equalTo: errBanner.leadingAnchor, constant: 10),
-                errLbl.trailingAnchor.constraint(equalTo: errBanner.trailingAnchor, constant: -10),
-                errLbl.bottomAnchor.constraint(equalTo: errBanner.bottomAnchor, constant: -9)
-            ])
-            vStack.addArrangedSubview(errBanner)
-
-            // Dòng trạng thái luồng dò trực tiếp (kèm Spinner)
-            let liveRow = UIStackView()
-            liveRow.translatesAutoresizingMaskIntoConstraints = false
-            liveRow.axis = .horizontal
-            liveRow.alignment = .center
-            liveRow.spacing = 8
+            let scanVStack = UIStackView()
+            scanVStack.translatesAutoresizingMaskIntoConstraints = false
+            scanVStack.axis = .vertical
+            scanVStack.spacing = 9
+            scanBox.addSubview(scanVStack)
 
             let spinner = UIActivityIndicatorView(style: .medium)
             spinner.color = DiagnosticCSSTheme.blue
             spinner.startAnimating()
             spinner.setContentHuggingPriority(.required, for: .horizontal)
 
-            let statusLbl = UILabel()
-            statusLbl.numberOfLines = 0
-            statusLbl.font = UIFont.systemFont(ofSize: 12.5, weight: .semibold)
-            statusLbl.textColor = DiagnosticCSSTheme.blue
-            statusLbl.text = statusText
+            let liveStatusLbl = UILabel()
+            liveStatusLbl.numberOfLines = 0
+            liveStatusLbl.font = UIFont.systemFont(ofSize: 13, weight: .bold)
+            liveStatusLbl.textColor = DiagnosticCSSTheme.blue
+            liveStatusLbl.text = progressText
 
-            liveRow.addArrangedSubview(spinner)
-            liveRow.addArrangedSubview(statusLbl)
-            vStack.addArrangedSubview(liveRow)
+            let progressRow = UIStackView(arrangedSubviews: [spinner, liveStatusLbl])
+            progressRow.axis = .horizontal
+            progressRow.alignment = .center
+            progressRow.spacing = 9
+            scanVStack.addArrangedSubview(progressRow)
 
-            // Danh sách các máy chủ tốt xuất hiện trực tiếp ngay khi quét ra
             if !sortedHealthy.isEmpty {
-                let foundHeader = UILabel()
-                foundHeader.numberOfLines = 0
-                foundHeader.font = UIFont.systemFont(ofSize: 13, weight: .heavy)
-                foundHeader.textColor = DiagnosticCSSTheme.pureBlack
-                foundHeader.text = "✅ Máy chủ tốt vừa tìm thấy (\(sortedHealthy.count)) — Nhấn để đổi ngay:"
-                vStack.addArrangedSubview(foundHeader)
+                let foundHeaderLbl = UILabel()
+                foundHeaderLbl.numberOfLines = 0
+                foundHeaderLbl.font = UIFont.systemFont(ofSize: 13, weight: .heavy)
+                foundHeaderLbl.textColor = DiagnosticCSSTheme.green
+                foundHeaderLbl.text = "✅ Đã tìm thấy \(sortedHealthy.count) máy chủ tốt (có thể bấm chọn ngay):"
+                scanVStack.addArrangedSubview(foundHeaderLbl)
 
                 for (idx, srv) in sortedHealthy.enumerated() {
                     let fastTag = (idx == 0) ? " • Ping thấp nhất" : ""
@@ -2653,21 +2335,31 @@ private final class SystemDiagnosticStartupPopupViewController: UIViewController
                     )
                     btn.addTarget(self, action: #selector(handleQuickSwitchServer(_:)), for: .touchUpInside)
                     serverButtons.append(btn)
-                    vStack.addArrangedSubview(btn)
+                    scanVStack.addArrangedSubview(btn)
                 }
             }
 
             NSLayoutConstraint.activate([
-                vStack.topAnchor.constraint(equalTo: box.topAnchor, constant: 12),
-                vStack.leadingAnchor.constraint(equalTo: box.leadingAnchor, constant: 12),
-                vStack.trailingAnchor.constraint(equalTo: box.trailingAnchor, constant: -12),
-                vStack.bottomAnchor.constraint(equalTo: box.bottomAnchor, constant: -12)
+                scanVStack.topAnchor.constraint(equalTo: scanBox.topAnchor, constant: 12),
+                scanVStack.leadingAnchor.constraint(equalTo: scanBox.leadingAnchor, constant: 12),
+                scanVStack.trailingAnchor.constraint(equalTo: scanBox.trailingAnchor, constant: -12),
+                scanVStack.bottomAnchor.constraint(equalTo: scanBox.bottomAnchor, constant: -12)
             ])
-            return box
 
-        case .currentFailedFoundAlternatives(let failedName, _, let healthyList, let scannedCount):
+            wrapperStack.addArrangedSubview(scanBox)
+            return wrapperStack
+
+        case .currentFailedFoundAlternatives(let failedName, let failedReason, let healthyList, let scannedCount):
             let sortedHealthy = healthyList.sorted { $0.pingMs < $1.pingMs }
             self.healthyServersList = sortedHealthy
+
+            let wrapperStack = UIStackView()
+            wrapperStack.translatesAutoresizingMaskIntoConstraints = false
+            wrapperStack.axis = .vertical
+            wrapperStack.spacing = 10
+
+            let errBanner = makeFailedCurrentServerBanner(failedName: failedName, failedReason: failedReason)
+            wrapperStack.addArrangedSubview(errBanner)
 
             let box = UIView()
             box.translatesAutoresizingMaskIntoConstraints = false
@@ -2682,12 +2374,11 @@ private final class SystemDiagnosticStartupPopupViewController: UIViewController
             vStack.spacing = 9
             box.addSubview(vStack)
 
-            let shortName = DiagnosticSerialHelper.conciseServerName(failedName)
             let titleLbl = UILabel()
             titleLbl.numberOfLines = 0
             titleLbl.font = UIFont.systemFont(ofSize: 13.5, weight: .bold)
             titleLbl.textColor = DiagnosticCSSTheme.pureBlack
-            titleLbl.text = "Máy chủ \(shortName) đang lỗi . Đã quét \(scannedCount) máy chủ khác - Có \(sortedHealthy.count) máy chủ tốt:"
+            titleLbl.text = "✅ Đã dò xong \(scannedCount) máy chủ khác — Có \(sortedHealthy.count) máy chủ tốt:"
             vStack.addArrangedSubview(titleLbl)
 
             for (idx, srv) in sortedHealthy.enumerated() {
@@ -2710,7 +2401,8 @@ private final class SystemDiagnosticStartupPopupViewController: UIViewController
                 vStack.trailingAnchor.constraint(equalTo: box.trailingAnchor, constant: -12),
                 vStack.bottomAnchor.constraint(equalTo: box.bottomAnchor, constant: -12)
             ])
-            return box
+            wrapperStack.addArrangedSubview(box)
+            return wrapperStack
 
         case .allServersFailed(let failedName, let totalCount, let lastDetail):
             let shortName = DiagnosticSerialHelper.conciseServerName(failedName)
@@ -2734,30 +2426,6 @@ private final class SystemDiagnosticStartupPopupViewController: UIViewController
                 lbl.leadingAnchor.constraint(equalTo: box.leadingAnchor, constant: 12),
                 lbl.trailingAnchor.constraint(equalTo: box.trailingAnchor, constant: -12),
                 lbl.bottomAnchor.constraint(equalTo: box.bottomAnchor, constant: -12)
-            ])
-            return box
-
-        case .networkOffline(let detail):
-            let box = UIView()
-            box.translatesAutoresizingMaskIntoConstraints = false
-            box.backgroundColor = DiagnosticCSSTheme.orange.withAlphaComponent(0.10)
-            box.layer.cornerRadius = 14
-            box.layer.borderWidth = 1.1
-            box.layer.borderColor = DiagnosticCSSTheme.orange.withAlphaComponent(0.4).cgColor
-
-            let lbl = UILabel()
-            lbl.translatesAutoresizingMaskIntoConstraints = false
-            lbl.numberOfLines = 0
-            lbl.font = UIFont.systemFont(ofSize: 13, weight: .bold)
-            lbl.textColor = DiagnosticCSSTheme.pureBlack
-            lbl.text = "✈️ Thiết bị đang mất kết nối mạng hoặc bật Chế độ máy bay (\(detail)). Hãy kết nối Wi-Fi / 4G rồi thử lại nhé!"
-            box.addSubview(lbl)
-
-            NSLayoutConstraint.activate([
-                lbl.topAnchor.constraint(equalTo: box.topAnchor, constant: 11),
-                lbl.leadingAnchor.constraint(equalTo: box.leadingAnchor, constant: 12),
-                lbl.trailingAnchor.constraint(equalTo: box.trailingAnchor, constant: -12),
-                lbl.bottomAnchor.constraint(equalTo: box.bottomAnchor, constant: -11)
             ])
             return box
 
@@ -2790,7 +2458,8 @@ private final class SystemDiagnosticStartupPopupViewController: UIViewController
 
     private func applyServerSwitchAndDismiss(chosen: VerifiedAnisetteServerInfo, tappedButton: UIButton?)
     {
-        didUserPickServer = true
+        guard !didSelectServerAndClosing else { return }
+        didSelectServerAndClosing = true
 
         #if !os(tvOS)
         let generator = UINotificationFeedbackGenerator()
@@ -2832,7 +2501,7 @@ private final class SystemDiagnosticStartupPopupViewController: UIViewController
 
     @objc private func handleDismissTapped()
     {
-        onDismissPopup()
+        onDismissCancelScan()
         self.dismiss(animated: true)
     }
 
@@ -2899,9 +2568,6 @@ final class SystemDiagnosticViewController: UIViewController
 
     private let quickServersWrapper = UIView()
     private let quickServersSummaryLabel = UILabel()
-    private let quickServersLiveStatusRow = UIStackView()
-    private let quickServersLiveSpinner = UIActivityIndicatorView(style: .medium)
-    private let quickServersLiveStatusLabel = UILabel()
     private let quickServersStack = UIStackView()
     private var displayedHealthyServers: [VerifiedAnisetteServerInfo] = []
 
@@ -3245,7 +2911,7 @@ final class SystemDiagnosticViewController: UIViewController
         quickServersWrapper.isHidden = true
 
         let header = makeSectionHeader(
-            title: "LUỒNG DÒ & ĐỔI NHANH MÁY CHỦ ANISETTE TỐT",
+            title: "ĐỔI NHANH SANG MÁY CHỦ ANISETTE TỐT",
             icon: "bolt.horizontal.circle.fill",
             accentColor: DiagnosticCSSTheme.blue
         )
@@ -3266,27 +2932,11 @@ final class SystemDiagnosticViewController: UIViewController
         quickServersSummaryLabel.textColor = DiagnosticCSSTheme.pureBlack
         quickServersSummaryLabel.numberOfLines = 0
 
-        quickServersLiveSpinner.color = DiagnosticCSSTheme.blue
-        quickServersLiveSpinner.hidesWhenStopped = true
-        quickServersLiveSpinner.setContentHuggingPriority(.required, for: .horizontal)
-
-        quickServersLiveStatusLabel.font = UIFont.systemFont(ofSize: 12.5, weight: .semibold)
-        quickServersLiveStatusLabel.textColor = DiagnosticCSSTheme.blue
-        quickServersLiveStatusLabel.numberOfLines = 0
-
-        quickServersLiveStatusRow.translatesAutoresizingMaskIntoConstraints = false
-        quickServersLiveStatusRow.axis = .horizontal
-        quickServersLiveStatusRow.alignment = .center
-        quickServersLiveStatusRow.spacing = 8
-        quickServersLiveStatusRow.addArrangedSubview(quickServersLiveSpinner)
-        quickServersLiveStatusRow.addArrangedSubview(quickServersLiveStatusLabel)
-        quickServersLiveStatusRow.isHidden = true
-
         quickServersStack.translatesAutoresizingMaskIntoConstraints = false
         quickServersStack.axis = .vertical
         quickServersStack.spacing = 9
 
-        let innerVStack = UIStackView(arrangedSubviews: [quickServersSummaryLabel, quickServersLiveStatusRow, quickServersStack])
+        let innerVStack = UIStackView(arrangedSubviews: [quickServersSummaryLabel, quickServersStack])
         innerVStack.translatesAutoresizingMaskIntoConstraints = false
         innerVStack.axis = .vertical
         innerVStack.spacing = 10
@@ -3321,67 +2971,42 @@ final class SystemDiagnosticViewController: UIViewController
         }
         displayedHealthyServers = []
 
-        guard let summary else {
-            quickServersLiveSpinner.stopAnimating()
-            quickServersLiveStatusRow.isHidden = true
+        let resolvedData: (failedLabel: String, healthyServers: [VerifiedAnisetteServerInfo], scannedCount: Int)? = {
+            guard let summary else { return nil }
+            switch summary {
+            case .currentFailedFoundAlternatives(let failedLabel, _, let healthyServers, let scannedCount):
+                return (failedLabel, healthyServers, scannedCount)
+            case .scanningAlternativesLive(let failedLabel, _, _, let foundHealthy, let completed, _):
+                return (failedLabel, foundHealthy, completed)
+            default:
+                return nil
+            }
+        }()
+
+        guard let data = resolvedData, !data.healthyServers.isEmpty else {
             quickServersWrapper.isHidden = true
             return
         }
 
-        switch summary {
-        case .currentFailedScanningAlternatives(let failedLabel, let failedReason, let statusText, let healthySoFar, _):
-            let shortFailed = DiagnosticSerialHelper.conciseServerName(failedLabel)
-            quickServersSummaryLabel.text = "⚠️ Máy chủ \(shortFailed) đang lỗi (\(failedReason))."
-            quickServersLiveStatusRow.isHidden = false
-            quickServersLiveSpinner.startAnimating()
-            quickServersLiveStatusLabel.text = statusText
+        let sortedServers = data.healthyServers.sorted { $0.pingMs < $1.pingMs }
+        displayedHealthyServers = sortedServers
 
-            let sortedServers = healthySoFar.sorted { $0.pingMs < $1.pingMs }
-            displayedHealthyServers = sortedServers
+        let shortFailed = DiagnosticSerialHelper.conciseServerName(data.failedLabel)
+        quickServersSummaryLabel.text = "Máy chủ \(shortFailed) đang lỗi . Đã quét \(data.scannedCount) máy chủ khác - Có \(sortedServers.count) máy chủ tốt:"
 
-            for (idx, srv) in sortedServers.enumerated() {
-                let bestBadge = (idx == 0) ? " • Ping thấp nhất" : ""
-                let btn = makeHealthyServerActionButton(
-                    index: idx,
-                    server: srv,
-                    prefixTitle: "⚡ Đổi ngay sang",
-                    badgeSuffix: bestBadge,
-                    cornerRadius: 12
-                )
-                btn.addTarget(self, action: #selector(handleSelectHealthyServer(_:)), for: .touchUpInside)
-                quickServersStack.addArrangedSubview(btn)
-            }
-            quickServersWrapper.isHidden = false
-
-        case .currentFailedFoundAlternatives(let failedLabel, _, let healthyServers, let scannedCount) where !healthyServers.isEmpty:
-            quickServersLiveSpinner.stopAnimating()
-            quickServersLiveStatusRow.isHidden = true
-
-            let sortedServers = healthyServers.sorted { $0.pingMs < $1.pingMs }
-            displayedHealthyServers = sortedServers
-
-            let shortFailed = DiagnosticSerialHelper.conciseServerName(failedLabel)
-            quickServersSummaryLabel.text = "Máy chủ \(shortFailed) đang lỗi . Đã quét \(scannedCount) máy chủ khác - Có \(sortedServers.count) máy chủ tốt:"
-
-            for (idx, srv) in sortedServers.enumerated() {
-                let bestBadge = (idx == 0) ? " • Ping thấp nhất" : ""
-                let btn = makeHealthyServerActionButton(
-                    index: idx,
-                    server: srv,
-                    prefixTitle: "⚡ Đổi sang",
-                    badgeSuffix: bestBadge,
-                    cornerRadius: 12
-                )
-                btn.addTarget(self, action: #selector(handleSelectHealthyServer(_:)), for: .touchUpInside)
-                quickServersStack.addArrangedSubview(btn)
-            }
-            quickServersWrapper.isHidden = false
-
-        default:
-            quickServersLiveSpinner.stopAnimating()
-            quickServersLiveStatusRow.isHidden = true
-            quickServersWrapper.isHidden = true
+        for (idx, srv) in sortedServers.enumerated() {
+            let bestBadge = (idx == 0) ? " • Ping thấp nhất" : ""
+            let btn = makeHealthyServerActionButton(
+                index: idx,
+                server: srv,
+                prefixTitle: "⚡ Đổi sang",
+                badgeSuffix: bestBadge,
+                cornerRadius: 12
+            )
+            btn.addTarget(self, action: #selector(handleSelectHealthyServer(_:)), for: .touchUpInside)
+            quickServersStack.addArrangedSubview(btn)
         }
+        quickServersWrapper.isHidden = false
     }
 
     @objc private func handleSelectHealthyServer(_ sender: UIButton)
@@ -3402,8 +3027,6 @@ final class SystemDiagnosticViewController: UIViewController
             totalMs: chosen.totalMs
         )
         updateStep(2, state: .success("Đã đổi sang máy chủ TỐT [\(chosen.name)] (\(chosen.pingMs)ms • Đã xin thử thành công ID '\(chosen.testedAppName)')."))
-        quickServersLiveSpinner.stopAnimating()
-        quickServersLiveStatusRow.isHidden = true
         quickServersWrapper.isHidden = true
     }
 
@@ -3668,15 +3291,25 @@ final class SystemDiagnosticViewController: UIViewController
 
     private func updateNetworkBadge()
     {
-        let hasWifi = minimuxer.network.isWifiSatisfied
-        if hasWifi {
-            networkPillView.isHidden = false
-            networkBadgeLabel.text = "🛜 Mạng hiện tại: Wi-Fi (Kiểm tra trực tiếp không cần tắt 4G)"
-            networkPillView.backgroundColor = DiagnosticCSSTheme.green.withAlphaComponent(0.28)
-        } else {
-            networkPillView.isHidden = false
-            networkBadgeLabel.text = "📶 Mạng hiện tại: Dữ liệu di động (4G/5G)"
-            networkPillView.backgroundColor = UIColor.white.withAlphaComponent(0.18)
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            let hasInternet = await DiagnosticNetworkProbe.hasActiveInternetConnection()
+            if !hasInternet {
+                self.networkPillView.isHidden = false
+                self.networkBadgeLabel.text = "✈️ Mạng hiện tại: Mất mạng / Chế độ máy bay"
+                self.networkPillView.backgroundColor = DiagnosticCSSTheme.red.withAlphaComponent(0.32)
+                return
+            }
+            let hasWifi = minimuxer.network.isWifiSatisfied
+            if hasWifi {
+                self.networkPillView.isHidden = false
+                self.networkBadgeLabel.text = "🛜 Mạng hiện tại: Wi-Fi (Kiểm tra trực tiếp không cần tắt 4G)"
+                self.networkPillView.backgroundColor = DiagnosticCSSTheme.green.withAlphaComponent(0.28)
+            } else {
+                self.networkPillView.isHidden = false
+                self.networkBadgeLabel.text = "📶 Mạng hiện tại: Dữ liệu di động (4G/5G)"
+                self.networkPillView.backgroundColor = UIColor.white.withAlphaComponent(0.18)
+            }
         }
     }
 
@@ -3771,8 +3404,6 @@ final class SystemDiagnosticViewController: UIViewController
             stepCards[i].titleLabel.text = stepSpecs[i].title
             updateStep(i, state: .idle)
         }
-        quickServersLiveSpinner.stopAnimating()
-        quickServersLiveStatusRow.isHidden = true
         quickServersWrapper.isHidden = true
         remediationSectionWrapper.isHidden = true
         remediationTextLabel.text = nil
@@ -3838,9 +3469,6 @@ final class SystemDiagnosticViewController: UIViewController
                 },
                 onStep5CountUpdate: { [weak self] appCount in
                     self?.stepCards[4].titleLabel.text = "5. App đang cài (\(appCount) ứng dụng)"
-                },
-                onLiveAnisetteScanUpdate: { [weak self] liveAnisetteSummary in
-                    self?.renderQuickServersBox(from: liveAnisetteSummary)
                 }
             )
 

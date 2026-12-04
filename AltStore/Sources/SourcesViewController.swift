@@ -1740,14 +1740,14 @@ private final class GuideTopicRowCell: UITableViewCell {
         subtitleLabel.text = article.previewSubtitle
 
         if isTopPriority {
-            priorityTagLabel.text = " ★ Mới "
+            priorityTagLabel.text = " ★ Mới"
             priorityTagLabel.isHidden = false
         } else {
             priorityTagLabel.isHidden = true
         }
 
         let steps = article.stepCount
-        stepsTagLabel.text = steps > 0 ? "  • \(steps) mục  " : "  • Chi tiết  "
+        stepsTagLabel.text = steps > 0 ? "  • \(steps) mục " : "  • Chi tiết  "
 
         let imgs = article.imageCount
         let vids = article.videoCount

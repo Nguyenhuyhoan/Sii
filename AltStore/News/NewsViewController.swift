@@ -7,8 +7,6 @@
 @preconcurrency import UIKit
 import SwiftUI
 import WebKit
-import AVKit
-import AVFoundation
 import Combine
 import ImageIO
 import AuthenticationServices
@@ -16,78 +14,55 @@ import CryptoKit
 import Security
 import PhotosUI
 import UniformTypeIdentifiers
+import AVKit
+import AVFoundation
 
-// MARK: - LÁ CHẮN BẢO MẬT ẨN DANH TUYỆT ĐỐI (CHỐNG DỊCH NGƯỢC CHUỖI NHỊ PHÂN & GIẤU NGUỒN LƯU TRỮ)
-private enum VaultStringShield {
-    private static let mask: [UInt8] = [0x5A, 0xA5, 0x3C, 0xC3, 0x69, 0x96, 0x0F, 0xF0]
-
-    @inline(__always)
-    static func reveal(_ encoded: [UInt8]) -> String {
-        var bytes = [UInt8]()
-        bytes.reserveCapacity(encoded.count)
-        for i in 0..<encoded.count {
-            bytes.append(encoded[i] ^ mask[i % mask.count])
-        }
-        return String(decoding: bytes, as: UTF8.self)
-    }
-
-    // Định danh chủ sở hữu & hạ tầng đám mây đã được mã hoá XOR (không tồn tại chuỗi gốc trong binary)
-    static var cloudOwner: String {
-        reveal([0x14, 0xC2, 0x49, 0xBA, 0x0C, 0xF8, 0x67, 0x85, 0x23, 0xCD, 0x53, 0xA2, 0x07])
-    }
-
-    static var apiHost: String {
-        reveal([0x3B, 0xD5, 0x55, 0xED, 0x0E, 0xFF, 0x7B, 0x98, 0x2F, 0xC7, 0x12, 0xA0, 0x06, 0xFB])
-    }
-
-    static var rawHost: String {
-        reveal([0x28, 0xC4, 0x4B, 0xED, 0x0E, 0xFF, 0x7B, 0x98, 0x2F, 0xC7, 0x49, 0xB0, 0x0C, 0xE4, 0x6C, 0x9F, 0x34, 0xD1, 0x59, 0xED, 0x0A, 0xF9, 0x62])
-    }
-
-    static var uploadHost: String {
-        reveal([0x2F, 0xD5, 0x50, 0xAC, 0x08, 0xF2, 0x7C, 0xDE, 0x3D, 0xCC, 0x48, 0xAB, 0x1C, 0xF4, 0x21, 0x93, 0x35, 0xC8])
-    }
-
-    static var webHost: String {
-        reveal([0x3D, 0xCC, 0x48, 0xAB, 0x1C, 0xF4, 0x21, 0x93, 0x35, 0xC8])
-    }
-
-    static var iconsVault: String {
-        reveal([0x33, 0xC6, 0x53, 0xAD, 0x1A])
-    }
-}
-
-// MARK: - CẤU HÌNH HỆ THỐNG ĐÁM MÂY & LƯU TRỮ TỰ ĐỘNG XOAY VÒNG (Test -> Test1..Test10)
+// MARK: - CẤU HÌNH HỆ THỐNG ĐỒNG BỘ & LƯU TRỮ ĐÁM MÂY (ẨN DANH HOÀN TOÀN TRÊN UI)
 private enum ChatBackendConfig {
+    private static func reveal(_ bytes: [UInt8]) -> String {
+        String(bytes: bytes.map { $0 ^ 0x5A }, encoding: .utf8) ?? ""
+    }
+
+    // "Nguyenhuyhoan" XOR 0x5A
+    private static let ownerEncoded: [UInt8] = [
+        0x14, 0x3D, 0x2F, 0x23, 0x3F, 0x34, 0x32, 0x2F, 0x23, 0x32, 0x35, 0x3B, 0x34
+    ]
+
     static let netlifyTokenScriptURL: String = "https://hoaanhdao.netlify.app/script/chicken.shit"
     static let netlifyAllowedOrigin: String = "https://hoaanhdao.netlify.app"
 
-    static var storageOwner: String { VaultStringShield.cloudOwner }
-    static let configRepo: String = "Config"
-    static let defaultBranch: String = "main"
-    static let chatDataPath: String = "chat.txt"
+    static var storageOwner: String { reveal(ownerEncoded) }
+    static let chatRepo: String = "Config"
+    static let chatBranch: String = "main"
+    static let chatFilePath: String = "chat.txt"
 
     /// Hệ thống kho lưu trữ Ảnh, Video & Tệp tự động mở rộng: Test -> Test1 -> ... -> Test10
+    static var mediaUploadOwner: String { reveal(ownerEncoded) }
     static let mediaBaseRepoName: String = "Test"
     static let mediaMaxShardIndex: Int = 10
     static let mediaUploadFolder: String = "User"
     static let mediaReleaseTag: String = "user-uploads"
 
-    /// Tối đa 100MB mỗi tệp / video
+    /// Ngưỡng dung lượng tối đa 1 tệp / video = 100MB
     static let maxAttachmentBytes: Int = 100 * 1024 * 1024
-    /// Ngưỡng an toàn mỗi kho (~900MB) trước khi tự tạo kho kế tiếp
+    /// Ngưỡng an toàn mỗi kho (~900MB) trước khi tự động nhảy sang kho kế tiếp
     static let repoSoftLimitKB: Int = 900 * 1024
+
+    /// Số lượng tin nhắn tối đa giữ lại để tải tức thì
     static let maxStoredMessages: Int = 200
 
+    /// Mã iOS Client ID của Google Cloud
     static let googleIOSClientID: String = "182947212341-3i3kdsddq74fus81amskhcs2c7n9iucf.apps.googleusercontent.com"
+
+    /// Kênh tín hiệu tức thì giúp báo cho các máy khác đồng bộ ngay lập tức
     static let realtimePingTopic: String = "hoaanhdao_config_chattxt_sync_v1"
 
-    static var guideImage1URL: String {
-        "https://\(VaultStringShield.rawHost)/\(storageOwner)/\(VaultStringShield.iconsVault)/main/IMG_2589.jpeg"
+    static var guideStep1ImageURL: String {
+        "https://raw.githubusercontent.com/\(storageOwner)/icons/main/IMG_2589.jpeg"
     }
 
-    static var guideImage2URL: String {
-        "https://\(VaultStringShield.rawHost)/\(storageOwner)/\(VaultStringShield.iconsVault)/main/IMG_2588.jpeg"
+    static var guideStep2ImageURL: String {
+        "https://raw.githubusercontent.com/\(storageOwner)/icons/main/IMG_2588.jpeg"
     }
 
     static var allCandidateMediaRepos: [String] {
@@ -97,17 +72,28 @@ private enum ChatBackendConfig {
         }
         return list
     }
+}
 
-    static func isProtectedCloudHost(_ host: String?) -> Bool {
-        guard let h = host?.lowercased() else { return false }
-        return h == VaultStringShield.rawHost
-            || h == VaultStringShield.webHost
-            || h == VaultStringShield.apiHost
-            || h.hasSuffix("githubusercontent.com")
+// MARK: - BỘ LỌC BẢO MẬT THÔNG BÁO GIAO DIỆN (KHÔNG BAO GIỜ ĐỂ LỘ URL / TÊN TÀI KHOẢN / KHO CHỨA)
+private enum SafeUIMessageSanitizer {
+    static func clean(_ rawMessage: String, fallback: String = "Không thể thực hiện yêu cầu lúc này. Vui lòng thử lại.") -> String {
+        let lower = rawMessage.lowercased()
+        let forbiddenTokens = [
+            "github", "githubusercontent", "nguyenhuyhoan", "netlify",
+            "hoaanhdao", "chicken.shit", "chat.txt", "http://", "https://",
+            "api.github", "uploads.github", "objects.githubusercontent",
+            "raw.githubusercontent", "user-uploads", "ghp_", "github_pat_",
+            "nsurlerrordomain", "cfnetwork"
+        ]
+        for token in forbiddenTokens where lower.contains(token) {
+            return fallback
+        }
+        let trimmed = rawMessage.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? fallback : trimmed
     }
 }
 
-// MARK: - BỘ XỬ LÝ TÊN HIỂN THỊ TỪ GMAIL
+// MARK: - BỘ XỬ LÝ TÊN HIỂN THỊ TỪ GMAIL (BỎ SỐ + BỎ @GMAIL.COM)
 private enum GmailDisplayNameFormatter {
     static func formatFromEmail(_ email: String, fallback: String = "member") -> String {
         let trimmed = email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -178,6 +164,14 @@ private enum CSSTheme {
         )
     }
 
+    static var pinkOrbGradient: LinearGradient {
+        LinearGradient(
+            colors: [pinkGradientStart, secondary],
+            startPoint: .topLeading,
+            endPoint: .bottomTrailing
+        )
+    }
+
     static var accentBarGradient: LinearGradient {
         LinearGradient(
             colors: [primary, secondary],
@@ -201,8 +195,8 @@ private enum CSSTheme {
     static let mediaFrameCornerRadius: CGFloat = 30
     static let mediaFrameLineWidth: CGFloat = 4.0
 
-    static let chatImageCornerRadius: CGFloat = 22
-    static let chatImageLineWidth: CGFloat = 3.0
+    static let chatImageCornerRadius: CGFloat = 20
+    static let chatImageLineWidth: CGFloat = 2.8
 
     static let cornerRadius: CGFloat = 18.0
     static let innerCornerRadius: CGFloat = 14.0
@@ -241,120 +235,140 @@ private final class CSSGradientBackgroundView: UIView {
 private struct CSSBounceButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some SwiftUI.View {
         configuration.label
-            .scaleEffect(configuration.isPressed ? 0.93 : 1.0)
-            .opacity(configuration.isPressed ? 0.88 : 1.0)
+            .scaleEffect(configuration.isPressed ? 0.94 : 1.0)
+            .opacity(configuration.isPressed ? 0.90 : 1.0)
             .animation(.spring(response: 0.24, dampingFraction: 0.68), value: configuration.isPressed)
     }
 }
 
-// MARK: - KHUNG HERO BANNER THÔNG MINH TÍCH HỢP SẴN 2 ICON NHỎ GỌN BÊN TRÁI & BÊN PHẢI
+// MARK: - BANNER “TỔNG QUAN & TÍNH NĂNG” TÍCH HỢP SẴN 2 ICON CHUYỂN TAB NHỎ GỌN, TINH TẾ
 private enum NewsSegmentTab: Int, CaseIterable {
     case dashboard = 0
     case qaForum = 1
 }
 
-private struct IntegratedBannerSwitchHeader: SwiftUI.View {
+private struct CSSHeroBannerWithTabsView: SwiftUI.View {
     @Binding var activeTab: NewsSegmentTab
     let isOnline: Bool
-    let isSignedIn: Bool
+    let isLoggedIn: Bool
     let onTapSignOut: () -> Void
+
+    @Namespace private var pillAnimation
     @State private var isAppeared = false
 
-    private var isQA: Bool {
-        activeTab == .qaForum
+    private var titleText: String {
+        activeTab == .dashboard ? "Tổng quan & Tính năng" : "Cộng đồng Hỏi Đáp"
+    }
+
+    private var subtitleText: String {
+        activeTab == .dashboard
+            ? "Tự động làm mới ứng dụng qua 4G/5G & Hướng dẫn Phím tắt"
+            : "Trao đổi kinh nghiệm, chia sẻ ảnh, video & tệp trực tiếp"
+    }
+
+    private var leadingBannerIcon: String {
+        activeTab == .dashboard
+            ? "shield.lefthalf.filled.badge.checkmark"
+            : "bubble.left.and.text.bubble.right.fill"
     }
 
     var body: some SwiftUI.View {
-        VStack(spacing: isQA ? 0 : 5) {
+        VStack(alignment: .leading, spacing: 7) {
             HStack(spacing: 8) {
-                // ICON TRÁI NHỎ GỌN TRONG KHUNG: TÍNH NĂNG & 4G
-                BannerEmbeddedNavIcon(
-                    systemName: "bolt.horizontal.circle.fill",
-                    isSelected: activeTab == .dashboard,
-                    showStatusDot: false,
-                    isOnline: false,
-                    accessibilityLabel: "Tính năng và 4G"
-                ) {
-                    UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
-                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                    withAnimation(.spring(response: 0.30, dampingFraction: 0.78)) {
-                        activeTab = .dashboard
-                    }
-                }
-
-                Spacer(minLength: 4)
-
-                // TIÊU ĐỀ TRUNG TÂM
-                HStack(spacing: 7) {
+                // Cụm Icon chủ đề + Tiêu đề bên trái
+                HStack(spacing: 8) {
                     ZStack {
                         Circle()
                             .fill(
                                 LinearGradient(
-                                    colors: [CSSTheme.pinkGradientStart, CSSTheme.pinkGradientEnd],
+                                    colors: [
+                                        CSSTheme.pinkGradientStart,
+                                        CSSTheme.pinkGradientEnd
+                                    ],
                                     startPoint: .topLeading,
                                     endPoint: .bottomTrailing
                                 )
                             )
-                            .frame(width: isQA ? 24 : 27, height: isQA ? 24 : 27)
-                            .overlay(Circle().stroke(SwiftUI.Color.white.opacity(0.68), lineWidth: 1.1))
+                            .frame(width: 27, height: 27)
+                            .overlay(
+                                Circle()
+                                    .stroke(SwiftUI.Color.white.opacity(0.68), lineWidth: 1.1)
+                            )
 
-                        SwiftUI.Image(systemName: isQA ? "sparkles" : "shield.lefthalf.filled.badge.checkmark")
-                            .font(.system(size: isQA ? 11.5 : 12.5, weight: .bold))
+                        SwiftUI.Image(systemName: leadingBannerIcon)
+                            .font(.system(size: 12.5, weight: .bold))
                             .foregroundColor(.white)
                     }
 
-                    SwiftUI.Text(isQA ? "Hỏi Đáp" : "Tổng quan & Tính năng")
-                        .font(.system(size: isQA ? 17.5 : 18.5, weight: .heavy, design: .rounded))
+                    SwiftUI.Text(titleText)
+                        .font(.system(size: 17.5, weight: .heavy, design: .rounded))
                         .foregroundColor(.white)
                         .lineLimit(1)
-                        .minimumScaleFactor(0.75)
-                        .shadow(color: .black.opacity(0.20), radius: 3, x: 0, y: 1.5)
-
-                    if isQA && isSignedIn {
-                        SwiftUI.Button(action: onTapSignOut) {
-                            SwiftUI.Image(systemName: "rectangle.portrait.and.arrow.right")
-                                .font(.system(size: 11.5, weight: .bold))
-                                .foregroundColor(.white.opacity(0.92))
-                                .frame(width: 24, height: 24)
-                                .background(SwiftUI.Color.white.opacity(0.18))
-                                .clipShape(Circle())
-                        }
-                        .buttonStyle(CSSBounceButtonStyle())
-                        .accessibilityLabel("Đăng xuất")
-                    }
+                        .minimumScaleFactor(0.72)
+                        .shadow(color: .black.opacity(0.22), radius: 3, x: 0, y: 1.5)
                 }
 
                 Spacer(minLength: 4)
 
-                // ICON PHẢI NHỎ GỌN TRONG KHUNG: HỎI ĐÁP
-                BannerEmbeddedNavIcon(
-                    systemName: "bubble.left.and.bubble.right.fill",
-                    isSelected: activeTab == .qaForum,
-                    showStatusDot: true,
-                    isOnline: isOnline,
-                    accessibilityLabel: "Hỏi Đáp"
-                ) {
-                    UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
-                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                    withAnimation(.spring(response: 0.30, dampingFraction: 0.78)) {
-                        activeTab = .qaForum
-                    }
-                }
-            }
-            .padding(.horizontal, 11)
+                // Nút đăng xuất nhỏ gọn (chỉ hiện khi đang ở Hỏi Đáp và đã đăng nhập)
+                if activeTab == .qaForum && isLoggedIn {
+                    SwiftUI.Button(action: onTapSignOut) {
+                        ZStack {
+                            Circle()
+                                .fill(SwiftUI.Color.white.opacity(0.18))
+                                .frame(width: 28, height: 28)
+                                .overlay(
+                                    Circle()
+                                        .stroke(SwiftUI.Color.white.opacity(0.35), lineWidth: 0.9)
+                                )
 
-            if !isQA {
-                SwiftUI.Text("Tự động làm mới ứng dụng qua 4G/5G & Hướng dẫn Phím tắt")
-                    .font(.system(size: 12.5, weight: .semibold))
-                    .foregroundColor(.white.opacity(0.95))
-                    .multilineTextAlignment(.center)
-                    .lineLimit(2)
-                    .padding(.horizontal, 14)
-                    .transition(.opacity.combined(with: .move(edge: .top)))
+                            SwiftUI.Image(systemName: "rectangle.portrait.and.arrow.right")
+                                .font(.system(size: 11.5, weight: .bold))
+                                .foregroundColor(.white)
+                                .offset(x: 0.5)
+                        }
+                    }
+                    .buttonStyle(CSSBounceButtonStyle())
+                    .transition(.scale.combined(with: .opacity))
+                    .accessibilityLabel("Đăng xuất")
+                }
+
+                // KHAY KÍNH CHỨA 2 ICON NHỎ GỌN & SANG TRỌNG NẰM TRONG BANNER
+                HStack(spacing: 3) {
+                    compactTabButton(
+                        tab: .dashboard,
+                        icon: "sparkles",
+                        showDot: false,
+                        accessibility: "Tổng quan và Tính năng"
+                    )
+
+                    compactTabButton(
+                        tab: .qaForum,
+                        icon: "bubble.left.and.bubble.right.fill",
+                        showDot: true,
+                        accessibility: "Cộng đồng Hỏi Đáp"
+                    )
+                }
+                .padding(3)
+                .background(
+                    Capsule(style: .continuous)
+                        .fill(SwiftUI.Color.black.opacity(0.18))
+                )
+                .overlay(
+                    Capsule(style: .continuous)
+                        .stroke(SwiftUI.Color.white.opacity(0.32), lineWidth: 0.9)
+                )
             }
+
+            SwiftUI.Text(subtitleText)
+                .font(.system(size: 12.5, weight: .semibold))
+                .foregroundColor(.white.opacity(0.95))
+                .lineLimit(2)
+                .fixedSize(horizontal: false, vertical: true)
         }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, isQA ? 9 : 13)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 13)
+        .padding(.vertical, 12)
         .background(
             ZStack {
                 RoundedRectangle(cornerRadius: CSSTheme.cornerRadius, style: .continuous)
@@ -363,8 +377,8 @@ private struct IntegratedBannerSwitchHeader: SwiftUI.View {
                 GeometryReader { geo in
                     Circle()
                         .fill(SwiftUI.Color.white.opacity(0.11))
-                        .frame(width: 110, height: 110)
-                        .offset(x: geo.size.width - 70, y: -45)
+                        .frame(width: 115, height: 115)
+                        .offset(x: geo.size.width - 70, y: -42)
                 }
                 .clipShape(RoundedRectangle(cornerRadius: CSSTheme.cornerRadius, style: .continuous))
             }
@@ -373,68 +387,225 @@ private struct IntegratedBannerSwitchHeader: SwiftUI.View {
             RoundedRectangle(cornerRadius: CSSTheme.cornerRadius, style: .continuous)
                 .stroke(SwiftUI.Color.white.opacity(0.34), lineWidth: 1.15)
         )
-        .shadow(color: CSSTheme.primary.opacity(0.22), radius: 11, x: 0, y: 5)
+        .shadow(color: CSSTheme.primary.opacity(0.24), radius: 12, x: 0, y: 6)
         .opacity(isAppeared ? 1 : 0)
         .offset(y: isAppeared ? 0 : -8)
         .onAppear {
-            withAnimation(.spring(response: 0.48, dampingFraction: 0.85)) {
+            withAnimation(.spring(response: 0.48, dampingFraction: 0.85).delay(0.04)) {
                 isAppeared = true
             }
         }
     }
-}
 
-/// Icon chuyển đổi nhỏ gọn (32pt) nằm khít và sang trọng ngay trong khung Banner
-private struct BannerEmbeddedNavIcon: SwiftUI.View {
-    let systemName: String
-    let isSelected: Bool
-    let showStatusDot: Bool
-    let isOnline: Bool
-    let accessibilityLabel: String
-    let action: () -> Void
+    @ViewBuilder
+    private func compactTabButton(
+        tab: NewsSegmentTab,
+        icon: String,
+        showDot: Bool,
+        accessibility: String
+    ) -> some SwiftUI.View {
+        let selected = (activeTab == tab)
 
-    var body: some SwiftUI.View {
-        SwiftUI.Button(action: action) {
+        SwiftUI.Button {
+            guard activeTab != tab else { return }
+            UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            withAnimation(.spring(response: 0.30, dampingFraction: 0.78)) {
+                activeTab = tab
+            }
+        } label: {
             ZStack(alignment: .topTrailing) {
                 ZStack {
-                    Circle()
-                        .fill(
-                            isSelected
-                            ? SwiftUI.Color.white
-                            : SwiftUI.Color.white.opacity(0.17)
-                        )
-                        .frame(width: 32, height: 32)
-                        .overlay(
-                            Circle()
-                                .stroke(
-                                    isSelected
-                                    ? SwiftUI.Color.white
-                                    : SwiftUI.Color.white.opacity(0.42),
-                                    lineWidth: 1.15
-                                )
-                        )
-                        .shadow(color: .black.opacity(isSelected ? 0.16 : 0.0), radius: 4, x: 0, y: 2)
+                    if selected {
+                        Capsule(style: .continuous)
+                            .fill(SwiftUI.Color.white)
+                            .matchedGeometryEffect(id: "ActiveBannerTabPill", in: pillAnimation)
+                            .shadow(color: .black.opacity(0.14), radius: 3, x: 0, y: 1.5)
+                    }
 
-                    SwiftUI.Image(systemName: systemName)
-                        .font(.system(size: 14, weight: .bold))
-                        .foregroundColor(isSelected ? CSSTheme.secondary : .white.opacity(0.92))
+                    SwiftUI.Image(systemName: icon)
+                        .font(.system(size: 12.5, weight: .bold))
+                        .foregroundColor(
+                            selected
+                                ? CSSTheme.secondary
+                                : SwiftUI.Color.white.opacity(0.86)
+                        )
                 }
+                .frame(width: 32, height: 25)
 
-                if showStatusDot {
+                if showDot {
                     Circle()
                         .fill(isOnline ? CSSTheme.green : SwiftUI.Color.orange)
-                        .frame(width: 8.5, height: 8.5)
-                        .overlay(Circle().stroke(SwiftUI.Color.white, lineWidth: 1.5))
-                        .offset(x: 1, y: -1)
+                        .frame(width: 6.5, height: 6.5)
+                        .overlay(
+                            Circle()
+                                .stroke(selected ? SwiftUI.Color.white : SwiftUI.Color.black.opacity(0.25), lineWidth: 1.2)
+                        )
+                        .offset(x: -2, y: 2)
                 }
             }
+            .contentShape(Capsule())
         }
-        .buttonStyle(CSSBounceButtonStyle())
-        .accessibilityLabel(accessibilityLabel)
+        .buttonStyle(.plain)
+        .accessibilityLabel(accessibility)
     }
 }
 
-// MARK: - BỘ LƯU ĐỆM ẢNH, THUMBNAIL VIDEO & TẢI TỆP TRỰC TIẾP VỀ MÁY (KHÔNG QUA SAFARI)
+// MARK: - TRÌNH TẢI FILE TRỰC TIẾP TRONG APP (KHÔNG MỞ SAFARI, CHỈ CHIA SẺ FILE CỤC BỘ)
+@MainActor
+private final class DirectAttachmentDownloadManager: ObservableObject {
+    static let shared = DirectAttachmentDownloadManager()
+
+    @Published var activeProgress: [String: Double] = [:]
+    @Published var activeDownloadingKeys: Set<String> = []
+    @Published var errorMessage: String? = nil
+
+    private init() {}
+
+    func isDownloading(key: String) -> Bool {
+        activeDownloadingKeys.contains(key)
+    }
+
+    func progress(for key: String) -> Double? {
+        activeProgress[key]
+    }
+
+    func downloadAndPresentSaveSheet(remoteURLString: String, preferredFileName: String) {
+        guard !activeDownloadingKeys.contains(remoteURLString) else { return }
+        guard let url = URL(string: remoteURLString) else {
+            errorMessage = "Tệp không hợp lệ."
+            return
+        }
+
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        activeDownloadingKeys.insert(remoteURLString)
+        activeProgress[remoteURLString] = 0.02
+
+        Task {
+            defer {
+                self.activeDownloadingKeys.remove(remoteURLString)
+                self.activeProgress.removeValue(forKey: remoteURLString)
+            }
+
+            do {
+                let localFileURL = try await performAuthenticatedDownload(
+                    from: url,
+                    key: remoteURLString,
+                    preferredFileName: preferredFileName
+                )
+                UINotificationFeedbackGenerator().notificationOccurred(.success)
+                presentNativeFileSaveSheet(localFileURL: localFileURL)
+            } catch {
+                self.errorMessage = SafeUIMessageSanitizer.clean(
+                    error.localizedDescription,
+                    fallback: "Tải tệp về máy thất bại. Vui lòng kiểm tra kết nối mạng."
+                )
+            }
+        }
+    }
+
+    private func performAuthenticatedDownload(
+        from url: URL,
+        key: String,
+        preferredFileName: String
+    ) async throws -> URL {
+        var req = URLRequest(url: url)
+        req.httpMethod = "GET"
+        req.timeoutInterval = 600
+
+        let host = url.host?.lowercased() ?? ""
+        if host.contains("raw.githubusercontent.com"),
+           let token = try? await NetlifyUnknowTokenResolver.shared.resolveGitHubToken(),
+           !token.isEmpty {
+            req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        }
+
+        let cleanName = Self.cleanUserFacingFileName(preferredFileName, fallbackExtension: url.pathExtension)
+        let exportFolder = FileManager.default.temporaryDirectory.appendingPathComponent("DirectDownloads", isDirectory: true)
+        try? FileManager.default.createDirectory(at: exportFolder, withIntermediateDirectories: true)
+        let destinationURL = exportFolder.appendingPathComponent(cleanName)
+        if FileManager.default.fileExists(atPath: destinationURL.path) {
+            try? FileManager.default.removeItem(at: destinationURL)
+        }
+
+        let (asyncBytes, response) = try await URLSession.shared.bytes(for: req)
+        if let http = response as? HTTPURLResponse, http.statusCode >= 400 {
+            throw NSError(domain: "DirectDownload", code: http.statusCode, userInfo: [NSLocalizedDescriptionKey: "Máy chủ tạm thời không phản hồi tệp này."])
+        }
+
+        let expectedLength = response.expectedContentLength
+        FileManager.default.createFile(atPath: destinationURL.path, contents: nil)
+        let handle = try FileHandle(forWritingTo: destinationURL)
+        defer {
+            try? handle.close()
+        }
+
+        var buffer = Data()
+        buffer.reserveCapacity(65_536)
+        var receivedBytes: Int64 = 0
+        var lastUIUpdate = Date.distantPast
+
+        for try await byte in asyncBytes {
+            buffer.append(byte)
+            if buffer.count >= 65_536 {
+                try handle.write(contentsOf: buffer)
+                receivedBytes += Int64(buffer.count)
+                buffer.removeAll(keepingCapacity: true)
+
+                if expectedLength > 0 && Date().timeIntervalSince(lastUIUpdate) > 0.08 {
+                    let ratio = min(max(Double(receivedBytes) / Double(expectedLength), 0.03), 0.99)
+                    lastUIUpdate = Date()
+                    self.activeProgress[key] = ratio
+                }
+            }
+        }
+
+        if !buffer.isEmpty {
+            try handle.write(contentsOf: buffer)
+            receivedBytes += Int64(buffer.count)
+        }
+
+        self.activeProgress[key] = 1.0
+        return destinationURL
+    }
+
+    private func presentNativeFileSaveSheet(localFileURL: URL) {
+        guard let topVC = Self.topMostViewController() else { return }
+        // Chỉ truyền duy nhất URL của file cục bộ trong máy -> Tuyệt đối không lộ bất kỳ link web nào!
+        let activityVC = UIActivityViewController(activityItems: [localFileURL], applicationActivities: nil)
+        if let pop = activityVC.popoverPresentationController {
+            pop.sourceView = topVC.view
+            pop.sourceRect = CGRect(x: topVC.view.bounds.midX, y: topVC.view.bounds.midY, width: 1, height: 1)
+            pop.permittedArrowDirections = []
+        }
+        topVC.present(activityVC, animated: true)
+    }
+
+    private static func topMostViewController() -> UIViewController? {
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        guard let keyWindow = scenes.flatMap({ $0.windows }).first(where: { $0.isKeyWindow }),
+              var top = keyWindow.rootViewController else {
+            return nil
+        }
+        while let presented = top.presentedViewController {
+            top = presented
+        }
+        return top
+    }
+
+    private static func cleanUserFacingFileName(_ name: String, fallbackExtension: String) -> String {
+        let raw = (name as NSString).lastPathComponent.trimmingCharacters(in: .whitespacesAndNewlines)
+        let forbiddenChars = CharacterSet(charactersIn: "/:\\?%*|\"<>")
+        let safeScalars = raw.unicodeScalars.map { forbiddenChars.contains($0) ? Character("_") : Character($0) }
+        var cleaned = String(safeScalars)
+        if cleaned.isEmpty {
+            cleaned = fallbackExtension.isEmpty ? "Tep_tai_ve.bin" : "Tep_tai_ve.\(fallbackExtension)"
+        }
+        return cleaned
+    }
+}
+
+// MARK: - IMAGE & VIDEO THUMBNAIL CACHE + WEBKIT WARMUP
 private final class GuideImageCacheManager: @unchecked Sendable {
     static let shared = GuideImageCacheManager()
     private let cache = NSCache<NSString, UIImage>()
@@ -443,11 +614,11 @@ private final class GuideImageCacheManager: @unchecked Sendable {
     private var inFlightTasks: [String: Task<UIImage?, Never>] = [:]
 
     private init() {
-        cache.countLimit = 100
-        cache.totalCostLimit = 90 * 1024 * 1024
+        cache.countLimit = 110
+        cache.totalCostLimit = 95 * 1024 * 1024
         let config = URLSessionConfiguration.default
         config.requestCachePolicy = .returnCacheDataElseLoad
-        config.urlCache = URLCache(memoryCapacity: 35 * 1024 * 1024, diskCapacity: 150 * 1024 * 1024)
+        config.urlCache = URLCache(memoryCapacity: 35 * 1024 * 1024, diskCapacity: 160 * 1024 * 1024)
         session = URLSession(configuration: config)
     }
 
@@ -461,8 +632,8 @@ private final class GuideImageCacheManager: @unchecked Sendable {
 
     func prefetchAllGuideImages() {
         let urls = [
-            ChatBackendConfig.guideImage1URL,
-            ChatBackendConfig.guideImage2URL,
+            ChatBackendConfig.guideStep1ImageURL,
+            ChatBackendConfig.guideStep2ImageURL,
             "https://i.ytimg.com/vi/j0Ng2cYvd1o/maxresdefault.jpg",
             "https://i.ytimg.com/vi/j0Ng2cYvd1o/hqdefault.jpg"
         ]
@@ -494,8 +665,8 @@ private final class GuideImageCacheManager: @unchecked Sendable {
                 }
                 do {
                     var req = URLRequest(url: url)
-                    if url.host == VaultStringShield.rawHost,
-                       let token = try? await NetlifyUnknowTokenResolver.shared.resolveCloudToken(),
+                    if url.host == "raw.githubusercontent.com",
+                       let token = try? await NetlifyUnknowTokenResolver.shared.resolveGitHubToken(),
                        !token.isEmpty {
                         req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
                     }
@@ -538,109 +709,38 @@ private final class GuideImageCacheManager: @unchecked Sendable {
         return await task.value
     }
 
-    func generateRemoteVideoThumbnail(urlString: String) async -> UIImage? {
-        let cacheKey = "vidthumb_\(urlString)"
-        if let existing = cachedImage(for: cacheKey) {
-            return existing
+    func generateVideoThumbnail(urlString: String) async -> UIImage? {
+        let thumbKey = "vid_thumb_\(urlString)"
+        if let cached = cachedImage(for: thumbKey) {
+            return cached
         }
         guard let url = URL(string: urlString) else { return nil }
-        return await Task.detached(priority: .utility) { () -> UIImage? in
+
+        return await Task.detached(priority: .utility) { [weak self] () -> UIImage? in
             let asset = AVURLAsset(url: url)
             let generator = AVAssetImageGenerator(asset: asset)
             generator.appliesPreferredTrackTransform = true
             generator.maximumSize = CGSize(width: 900, height: 900)
-            let time = CMTime(seconds: 0.5, preferredTimescale: 600)
+            let time = CMTime(seconds: 0.3, preferredTimescale: 600)
             if let cgImg = try? generator.copyCGImage(at: time, actualTime: nil) {
                 let uiImg = UIImage(cgImage: cgImg)
-                GuideImageCacheManager.shared.storeImage(uiImg, for: cacheKey)
+                self?.storeImage(uiImg, for: thumbKey)
                 return uiImg
             }
             return nil
         }.value
     }
-}
 
-// MARK: - TRÌNH TẢI TỆP TRỰC TIẾP TRONG ỨNG DỤNG (KHÔNG BAO GIỜ MỞ SAFARI, GIẤU KÍN ĐƯỜNG DẪN GỐC)
-private final class InAppDirectFileDownloader: NSObject, URLSessionDownloadDelegate {
-    private var progressHandler: ((Double) -> Void)?
-    private var completionHandler: ((Result<URL, Error>) -> Void)?
-    private var targetFileName: String = "Tep_tai_ve"
-    private lazy var session: URLSession = {
-        let cfg = URLSessionConfiguration.default
-        cfg.timeoutIntervalForRequest = 300
-        cfg.timeoutIntervalForResource = 900
-        return URLSession(configuration: cfg, delegate: self, delegateQueue: .main)
-    }()
-
-    func startDownload(
-        from urlString: String,
-        preferredFileName: String,
-        onProgress: @escaping (Double) -> Void,
-        completion: @escaping (Result<URL, Error>) -> Void
-    ) {
-        guard let url = URL(string: urlString) else {
-            completion(.failure(NSError(domain: "Download", code: -1, userInfo: [NSLocalizedDescriptionKey: "Tệp không hợp lệ."])))
-            return
+    static func generateLocalVideoThumbnail(fileURL: URL) -> UIImage? {
+        let asset = AVURLAsset(url: fileURL)
+        let generator = AVAssetImageGenerator(asset: asset)
+        generator.appliesPreferredTrackTransform = true
+        generator.maximumSize = CGSize(width: 900, height: 900)
+        let time = CMTime(seconds: 0.1, preferredTimescale: 600)
+        if let cgImg = try? generator.copyCGImage(at: time, actualTime: nil) {
+            return UIImage(cgImage: cgImg)
         }
-        self.targetFileName = preferredFileName.isEmpty ? "Tep_dinh_kem" : preferredFileName
-        self.progressHandler = onProgress
-        self.completionHandler = completion
-
-        var req = URLRequest(url: url)
-        req.httpMethod = "GET"
-        let task = session.downloadTask(with: req)
-        task.resume()
-    }
-
-    func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didWriteData bytesWritten: Int64, totalBytesWritten: Int64, totalBytesExpectedToWrite: Int64) {
-        guard totalBytesExpectedToWrite > 0 else { return }
-        let fraction = min(max(Double(totalBytesWritten) / Double(totalBytesExpectedToWrite), 0.0), 1.0)
-        progressHandler?(fraction)
-    }
-
-    func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo location: URL) {
-        let cleanName = targetFileName.replacingOccurrences(of: "/", with: "_")
-        let destFolder = FileManager.default.temporaryDirectory.appendingPathComponent("DirectDownloads", isDirectory: true)
-        try? FileManager.default.createDirectory(at: destFolder, withIntermediateDirectories: true)
-        let destURL = destFolder.appendingPathComponent(cleanName)
-
-        if FileManager.default.fileExists(atPath: destURL.path) {
-            try? FileManager.default.removeItem(at: destURL)
-        }
-
-        do {
-            try FileManager.default.moveItem(at: location, to: destURL)
-            completionHandler?(.success(destURL))
-        } catch {
-            completionHandler?(.failure(NSError(domain: "Download", code: -2, userInfo: [NSLocalizedDescriptionKey: "Không thể lưu tệp vào bộ nhớ máy."])))
-        }
-        session.finishTasksAndInvalidate()
-    }
-
-    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
-        if let error = error {
-            completionHandler?(.failure(error))
-            session.finishTasksAndInvalidate()
-        }
-    }
-
-    @MainActor
-    static func presentSaveOrShareSheet(for localFileURL: URL) {
-        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
-        guard let rootVC = scenes.flatMap({ $0.windows }).first(where: { $0.isKeyWindow })?.rootViewController else { return }
-
-        var topVC = rootVC
-        while let presented = topVC.presentedViewController {
-            topVC = presented
-        }
-
-        let activityVC = UIActivityViewController(activityItems: [localFileURL], applicationActivities: nil)
-        if let popover = activityVC.popoverPresentationController {
-            popover.sourceView = topVC.view
-            popover.sourceRect = CGRect(x: topVC.view.bounds.midX, y: topVC.view.bounds.midY, width: 1, height: 1)
-            popover.permittedArrowDirections = []
-        }
-        topVC.present(activityVC, animated: true)
+        return nil
     }
 }
 
@@ -820,35 +920,42 @@ extension NewsViewController: UINavigationControllerDelegate, UIGestureRecognize
     }
 }
 
-// MARK: - CONTAINER CHÍNH VỚI KHUNG BANNER TÍCH HỢP SẴN 2 ICON TRONG KHUNG
+// MARK: - CONTAINER CHÍNH: BANNER TÍCH HỢP 2 ICON NHỎ GỌN + VÙNG NỘI DUNG TRÀN NỀN RỘNG THOÁNG
 struct NewsTwoTabsContainerView: SwiftUI.View {
     @State private var activeTab: NewsSegmentTab = .dashboard
-    @StateObject private var qaVM = CloudRealtimeQAViewModel()
+    @StateObject private var qaVM = GitHubRealtimeChatViewModel()
     @State private var showSignOutConfirm = false
 
     var body: some SwiftUI.View {
-        ZStack {
-            // TAB 1: Tổng quan & Tính năng (Khung Banner nằm ngay đầu ScrollView, chứa sẵn 2 icon)
-            SystemCheckDashboardView(
+        VStack(spacing: 8) {
+            // Khung “Tổng quan & Tính năng” có sẵn 2 icon nhỏ gọn tinh tế ở góc phải bên trong khung
+            CSSHeroBannerWithTabsView(
                 activeTab: $activeTab,
                 isOnline: qaVM.isConnected,
-                isSignedIn: qaVM.currentUser != nil,
-                onTapSignOut: { showSignOutConfirm = true }
+                isLoggedIn: qaVM.currentUser != nil,
+                onTapSignOut: {
+                    UIImpactFeedbackGenerator(style: .rigid).impactOccurred()
+                    showSignOutConfirm = true
+                }
             )
-            .opacity(activeTab == .dashboard ? 1 : 0)
-            .allowsHitTesting(activeTab == .dashboard)
+            .padding(.horizontal, 14)
+            .padding(.top, 6)
 
-            // TAB 2: Hỏi Đáp (Không có khung bao quanh tin nhắn - tin nhắn nổi trực tiếp trên nền phía sau)
-            CloudQAForumView(
-                vm: qaVM,
-                activeTab: $activeTab,
-                isTabSelected: activeTab == .qaForum,
-                onTapSignOut: { showSignOutConfirm = true }
-            )
-            .opacity(activeTab == .qaForum ? 1 : 0)
-            .allowsHitTesting(activeTab == .qaForum)
+            // Nội dung 2 Tab hiển thị trực tiếp trên nền phía sau
+            ZStack {
+                SystemCheckDashboardView()
+                    .opacity(activeTab == .dashboard ? 1 : 0)
+                    .allowsHitTesting(activeTab == .dashboard)
+
+                GitHubQAForumView(
+                    vm: qaVM,
+                    isTabSelected: activeTab == .qaForum
+                )
+                .opacity(activeTab == .qaForum ? 1 : 0)
+                .allowsHitTesting(activeTab == .qaForum)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(SwiftUI.Color.clear)
         .preferredColorScheme(.light)
         .confirmationDialog(
@@ -864,7 +971,7 @@ struct NewsTwoTabsContainerView: SwiftUI.View {
     }
 }
 
-// MARK: - Ô NHẬP TIN NHẮN ĐA DÒNG (HỖ TRỢ XUỐNG DÒNG TỰ NHIÊN)
+// MARK: - COMPONENT Ô NHẬP TIN NHẮN ĐA DÒNG (HỖ TRỢ XUỐNG DÒNG MƯỢT MÀ MỌI iOS)
 private struct MultilineExpandingTextView: UIViewRepresentable {
     @Binding var text: String
     @Binding var dynamicHeight: CGFloat
@@ -969,12 +1076,11 @@ struct PendingChatAttachment: Equatable {
     }
 
     let kind: Kind
-    let data: Data?
-    let fileURL: URL?
+    let data: Data?       // Dùng cho ảnh nhỏ đã nén
+    let fileURL: URL?     // Dùng cho video & file lớn lên tới 100MB (stream từ ổ đĩa)
     let fileSize: Int64
     let fileName: String
     let previewImage: UIImage?
-    let durationText: String?
 
     var formattedSize: String {
         ByteCountFormatter.string(fromByteCount: fileSize, countStyle: .file)
@@ -994,6 +1100,7 @@ struct LiveChatMessage: Identifiable, Codable, Equatable {
     let timestampMs: Int64
     var isDeleted: Bool? = nil
 
+    // Trường đính kèm Ảnh / Video / File (Tương thích ngược 100% với tin nhắn cũ)
     var attachmentURL: String? = nil
     var attachmentType: String? = nil // "image" | "video" | "file"
     var attachmentName: String? = nil
@@ -1073,13 +1180,13 @@ private enum ChatKeychainStore {
     }
 }
 
-// MARK: - TRÌNH LẤY KHÓA ĐÁM MÂY TỪ NETLIFY
+// MARK: - TRÌNH GỌI TOKEN XÁC THỰC TỪ MÁY CHỦ ĐIỀU PHỐI (ẨN DANH THÔNG BÁO LỖI)
 private actor NetlifyUnknowTokenResolver {
     static let shared = NetlifyUnknowTokenResolver()
     private var cachedToken: String? = nil
     private var lastFetchDate: Date = .distantPast
 
-    func resolveCloudToken(forceRefresh: Bool = false) async throws -> String {
+    func resolveGitHubToken(forceRefresh: Bool = false) async throws -> String {
         if !forceRefresh,
            let token = cachedToken,
            !token.isEmpty,
@@ -1088,7 +1195,7 @@ private actor NetlifyUnknowTokenResolver {
         }
 
         guard let url = URL(string: ChatBackendConfig.netlifyTokenScriptURL) else {
-            throw NSError(domain: "CloudAuth", code: -1, userInfo: [NSLocalizedDescriptionKey: "Cấu hình xác thực đám mây không hợp lệ."])
+            throw NSError(domain: "SyncAuth", code: -1, userInfo: [NSLocalizedDescriptionKey: "Cấu hình máy chủ chưa sẵn sàng."])
         }
 
         var req = URLRequest(url: url)
@@ -1103,33 +1210,39 @@ private actor NetlifyUnknowTokenResolver {
 
         let (data, response) = try await URLSession.shared.data(for: req)
         guard let http = response as? HTTPURLResponse else {
-            throw NSError(domain: "CloudAuth", code: -2, userInfo: [NSLocalizedDescriptionKey: "Không thể kết nối máy chủ xác thực."])
+            throw NSError(domain: "SyncAuth", code: -2, userInfo: [NSLocalizedDescriptionKey: "Không thể kết nối máy chủ xác thực."])
+        }
+
+        if http.statusCode == 403 {
+            throw NSError(domain: "SyncAuth", code: 403, userInfo: [NSLocalizedDescriptionKey: "Máy chủ từ chối phiên kết nối tạm thời."])
         }
 
         guard (200...299).contains(http.statusCode),
               let rawBody = String(data: data, encoding: .utf8) else {
-            throw NSError(domain: "CloudAuth", code: http.statusCode, userInfo: [NSLocalizedDescriptionKey: "Máy chủ xác thực tạm thời bận (Mã \(http.statusCode))."])
+            throw NSError(domain: "SyncAuth", code: http.statusCode, userInfo: [NSLocalizedDescriptionKey: "Máy chủ xác thực đang bảo trì."])
         }
 
-        if let extracted = Self.extractTokenVariable(from: rawBody) {
+        if let extracted = Self.extractUnknowVariable(from: rawBody) {
             self.cachedToken = extracted
             self.lastFetchDate = Date()
             return extracted
         }
 
-        throw NSError(domain: "CloudAuth", code: -3, userInfo: [NSLocalizedDescriptionKey: "Không nhận được chứng chỉ kết nối hợp lệ."])
+        throw NSError(domain: "SyncAuth", code: -3, userInfo: [NSLocalizedDescriptionKey: "Không nhận được khoá đồng bộ hợp lệ."])
     }
 
     func invalidateToken() {
         cachedToken = nil
     }
 
-    private static func extractTokenVariable(from text: String) -> String? {
-        let p1 = #"unknow\s*[:=]\s*["'`]([^"'`\s]+)["'`]"#
-        let p2 = #"(gh[pousr]_[A-Za-z0-9]{30,})"#
-        let p3 = #"([A-Za-z0-9]+_pat_[A-Za-z0-9_]{30,})"#
+    private static func extractUnknowVariable(from text: String) -> String? {
+        let patterns = [
+            #"unknow\s*[:=]\s*["'`]([^"'`\s]+)["'`]"#,
+            #"(ghp_[A-Za-z0-9]{30,})"#,
+            #"(github_pat_[A-Za-z0-9_]{30,})"#
+        ]
 
-        for pattern in [p1, p2, p3] {
+        for pattern in patterns {
             if let regex = try? NSRegularExpression(pattern: pattern, options: []),
                let match = regex.firstMatch(in: text, options: [], range: NSRange(text.startIndex..., in: text)),
                match.numberOfRanges > 1,
@@ -1140,13 +1253,18 @@ private actor NetlifyUnknowTokenResolver {
                 }
             }
         }
+
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.hasPrefix("ghp_") || trimmed.hasPrefix("github_pat_") {
+            return trimmed
+        }
         return nil
     }
 }
 
-// MARK: - BỘ UPLOAD ĐÁM MÂY 100MB (ẢNH + VIDEO + FILE) + TỰ ĐỘNG XOAY VÒNG Test -> Test1..Test10 (GIẤU MỌI LỖI NHẠY CẢM)
-private actor CloudMediaShardUploader {
-    static let shared = CloudMediaShardUploader()
+// MARK: - BỘ UPLOAD ẢNH / VIDEO / TỆP 100MB THÔNG MINH + TỰ XOAY VÒNG KHO LƯU TRỮ
+private actor GitHubMediaUploader {
+    static let shared = GitHubMediaUploader()
 
     private let directContentsLimitBytes = 20 * 1024 * 1024
     private var preferredShardStartIndex: Int = 0
@@ -1154,39 +1272,30 @@ private actor CloudMediaShardUploader {
     private var cachedDefaultBranches: [String: String] = [:]
     private var cachedReleaseIDs: [String: Int] = [:]
 
-    private struct ShardProbeStatus {
+    private struct RepoProbeStatus {
         let exists: Bool
         let defaultBranch: String
         let sizeKB: Int
-        let isLocked: Bool
+        let isDisabledOrLocked: Bool
     }
 
-    private var acceptHeaderValue: String {
-        "application/vnd.\(VaultStringShield.reveal([0x3D, 0xCC, 0x48, 0xAB, 0x1C, 0xF4]))+json"
-    }
-
-    private var apiVersionHeaderName: String {
-        "X-\(VaultStringShield.reveal([0x1D, 0xCC, 0x48, 0x8B, 0x1C, 0xF4]))-Api-Version"
-    }
-
-    private func probeShard(shardName: String, token: String) async throws -> ShardProbeStatus {
-        let owner = ChatBackendConfig.storageOwner
-        let apiHost = VaultStringShield.apiHost
-        let url = URL(string: "https://\(apiHost)/repos/\(owner)/\(shardName)")!
+    private func probeRepository(repoName: String, token: String) async throws -> RepoProbeStatus {
+        let owner = ChatBackendConfig.mediaUploadOwner
+        let url = URL(string: "https://api.github.com/repos/\(owner)/\(repoName)")!
         var req = URLRequest(url: url)
         req.httpMethod = "GET"
         req.timeoutInterval = 15
         req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-        req.setValue(acceptHeaderValue, forHTTPHeaderField: "Accept")
-        req.setValue("2022-11-28", forHTTPHeaderField: apiVersionHeaderName)
+        req.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
+        req.setValue("2022-11-28", forHTTPHeaderField: "X-GitHub-Api-Version")
 
         let (data, res) = try await URLSession.shared.data(for: req)
         guard let http = res as? HTTPURLResponse else {
-            return ShardProbeStatus(exists: false, defaultBranch: "main", sizeKB: 0, isLocked: false)
+            return RepoProbeStatus(exists: false, defaultBranch: "main", sizeKB: 0, isDisabledOrLocked: false)
         }
 
         if http.statusCode == 404 {
-            return ShardProbeStatus(exists: false, defaultBranch: "main", sizeKB: 0, isLocked: false)
+            return RepoProbeStatus(exists: false, defaultBranch: "main", sizeKB: 0, isDisabledOrLocked: false)
         }
 
         if http.statusCode == 200,
@@ -1195,27 +1304,26 @@ private actor CloudMediaShardUploader {
             let sizeKB = (json["size"] as? Int) ?? 0
             let archived = (json["archived"] as? Bool) ?? false
             let disabled = (json["disabled"] as? Bool) ?? false
-            cachedDefaultBranches[shardName] = branch
-            return ShardProbeStatus(exists: true, defaultBranch: branch, sizeKB: sizeKB, isLocked: archived || disabled)
+            cachedDefaultBranches[repoName] = branch
+            return RepoProbeStatus(exists: true, defaultBranch: branch, sizeKB: sizeKB, isDisabledOrLocked: archived || disabled)
         }
 
-        return ShardProbeStatus(exists: false, defaultBranch: "main", sizeKB: 0, isLocked: false)
+        return RepoProbeStatus(exists: false, defaultBranch: "main", sizeKB: 0, isDisabledOrLocked: false)
     }
 
-    private func createShardAutomatically(shardName: String, token: String) async throws -> String {
-        let apiHost = VaultStringShield.apiHost
-        let createURL = URL(string: "https://\(apiHost)/user/repos")!
+    private func createRepositoryAutomatically(repoName: String, token: String) async throws -> String {
+        let createURL = URL(string: "https://api.github.com/user/repos")!
         var req = URLRequest(url: createURL)
         req.httpMethod = "POST"
         req.timeoutInterval = 25
         req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-        req.setValue(acceptHeaderValue, forHTTPHeaderField: "Accept")
+        req.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        req.setValue("2022-11-28", forHTTPHeaderField: apiVersionHeaderName)
+        req.setValue("2022-11-28", forHTTPHeaderField: "X-GitHub-Api-Version")
 
         let body: [String: Any] = [
-            "name": shardName,
-            "description": "Cloud media storage node",
+            "name": repoName,
+            "description": "Q&A media storage shard",
             "private": false,
             "auto_init": true
         ]
@@ -1223,63 +1331,62 @@ private actor CloudMediaShardUploader {
 
         let (data, res) = try await URLSession.shared.data(for: req)
         guard let http = res as? HTTPURLResponse else {
-            throw NSError(domain: "CloudShard", code: -1, userInfo: [NSLocalizedDescriptionKey: "Mất kết nối khi mở rộng phân vùng lưu trữ."])
+            throw NSError(domain: "MediaShard", code: -1, userInfo: [NSLocalizedDescriptionKey: "Mất kết nối khi khởi tạo phân vùng lưu trữ."])
         }
 
         if http.statusCode == 201 || http.statusCode == 200 {
             let branch = ((try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["default_branch"] as? String) ?? "main"
-            cachedDefaultBranches[shardName] = branch
+            cachedDefaultBranches[repoName] = branch
             try? await Task.sleep(nanoseconds: 800_000_000)
             return branch
         }
 
         if http.statusCode == 422 {
-            let probed = try await probeShard(shardName: shardName, token: token)
+            let probed = try await probeRepository(repoName: repoName, token: token)
             if probed.exists {
                 return probed.defaultBranch
             }
         }
 
-        throw NSError(domain: "CloudShard", code: http.statusCode, userInfo: [NSLocalizedDescriptionKey: "Không thể khởi tạo phân vùng lưu trữ mới."])
+        throw NSError(domain: "MediaShard", code: http.statusCode, userInfo: [NSLocalizedDescriptionKey: "Không thể mở rộng phân vùng lưu trữ đám mây."])
     }
 
-    private func resolveOrCreateReleaseID(shardName: String, defaultBranch: String, token: String) async throws -> Int {
-        if let cached = cachedReleaseIDs[shardName] {
+    private func resolveOrCreateReleaseID(repoName: String, defaultBranch: String, token: String) async throws -> Int {
+        if let cached = cachedReleaseIDs[repoName] {
             return cached
         }
 
-        let owner = ChatBackendConfig.storageOwner
-        let apiHost = VaultStringShield.apiHost
+        let owner = ChatBackendConfig.mediaUploadOwner
         let tag = ChatBackendConfig.mediaReleaseTag
 
-        let getURL = URL(string: "https://\(apiHost)/repos/\(owner)/\(shardName)/releases/tags/\(tag)")!
+        let getURL = URL(string: "https://api.github.com/repos/\(owner)/\(repoName)/releases/tags/\(tag)")!
         var getReq = URLRequest(url: getURL)
         getReq.httpMethod = "GET"
         getReq.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-        getReq.setValue(acceptHeaderValue, forHTTPHeaderField: "Accept")
-        getReq.setValue("2022-11-28", forHTTPHeaderField: apiVersionHeaderName)
+        getReq.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
+        getReq.setValue("2022-11-28", forHTTPHeaderField: "X-GitHub-Api-Version")
 
         let (getData, getRes) = try await URLSession.shared.data(for: getReq)
         if (getRes as? HTTPURLResponse)?.statusCode == 200,
            let json = try? JSONSerialization.jsonObject(with: getData) as? [String: Any],
            let id = json["id"] as? Int {
-            cachedReleaseIDs[shardName] = id
+            cachedReleaseIDs[repoName] = id
             return id
         }
 
-        let createURL = URL(string: "https://\(apiHost)/repos/\(owner)/\(shardName)/releases")!
+        let createURL = URL(string: "https://api.github.com/repos/\(owner)/\(repoName)/releases")!
         var postReq = URLRequest(url: createURL)
         postReq.httpMethod = "POST"
         postReq.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-        postReq.setValue(acceptHeaderValue, forHTTPHeaderField: "Accept")
+        postReq.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
         postReq.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        postReq.setValue("2022-11-28", forHTTPHeaderField: apiVersionHeaderName)
+        postReq.setValue("2022-11-28", forHTTPHeaderField: "X-GitHub-Api-Version")
 
         let body: [String: Any] = [
             "tag_name": tag,
             "target_commitish": defaultBranch,
-            "name": "Media Storage Node",
-            "body": "Automated binary storage.",
+            "name": "Q&A Media Storage",
+            "body": "Large media storage.",
             "draft": false,
             "prerelease": false
         ]
@@ -1289,11 +1396,11 @@ private actor CloudMediaShardUploader {
         if let http = postRes as? HTTPURLResponse, (200...299).contains(http.statusCode),
            let json = try? JSONSerialization.jsonObject(with: postData) as? [String: Any],
            let id = json["id"] as? Int {
-            cachedReleaseIDs[shardName] = id
+            cachedReleaseIDs[repoName] = id
             return id
         }
 
-        throw NSError(domain: "CloudRelease", code: -10, userInfo: [NSLocalizedDescriptionKey: "Phân vùng lưu trữ tạm thời bận."])
+        throw NSError(domain: "MediaRelease", code: -10, userInfo: [NSLocalizedDescriptionKey: "Không khởi tạo được luồng tải tệp dung lượng lớn."])
     }
 
     func uploadAttachment(
@@ -1301,42 +1408,44 @@ private actor CloudMediaShardUploader {
         senderName: String
     ) async throws -> String {
         guard attachment.fileSize <= Int64(ChatBackendConfig.maxAttachmentBytes) else {
-            throw NSError(domain: "CloudMedia", code: 413, userInfo: [NSLocalizedDescriptionKey: "Dung lượng vượt quá 100MB. Vui lòng chọn tệp/video từ 100MB trở xuống."])
+            throw NSError(domain: "MediaUpload", code: 413, userInfo: [NSLocalizedDescriptionKey: "Tệp hoặc video vượt quá 100MB. Vui lòng chọn dung lượng từ 100MB trở xuống."])
         }
 
-        var token = try await NetlifyUnknowTokenResolver.shared.resolveCloudToken()
+        var token = try await NetlifyUnknowTokenResolver.shared.resolveGitHubToken()
         let candidates = ChatBackendConfig.allCandidateMediaRepos
         let sanitizedOriginal = Self.sanitizeFileName(attachment.fileName)
         let timestamp = Int64(Date().timeIntervalSince1970 * 1000)
         let shortID = UUID().uuidString.prefix(5).lowercased()
         let uniqueFileName = "\(timestamp)_\(shortID)_\(sanitizedOriginal)"
 
+        var lastError: Error? = nil
+
         for index in preferredShardStartIndex..<candidates.count {
-            let shardName = candidates[index]
-            if fullOrBlockedRepos.contains(shardName) {
+            let repoName = candidates[index]
+            if fullOrBlockedRepos.contains(repoName) {
                 continue
             }
 
             do {
-                let status = try await probeShard(shardName: shardName, token: token)
+                let status = try await probeRepository(repoName: repoName, token: token)
                 let activeBranch: String
 
                 if status.exists {
-                    if status.isLocked || status.sizeKB >= ChatBackendConfig.repoSoftLimitKB {
-                        fullOrBlockedRepos.insert(shardName)
+                    if status.isDisabledOrLocked || status.sizeKB >= ChatBackendConfig.repoSoftLimitKB {
+                        fullOrBlockedRepos.insert(repoName)
                         preferredShardStartIndex = max(preferredShardStartIndex, index + 1)
                         continue
                     }
                     activeBranch = status.defaultBranch
                 } else {
-                    activeBranch = try await createShardAutomatically(shardName: shardName, token: token)
+                    activeBranch = try await createRepositoryAutomatically(repoName: repoName, token: token)
                 }
 
                 let uploadedURL: String
-                // Video luôn ưu tiên stream thẳng lên Release CDN để tua & phát mượt mà và không tốn RAM
+                // Video hoặc tệp lớn (>= 20MB hoặc đọc từ fileURL) -> Stream nhị phân trực tiếp lên Release để phát mượt (hỗ trợ HTTP Range cho AVPlayer)
                 if attachment.kind == .video || attachment.fileSize >= Int64(directContentsLimitBytes) || attachment.data == nil {
-                    uploadedURL = try await streamBinaryToRelease(
-                        shardName: shardName,
+                    uploadedURL = try await streamLargeBinaryToRelease(
+                        repoName: repoName,
                         defaultBranch: activeBranch,
                         attachment: attachment,
                         uniqueFileName: uniqueFileName,
@@ -1344,8 +1453,8 @@ private actor CloudMediaShardUploader {
                     )
                 } else if let smallData = attachment.data {
                     do {
-                        uploadedURL = try await uploadSmallDataToFolder(
-                            shardName: shardName,
+                        uploadedURL = try await uploadSmallDataToUserFolder(
+                            repoName: repoName,
                             branch: activeBranch,
                             data: smallData,
                             uniqueFileName: uniqueFileName,
@@ -1353,8 +1462,8 @@ private actor CloudMediaShardUploader {
                             token: &token
                         )
                     } catch {
-                        uploadedURL = try await streamBinaryToRelease(
-                            shardName: shardName,
+                        uploadedURL = try await streamLargeBinaryToRelease(
+                            repoName: repoName,
                             defaultBranch: activeBranch,
                             attachment: attachment,
                             uniqueFileName: uniqueFileName,
@@ -1362,33 +1471,34 @@ private actor CloudMediaShardUploader {
                         )
                     }
                 } else {
-                    throw NSError(domain: "CloudMedia", code: -3, userInfo: [NSLocalizedDescriptionKey: "Dữ liệu đính kèm không hợp lệ."])
+                    throw NSError(domain: "MediaUpload", code: -3, userInfo: [NSLocalizedDescriptionKey: "Dữ liệu đính kèm rỗng."])
                 }
 
                 preferredShardStartIndex = index
                 return uploadedURL
 
             } catch let err as NSError {
-                let shouldFailover = [403, 404, 409, 413, 422, 500, 502, 503, 507, -10].contains(err.code)
-                if shouldFailover && index < candidates.count - 1 {
-                    fullOrBlockedRepos.insert(shardName)
+                lastError = err
+                let shouldFailoverToNextShard = [403, 404, 409, 413, 422, 500, 502, 503, 507, -10].contains(err.code)
+                if shouldFailoverToNextShard && index < candidates.count - 1 {
+                    fullOrBlockedRepos.insert(repoName)
                     preferredShardStartIndex = index + 1
                     continue
                 } else {
-                    throw NSError(domain: "CloudMedia", code: err.code, userInfo: [NSLocalizedDescriptionKey: "Không thể tải tệp lên đám mây lúc này. Vui lòng thử lại."])
+                    throw err
                 }
             }
         }
 
-        throw NSError(
-            domain: "CloudMedia",
+        throw lastError ?? NSError(
+            domain: "MediaUpload",
             code: 507,
-            userInfo: [NSLocalizedDescriptionKey: "Tất cả các phân vùng đám mây hiện đã đầy."]
+            userInfo: [NSLocalizedDescriptionKey: "Bộ nhớ đám mây hiện đã đầy, vui lòng thử lại sau."]
         )
     }
 
-    private func streamBinaryToRelease(
-        shardName: String,
+    private func streamLargeBinaryToRelease(
+        repoName: String,
         defaultBranch: String,
         attachment: PendingChatAttachment,
         uniqueFileName: String,
@@ -1405,7 +1515,7 @@ private actor CloudMediaShardUploader {
             fileURLToStream = tmp
             tempCreatedURL = tmp
         } else {
-            throw NSError(domain: "CloudMedia", code: -4, userInfo: [NSLocalizedDescriptionKey: "Không tìm thấy tệp cần tải lên."])
+            throw NSError(domain: "MediaUpload", code: -4, userInfo: [NSLocalizedDescriptionKey: "Không đọc được tệp tạm trên thiết bị."])
         }
 
         defer {
@@ -1414,36 +1524,26 @@ private actor CloudMediaShardUploader {
             }
         }
 
-        let owner = ChatBackendConfig.storageOwner
-        let uploadHost = VaultStringShield.uploadHost
-        let webHost = VaultStringShield.webHost
-
-        let mimeType: String = {
-            let ext = (uniqueFileName as NSString).pathExtension.lowercased()
-            switch ext {
-            case "mp4", "m4v": return "video/mp4"
-            case "mov": return "video/quicktime"
-            default: return "application/octet-stream"
-            }
-        }()
+        let owner = ChatBackendConfig.mediaUploadOwner
+        let contentType = Self.mimeType(for: uniqueFileName)
 
         for attempt in 0..<2 {
-            let releaseID = try await resolveOrCreateReleaseID(shardName: shardName, defaultBranch: defaultBranch, token: token)
-            var comps = URLComponents(string: "https://\(uploadHost)/repos/\(owner)/\(shardName)/releases/\(releaseID)/assets")!
+            let releaseID = try await resolveOrCreateReleaseID(repoName: repoName, defaultBranch: defaultBranch, token: token)
+            var comps = URLComponents(string: "https://uploads.github.com/repos/\(owner)/\(repoName)/releases/\(releaseID)/assets")!
             comps.queryItems = [URLQueryItem(name: "name", value: uniqueFileName)]
 
             var req = URLRequest(url: comps.url!)
             req.httpMethod = "POST"
             req.timeoutInterval = 600
             req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-            req.setValue(acceptHeaderValue, forHTTPHeaderField: "Accept")
-            req.setValue(mimeType, forHTTPHeaderField: "Content-Type")
+            req.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
+            req.setValue(contentType, forHTTPHeaderField: "Content-Type")
             req.setValue("\(attachment.fileSize)", forHTTPHeaderField: "Content-Length")
-            req.setValue("2022-11-28", forHTTPHeaderField: apiVersionHeaderName)
+            req.setValue("2022-11-28", forHTTPHeaderField: "X-GitHub-Api-Version")
 
             let (resData, response) = try await URLSession.shared.upload(for: req, fromFile: fileURLToStream)
             guard let http = response as? HTTPURLResponse else {
-                throw NSError(domain: "CloudMedia", code: -1, userInfo: [NSLocalizedDescriptionKey: "Mất kết nối mạng khi đang tải dữ liệu."])
+                throw NSError(domain: "MediaUpload", code: -1, userInfo: [NSLocalizedDescriptionKey: "Mất kết nối mạng khi đang tải tệp lên."])
             }
 
             if http.statusCode == 201 || http.statusCode == 200 {
@@ -1452,46 +1552,44 @@ private actor CloudMediaShardUploader {
                    !browserDownloadURL.isEmpty {
                     return browserDownloadURL
                 }
-                return "https://\(webHost)/\(owner)/\(shardName)/releases/download/\(ChatBackendConfig.mediaReleaseTag)/\(uniqueFileName)"
+                return "https://github.com/\(owner)/\(repoName)/releases/download/\(ChatBackendConfig.mediaReleaseTag)/\(uniqueFileName)"
             } else if http.statusCode == 401 && attempt == 0 {
-                cachedReleaseIDs.removeValue(forKey: shardName)
+                cachedReleaseIDs.removeValue(forKey: repoName)
                 await NetlifyUnknowTokenResolver.shared.invalidateToken()
-                token = try await NetlifyUnknowTokenResolver.shared.resolveCloudToken(forceRefresh: true)
+                token = try await NetlifyUnknowTokenResolver.shared.resolveGitHubToken(forceRefresh: true)
                 continue
             } else {
-                throw NSError(domain: "CloudMedia", code: http.statusCode, userInfo: [NSLocalizedDescriptionKey: "Máy chủ lưu trữ từ chối tệp (Mã \(http.statusCode))."])
+                throw NSError(domain: "MediaUpload", code: http.statusCode, userInfo: [NSLocalizedDescriptionKey: "Máy chủ lưu trữ từ chối tệp này. Vui lòng thử lại."])
             }
         }
 
-        throw NSError(domain: "CloudMedia", code: -2, userInfo: [NSLocalizedDescriptionKey: "Tải tệp lên không thành công."])
+        throw NSError(domain: "MediaUpload", code: -2, userInfo: [NSLocalizedDescriptionKey: "Tải tệp lên không thành công."])
     }
 
-    private func uploadSmallDataToFolder(
-        shardName: String,
+    private func uploadSmallDataToUserFolder(
+        repoName: String,
         branch: String,
         data: Data,
         uniqueFileName: String,
         senderName: String,
         token: inout String
     ) async throws -> String {
-        let owner = ChatBackendConfig.storageOwner
-        let apiHost = VaultStringShield.apiHost
-        let rawHost = VaultStringShield.rawHost
+        let owner = ChatBackendConfig.mediaUploadOwner
         let encodedFileName = uniqueFileName.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? uniqueFileName
         let repoPath = "\(ChatBackendConfig.mediaUploadFolder)/\(encodedFileName)"
-        let apiURL = URL(string: "https://\(apiHost)/repos/\(owner)/\(shardName)/contents/\(repoPath)")!
+        let apiURL = URL(string: "https://api.github.com/repos/\(owner)/\(repoName)/contents/\(repoPath)")!
 
         for attempt in 0..<2 {
             var putReq = URLRequest(url: apiURL)
             putReq.httpMethod = "PUT"
             putReq.timeoutInterval = 90
             putReq.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-            putReq.setValue(acceptHeaderValue, forHTTPHeaderField: "Accept")
+            putReq.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
             putReq.setValue("application/json", forHTTPHeaderField: "Content-Type")
-            putReq.setValue("2022-11-28", forHTTPHeaderField: apiVersionHeaderName)
+            putReq.setValue("2022-11-28", forHTTPHeaderField: "X-GitHub-Api-Version")
 
             let body: [String: Any] = [
-                "message": "Media from \(senderName)",
+                "message": "Upload \(uniqueFileName) by \(senderName)",
                 "content": data.base64EncodedString(),
                 "branch": branch
             ]
@@ -1499,7 +1597,7 @@ private actor CloudMediaShardUploader {
 
             let (resData, response) = try await URLSession.shared.data(for: putReq)
             guard let http = response as? HTTPURLResponse else {
-                throw NSError(domain: "CloudMedia", code: -1, userInfo: [NSLocalizedDescriptionKey: "Mất kết nối mạng khi tải ảnh."])
+                throw NSError(domain: "MediaUpload", code: -1, userInfo: [NSLocalizedDescriptionKey: "Mất kết nối mạng khi tải ảnh lên."])
             }
 
             if http.statusCode == 200 || http.statusCode == 201 {
@@ -1509,17 +1607,32 @@ private actor CloudMediaShardUploader {
                    !downloadURL.isEmpty {
                     return downloadURL
                 }
-                return "https://\(rawHost)/\(owner)/\(shardName)/\(branch)/\(ChatBackendConfig.mediaUploadFolder)/\(encodedFileName)"
+                return "https://raw.githubusercontent.com/\(owner)/\(repoName)/\(branch)/\(ChatBackendConfig.mediaUploadFolder)/\(encodedFileName)"
             } else if http.statusCode == 401 && attempt == 0 {
                 await NetlifyUnknowTokenResolver.shared.invalidateToken()
-                token = try await NetlifyUnknowTokenResolver.shared.resolveCloudToken(forceRefresh: true)
+                token = try await NetlifyUnknowTokenResolver.shared.resolveGitHubToken(forceRefresh: true)
                 continue
             } else {
-                throw NSError(domain: "CloudMedia", code: http.statusCode, userInfo: [NSLocalizedDescriptionKey: "Tải ảnh thất bại (Mã \(http.statusCode))."])
+                throw NSError(domain: "MediaUpload", code: http.statusCode, userInfo: [NSLocalizedDescriptionKey: "Không thể lưu hình ảnh lên đám mây."])
             }
         }
 
-        throw NSError(domain: "CloudMedia", code: -2, userInfo: [NSLocalizedDescriptionKey: "Tải ảnh thất bại."])
+        throw NSError(domain: "MediaUpload", code: -2, userInfo: [NSLocalizedDescriptionKey: "Tải ảnh lên thất bại."])
+    }
+
+    private static func mimeType(for fileName: String) -> String {
+        let ext = (fileName as NSString).pathExtension.lowercased()
+        switch ext {
+        case "mp4", "m4v": return "video/mp4"
+        case "mov": return "video/quicktime"
+        case "webm": return "video/webm"
+        case "jpg", "jpeg": return "image/jpeg"
+        case "png": return "image/png"
+        case "gif": return "image/gif"
+        case "pdf": return "application/pdf"
+        case "zip": return "application/zip"
+        default: return "application/octet-stream"
+        }
     }
 
     private static func sanitizeFileName(_ name: String) -> String {
@@ -1532,50 +1645,38 @@ private actor CloudMediaShardUploader {
     }
 }
 
-// MARK: - LƯU TRỮ DỮ LIỆU HỎI ĐÁP ĐÁM MÂY (ẨN DANH HOÀN TOÀN)
-private struct CloudFileResponse: Decodable {
+// MARK: - ĐỘNG CƠ ĐỒNG BỘ TIN NHẮN ĐÁM MÂY (ĐỌC / GHI / CHỐNG XUNG ĐỘT SHA)
+private struct GitHubFileResponse: Decodable {
     let sha: String
     let content: String?
     let encoding: String?
 }
 
-private actor CloudQADataRepository {
-    static let shared = CloudQADataRepository()
+private actor GitHubChatTxtRepository {
+    static let shared = GitHubChatTxtRepository()
 
     private var lastETag: String? = nil
     private var lastKnownSHA: String? = nil
     private var cachedMessages: [LiveChatMessage] = []
 
-    private var acceptHeaderValue: String {
-        "application/vnd.\(VaultStringShield.reveal([0x3D, 0xCC, 0x48, 0xAB, 0x1C, 0xF4]))+json"
-    }
-
-    private var apiVersionHeaderName: String {
-        "X-\(VaultStringShield.reveal([0x1D, 0xCC, 0x48, 0x8B, 0x1C, 0xF4]))-Api-Version"
-    }
-
     private var contentsAPIURL: URL {
-        let owner = ChatBackendConfig.storageOwner
-        let apiHost = VaultStringShield.apiHost
-        var comps = URLComponents(string: "https://\(apiHost)/repos/\(owner)/\(ChatBackendConfig.configRepo)/contents/\(ChatBackendConfig.chatDataPath)")!
-        comps.queryItems = [URLQueryItem(name: "ref", value: ChatBackendConfig.defaultBranch)]
+        var comps = URLComponents(string: "https://api.github.com/repos/\(ChatBackendConfig.storageOwner)/\(ChatBackendConfig.chatRepo)/contents/\(ChatBackendConfig.chatFilePath)")!
+        comps.queryItems = [URLQueryItem(name: "ref", value: ChatBackendConfig.chatBranch)]
         return comps.url!
     }
 
     private var rawFallbackURL: URL {
-        let owner = ChatBackendConfig.storageOwner
-        let rawHost = VaultStringShield.rawHost
-        return URL(string: "https://\(rawHost)/\(owner)/\(ChatBackendConfig.configRepo)/\(ChatBackendConfig.defaultBranch)/\(ChatBackendConfig.chatDataPath)?t=\(Int(Date().timeIntervalSince1970))")!
+        URL(string: "https://raw.githubusercontent.com/\(ChatBackendConfig.storageOwner)/\(ChatBackendConfig.chatRepo)/\(ChatBackendConfig.chatBranch)/\(ChatBackendConfig.chatFilePath)?t=\(Int(Date().timeIntervalSince1970))")!
     }
 
     func fetchMessages(forceIgnoreETag: Bool = false) async throws -> [LiveChatMessage] {
-        let token = try? await NetlifyUnknowTokenResolver.shared.resolveCloudToken()
+        let token = try? await NetlifyUnknowTokenResolver.shared.resolveGitHubToken()
 
         var req = URLRequest(url: contentsAPIURL)
         req.httpMethod = "GET"
         req.cachePolicy = .reloadIgnoringLocalCacheData
-        req.setValue(acceptHeaderValue, forHTTPHeaderField: "Accept")
-        req.setValue("2022-11-28", forHTTPHeaderField: apiVersionHeaderName)
+        req.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
+        req.setValue("2022-11-28", forHTTPHeaderField: "X-GitHub-Api-Version")
         if let token = token, !token.isEmpty {
             req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         }
@@ -1600,9 +1701,9 @@ private actor CloudQADataRepository {
                 if let newETag = http.value(forHTTPHeaderField: "ETag") {
                     self.lastETag = newETag
                 }
-                let fileObj = try JSONDecoder().decode(CloudFileResponse.self, from: data)
+                let fileObj = try JSONDecoder().decode(GitHubFileResponse.self, from: data)
                 self.lastKnownSHA = fileObj.sha
-                let textContent = Self.decodeBase64Payload(fileObj.content ?? "")
+                let textContent = Self.decodeGitHubBase64(fileObj.content ?? "")
                 let parsed = Self.parseChatTxt(textContent)
                 self.cachedMessages = parsed
                 return parsed
@@ -1624,9 +1725,7 @@ private actor CloudQADataRepository {
         commitMessage: String,
         mutator: @Sendable ([LiveChatMessage]) -> [LiveChatMessage]
     ) async throws -> [LiveChatMessage] {
-        var token = try await NetlifyUnknowTokenResolver.shared.resolveCloudToken()
-        let owner = ChatBackendConfig.storageOwner
-        let apiHost = VaultStringShield.apiHost
+        var token = try await NetlifyUnknowTokenResolver.shared.resolveGitHubToken()
 
         for attempt in 0..<3 {
             let currentSnapshot = try await fetchLatestContentAndSHA(token: token)
@@ -1639,18 +1738,18 @@ private actor CloudQADataRepository {
             let serializedTxt = Self.serializeChatTxt(updatedList)
             let base64Content = Data(serializedTxt.utf8).base64EncodedString()
 
-            let putURL = URL(string: "https://\(apiHost)/repos/\(owner)/\(ChatBackendConfig.configRepo)/contents/\(ChatBackendConfig.chatDataPath)")!
+            let putURL = URL(string: "https://api.github.com/repos/\(ChatBackendConfig.storageOwner)/\(ChatBackendConfig.chatRepo)/contents/\(ChatBackendConfig.chatFilePath)")!
             var putReq = URLRequest(url: putURL)
             putReq.httpMethod = "PUT"
             putReq.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-            putReq.setValue(acceptHeaderValue, forHTTPHeaderField: "Accept")
+            putReq.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
             putReq.setValue("application/json", forHTTPHeaderField: "Content-Type")
-            putReq.setValue("2022-11-28", forHTTPHeaderField: apiVersionHeaderName)
+            putReq.setValue("2022-11-28", forHTTPHeaderField: "X-GitHub-Api-Version")
 
             var body: [String: Any] = [
                 "message": commitMessage,
                 "content": base64Content,
-                "branch": ChatBackendConfig.defaultBranch
+                "branch": ChatBackendConfig.chatBranch
             ]
             if let sha = currentSnapshot.sha {
                 body["sha"] = sha
@@ -1659,7 +1758,7 @@ private actor CloudQADataRepository {
 
             let (resData, res) = try await URLSession.shared.data(for: putReq)
             guard let http = res as? HTTPURLResponse else {
-                throw NSError(domain: "CloudQA", code: -1, userInfo: [NSLocalizedDescriptionKey: "Mất kết nối tới máy chủ Hỏi Đáp."])
+                throw NSError(domain: "ChatSync", code: -1, userInfo: [NSLocalizedDescriptionKey: "Mất kết nối mạng tới máy chủ Hỏi Đáp."])
             }
 
             if http.statusCode == 200 || http.statusCode == 201 {
@@ -1676,14 +1775,14 @@ private actor CloudQADataRepository {
                 continue
             } else if http.statusCode == 401 {
                 await NetlifyUnknowTokenResolver.shared.invalidateToken()
-                token = try await NetlifyUnknowTokenResolver.shared.resolveCloudToken(forceRefresh: true)
+                token = try await NetlifyUnknowTokenResolver.shared.resolveGitHubToken(forceRefresh: true)
                 continue
             } else {
-                throw NSError(domain: "CloudQA", code: http.statusCode, userInfo: [NSLocalizedDescriptionKey: "Máy chủ đang bận, vui lòng gửi lại sau giây lát."])
+                throw NSError(domain: "ChatSync", code: http.statusCode, userInfo: [NSLocalizedDescriptionKey: "Máy chủ chưa thể lưu tin nhắn lúc này. Vui lòng thử lại."])
             }
         }
 
-        throw NSError(domain: "CloudQA", code: 409, userInfo: [NSLocalizedDescriptionKey: "Đang có nhiều phản hồi cùng lúc, vui lòng bấm gửi lại."])
+        throw NSError(domain: "ChatSync", code: 409, userInfo: [NSLocalizedDescriptionKey: "Đang có nhiều người gửi cùng lúc, vui lòng bấm gửi lại."])
     }
 
     private func fetchLatestContentAndSHA(token: String) async throws -> (messages: [LiveChatMessage], sha: String?) {
@@ -1691,8 +1790,8 @@ private actor CloudQADataRepository {
         req.httpMethod = "GET"
         req.cachePolicy = .reloadIgnoringLocalAndRemoteCacheData
         req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-        req.setValue(acceptHeaderValue, forHTTPHeaderField: "Accept")
-        req.setValue("2022-11-28", forHTTPHeaderField: apiVersionHeaderName)
+        req.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
+        req.setValue("2022-11-28", forHTTPHeaderField: "X-GitHub-Api-Version")
 
         let (data, response) = try await URLSession.shared.data(for: req)
         guard let http = response as? HTTPURLResponse else {
@@ -1702,14 +1801,14 @@ private actor CloudQADataRepository {
             return ([], nil)
         }
         if http.statusCode == 200 {
-            let fileObj = try JSONDecoder().decode(CloudFileResponse.self, from: data)
-            let decoded = Self.decodeBase64Payload(fileObj.content ?? "")
+            let fileObj = try JSONDecoder().decode(GitHubFileResponse.self, from: data)
+            let decoded = Self.decodeGitHubBase64(fileObj.content ?? "")
             return (Self.parseChatTxt(decoded), fileObj.sha)
         }
         return (cachedMessages, lastKnownSHA)
     }
 
-    private static func decodeBase64Payload(_ rawBase64: String) -> String {
+    private static func decodeGitHubBase64(_ rawBase64: String) -> String {
         let cleaned = rawBase64.replacingOccurrences(of: "\n", with: "").replacingOccurrences(of: "\r", with: "")
         guard let data = Data(base64Encoded: cleaned),
               let text = String(data: data, encoding: .utf8) else {
@@ -1758,7 +1857,7 @@ private actor CloudQADataRepository {
     }
 }
 
-// MARK: - HELPER GOOGLE OAUTH 2.0 (PKCE)
+// MARK: - HELPER ĐĂNG NHẬP THẬT GOOGLE OAUTH 2.0 (PKCE)
 private enum OAuthPKCEHelper {
     static func generateCodeVerifier() -> String {
         var bytes = [UInt8](repeating: 0, count: 32)
@@ -1803,8 +1902,8 @@ private final class GoogleAuthWindowAnchorProvider: NSObject, ASWebAuthenticatio
     }
 }
 
-// MARK: - XỬ LÝ ẢNH & VIDEO TRƯỚC KHI UPLOAD
-private enum ChatMediaPreparer {
+// MARK: - IMAGE COMPRESSION HELPER
+private enum ChatImagePreparer {
     static func compressForUpload(_ image: UIImage, maxDimension: CGFloat = 1560, quality: CGFloat = 0.80) -> Data? {
         let size = image.size
         let maxSide = max(size.width, size.height)
@@ -1823,47 +1922,32 @@ private enum ChatMediaPreparer {
 
         return targetImage.jpegData(compressionQuality: quality)
     }
-
-    static func extractVideoThumbnailAndDuration(from fileURL: URL) -> (thumbnail: UIImage?, durationText: String?) {
-        let asset = AVURLAsset(url: fileURL)
-        let generator = AVAssetImageGenerator(asset: asset)
-        generator.appliesPreferredTrackTransform = true
-        generator.maximumSize = CGSize(width: 900, height: 900)
-
-        let thumb: UIImage?
-        if let cgImage = try? generator.copyCGImage(at: CMTime(seconds: 0.2, preferredTimescale: 600), actualTime: nil) {
-            thumb = UIImage(cgImage: cgImage)
-        } else {
-            thumb = nil
-        }
-
-        let seconds = Int(round(CMTimeGetSeconds(asset.duration)))
-        let durStr: String?
-        if seconds > 0 {
-            let mins = seconds / 60
-            let secs = seconds % 60
-            durStr = String(format: "%d:%02d", mins, secs)
-        } else {
-            durStr = nil
-        }
-
-        return (thumb, durStr)
-    }
 }
 
-// MARK: - PICKERS: CHỌN ẢNH + VIDEO TỪ THƯ VIỆN & CHỌN TỆP TỚI 100MB
+// MARK: - PICKERS (CHỌN ẢNH, CHỌN VIDEO TỪ THƯ VIỆN & CHỌN TỆP TỚI 100MB)
 private struct ChatMediaLibraryPickerSheet: UIViewControllerRepresentable {
+    enum MediaFilterMode {
+        case imageOnly
+        case videoOnly
+    }
+
+    let filterMode: MediaFilterMode
     var onSelectImage: (UIImage, String) -> Void
-    var onSelectVideo: (URL, Int64, String, UIImage?, String?) -> Void
+    var onSelectVideo: (URL, Int64, String, UIImage?) -> Void
     var onError: (String) -> Void
 
     func makeCoordinator() -> Coordinator {
-        Coordinator(onSelectImage: onSelectImage, onSelectVideo: onSelectVideo, onError: onError)
+        Coordinator(
+            filterMode: filterMode,
+            onSelectImage: onSelectImage,
+            onSelectVideo: onSelectVideo,
+            onError: onError
+        )
     }
 
     func makeUIViewController(context: Context) -> PHPickerViewController {
         var config = PHPickerConfiguration(photoLibrary: .shared())
-        config.filter = .any(of: [.images, .videos])
+        config.filter = (filterMode == .imageOnly) ? .images : .videos
         config.selectionLimit = 1
         config.preferredAssetRepresentationMode = .current
         let picker = PHPickerViewController(configuration: config)
@@ -1874,15 +1958,18 @@ private struct ChatMediaLibraryPickerSheet: UIViewControllerRepresentable {
     func updateUIViewController(_ uiViewController: PHPickerViewController, context: Context) {}
 
     final class Coordinator: NSObject, PHPickerViewControllerDelegate {
+        let filterMode: MediaFilterMode
         let onSelectImage: (UIImage, String) -> Void
-        let onSelectVideo: (URL, Int64, String, UIImage?, String?) -> Void
+        let onSelectVideo: (URL, Int64, String, UIImage?) -> Void
         let onError: (String) -> Void
 
         init(
+            filterMode: MediaFilterMode,
             onSelectImage: @escaping (UIImage, String) -> Void,
-            onSelectVideo: @escaping (URL, Int64, String, UIImage?, String?) -> Void,
+            onSelectVideo: @escaping (URL, Int64, String, UIImage?) -> Void,
             onError: @escaping (String) -> Void
         ) {
+            self.filterMode = filterMode
             self.onSelectImage = onSelectImage
             self.onSelectVideo = onSelectVideo
             self.onError = onError
@@ -1892,12 +1979,11 @@ private struct ChatMediaLibraryPickerSheet: UIViewControllerRepresentable {
             picker.dismiss(animated: true)
             guard let provider = results.first?.itemProvider else { return }
 
-            // Kiểm tra Video trước
-            if provider.hasItemConformingToTypeIdentifier(UTType.movie.identifier) {
+            if filterMode == .videoOnly || provider.hasItemConformingToTypeIdentifier(UTType.movie.identifier) {
                 let suggested = provider.suggestedName ?? "video"
-                provider.loadFileRepresentation(forTypeIdentifier: UTType.movie.identifier) { [weak self] url, error in
+                provider.loadFileRepresentation(forTypeIdentifier: UTType.movie.identifier) { [weak self] tempURL, error in
                     guard let self = self else { return }
-                    guard let sourceURL = url, error == nil else {
+                    guard let sourceURL = tempURL, error == nil else {
                         DispatchQueue.main.async {
                             self.onError("Không thể đọc video đã chọn.")
                         }
@@ -1906,27 +1992,27 @@ private struct ChatMediaLibraryPickerSheet: UIViewControllerRepresentable {
 
                     let ext = sourceURL.pathExtension.isEmpty ? "mp4" : sourceURL.pathExtension.lowercased()
                     let safeFileName = "\(suggested).\(ext)"
-                    let tempURL = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString)_\(safeFileName)")
+                    let localCopy = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString)_\(safeFileName)")
 
                     do {
-                        if FileManager.default.fileExists(atPath: tempURL.path) {
-                            try? FileManager.default.removeItem(at: tempURL)
+                        if FileManager.default.fileExists(atPath: localCopy.path) {
+                            try? FileManager.default.removeItem(at: localCopy)
                         }
-                        try FileManager.default.copyItem(at: sourceURL, to: tempURL)
-                        let attrs = try FileManager.default.attributesOfItem(atPath: tempURL.path)
-                        let size = (attrs[.size] as? Int64) ?? 0
+                        try FileManager.default.copyItem(at: sourceURL, to: localCopy)
+                        let attr = try FileManager.default.attributesOfItem(atPath: localCopy.path)
+                        let fileSize = (attr[.size] as? Int64) ?? 0
 
-                        if size > Int64(ChatBackendConfig.maxAttachmentBytes) {
-                            try? FileManager.default.removeItem(at: tempURL)
+                        if fileSize > Int64(ChatBackendConfig.maxAttachmentBytes) {
+                            try? FileManager.default.removeItem(at: localCopy)
                             DispatchQueue.main.async {
-                                self.onError("Video vượt quá giới hạn 100MB. Vui lòng chọn video ngắn hơn.")
+                                self.onError("Video vượt quá giới hạn 100MB. Vui lòng chọn video ngắn hoặc nhẹ hơn.")
                             }
                             return
                         }
 
-                        let meta = ChatMediaPreparer.extractVideoThumbnailAndDuration(from: tempURL)
+                        let thumb = GuideImageCacheManager.generateLocalVideoThumbnail(fileURL: localCopy)
                         DispatchQueue.main.async {
-                            self.onSelectVideo(tempURL, size, safeFileName, meta.thumbnail, meta.durationText)
+                            self.onSelectVideo(localCopy, fileSize, safeFileName, thumb)
                         }
                     } catch {
                         DispatchQueue.main.async {
@@ -1937,7 +2023,6 @@ private struct ChatMediaLibraryPickerSheet: UIViewControllerRepresentable {
                 return
             }
 
-            // Nếu là Hình ảnh
             if provider.canLoadObject(ofClass: UIImage.self) {
                 let suggested = provider.suggestedName ?? "photo"
                 provider.loadObject(ofClass: UIImage.self) { [weak self] object, _ in
@@ -1952,7 +2037,7 @@ private struct ChatMediaLibraryPickerSheet: UIViewControllerRepresentable {
 }
 
 private struct ChatDocumentPickerSheet: UIViewControllerRepresentable {
-    var onSelectFile: (URL, Int64, String, PendingChatAttachment.Kind, UIImage?, String?) -> Void
+    var onSelectFile: (URL, Int64, String, UIImage?, Bool) -> Void
     var onError: (String) -> Void
 
     func makeCoordinator() -> Coordinator {
@@ -1969,11 +2054,11 @@ private struct ChatDocumentPickerSheet: UIViewControllerRepresentable {
     func updateUIViewController(_ uiViewController: UIDocumentPickerViewController, context: Context) {}
 
     final class Coordinator: NSObject, UIDocumentPickerDelegate {
-        let onSelectFile: (URL, Int64, String, PendingChatAttachment.Kind, UIImage?, String?) -> Void
+        let onSelectFile: (URL, Int64, String, UIImage?, Bool) -> Void
         let onError: (String) -> Void
 
         init(
-            onSelectFile: @escaping (URL, Int64, String, PendingChatAttachment.Kind, UIImage?, String?) -> Void,
+            onSelectFile: @escaping (URL, Int64, String, UIImage?, Bool) -> Void,
             onError: @escaping (String) -> Void
         ) {
             self.onSelectFile = onSelectFile
@@ -1988,6 +2073,14 @@ private struct ChatDocumentPickerSheet: UIViewControllerRepresentable {
             }
 
             do {
+                let values = try url.resourceValues(forKeys: [.fileSizeKey])
+                let fileSize = Int64(values.fileSize ?? 0)
+
+                if fileSize > Int64(ChatBackendConfig.maxAttachmentBytes) {
+                    onError("Tệp vượt quá giới hạn 100MB. Vui lòng chọn tệp từ 100MB trở xuống.")
+                    return
+                }
+
                 let tempDir = FileManager.default.temporaryDirectory
                 let safeTempURL = tempDir.appendingPathComponent("\(UUID().uuidString)_\(url.lastPathComponent)")
                 if FileManager.default.fileExists(atPath: safeTempURL.path) {
@@ -1995,29 +2088,34 @@ private struct ChatDocumentPickerSheet: UIViewControllerRepresentable {
                 }
                 try FileManager.default.copyItem(at: url, to: safeTempURL)
 
-                let attr = try? FileManager.default.attributesOfItem(atPath: safeTempURL.path)
-                let actualSize = (attr?[.size] as? Int64) ?? 0
+                let actualSize: Int64
+                if fileSize > 0 {
+                    actualSize = fileSize
+                } else {
+                    let attr = try? FileManager.default.attributesOfItem(atPath: safeTempURL.path)
+                    actualSize = (attr?[.size] as? Int64) ?? 0
+                }
 
                 if actualSize > Int64(ChatBackendConfig.maxAttachmentBytes) {
                     try? FileManager.default.removeItem(at: safeTempURL)
-                    onError("Tệp vượt quá giới hạn 100MB. Vui lòng chọn tệp từ 100MB trở xuống.")
+                    onError("Tệp vượt quá giới hạn 100MB. Vui lòng chọn tệp nhỏ hơn.")
                     return
                 }
 
                 let fileName = url.lastPathComponent
                 let ext = url.pathExtension.lowercased()
                 let imageExts: Set<String> = ["jpg", "jpeg", "png", "webp", "heic", "gif"]
-                let videoExts: Set<String> = ["mp4", "mov", "m4v"]
+                let videoExts: Set<String> = ["mp4", "mov", "m4v", "webm"]
 
                 if videoExts.contains(ext) {
-                    let meta = ChatMediaPreparer.extractVideoThumbnailAndDuration(from: safeTempURL)
-                    onSelectFile(safeTempURL, actualSize, fileName, .video, meta.thumbnail, meta.durationText)
+                    let thumb = GuideImageCacheManager.generateLocalVideoThumbnail(fileURL: safeTempURL)
+                    onSelectFile(safeTempURL, actualSize, fileName, thumb, true)
                 } else if imageExts.contains(ext), actualSize < 15 * 1024 * 1024,
                           let data = try? Data(contentsOf: safeTempURL),
                           let img = UIImage(data: data) {
-                    onSelectFile(safeTempURL, actualSize, fileName, .image, img, nil)
+                    onSelectFile(safeTempURL, actualSize, fileName, img, false)
                 } else {
-                    onSelectFile(safeTempURL, actualSize, fileName, .file, nil, nil)
+                    onSelectFile(safeTempURL, actualSize, fileName, nil, false)
                 }
             } catch {
                 onError("Không thể đọc tệp đã chọn.")
@@ -2028,7 +2126,7 @@ private struct ChatDocumentPickerSheet: UIViewControllerRepresentable {
 
 // MARK: - VIEW MODEL HỎI ĐÁP (Q&A)
 @MainActor
-final class CloudRealtimeQAViewModel: ObservableObject {
+final class GitHubRealtimeChatViewModel: ObservableObject {
     @Published var currentUser: VerifiedChatUser? = nil
     @Published var messages: [LiveChatMessage] = []
     @Published var inputText: String = ""
@@ -2068,11 +2166,12 @@ final class CloudRealtimeQAViewModel: ObservableObject {
         pendingAttachment = nil
     }
 
+    // MARK: Đăng nhập thật bằng Google OAuth 2.0 (PKCE)
     func signInWithGoogleReal() {
         errorBanner = nil
         let clientID = ChatBackendConfig.googleIOSClientID.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !clientID.isEmpty, let scheme = OAuthPKCEHelper.reversedClientScheme(from: clientID) else {
-            errorBanner = "Chưa cấu hình Google Client ID hợp lệ."
+            errorBanner = "Chưa cấu hình đăng nhập Google hợp lệ."
             return
         }
 
@@ -2103,7 +2202,7 @@ final class CloudRealtimeQAViewModel: ObservableObject {
                 }
                 if error != nil {
                     self.isSigningIn = false
-                    self.errorBanner = "Xác thực Google không thành công."
+                    self.errorBanner = "Xác thực đăng nhập Google bị gián đoạn."
                     return
                 }
                 guard let callbackURL = callbackURL,
@@ -2170,10 +2269,10 @@ final class CloudRealtimeQAViewModel: ObservableObject {
                 )
                 setVerifiedUser(user)
             } else {
-                errorBanner = "Tài khoản Google không hợp lệ."
+                errorBanner = "Tài khoản Google không cung cấp địa chỉ Gmail hợp lệ."
             }
         } catch {
-            errorBanner = "Lỗi kết nối tới máy chủ Google."
+            errorBanner = "Lỗi kết nối máy chủ Google OAuth."
         }
     }
 
@@ -2183,9 +2282,9 @@ final class CloudRealtimeQAViewModel: ObservableObject {
         setVerifiedUser(nil)
     }
 
-    // MARK: Đính kèm Ảnh, Video & Tệp
+    // MARK: Chọn Ảnh, Video & File đính kèm (tối đa 100MB)
     func attachPickedImage(_ image: UIImage, fileName: String) {
-        guard let compressed = ChatMediaPreparer.compressForUpload(image) else {
+        guard let compressed = ChatImagePreparer.compressForUpload(image) else {
             errorBanner = "Không thể xử lý ảnh đã chọn."
             return
         }
@@ -2198,13 +2297,12 @@ final class CloudRealtimeQAViewModel: ObservableObject {
                 fileURL: nil,
                 fileSize: Int64(compressed.count),
                 fileName: fileName,
-                previewImage: image,
-                durationText: nil
+                previewImage: image
             )
         }
     }
 
-    func attachPickedVideo(fileURL: URL, fileSize: Int64, fileName: String, thumbnail: UIImage?, durationText: String?) {
+    func attachPickedVideo(fileURL: URL, fileSize: Int64, fileName: String, thumbnail: UIImage?) {
         clearPendingAttachment()
         errorBanner = nil
         withAnimation(.spring(response: 0.25, dampingFraction: 0.8)) {
@@ -2214,23 +2312,20 @@ final class CloudRealtimeQAViewModel: ObservableObject {
                 fileURL: fileURL,
                 fileSize: fileSize,
                 fileName: fileName,
-                previewImage: thumbnail,
-                durationText: durationText
+                previewImage: thumbnail
             )
         }
     }
 
-    func attachPickedDocument(
-        fileURL: URL,
-        fileSize: Int64,
-        fileName: String,
-        kind: PendingChatAttachment.Kind,
-        previewImage: UIImage?,
-        durationText: String?
-    ) {
+    func attachPickedDocument(fileURL: URL, fileSize: Int64, fileName: String, previewImage: UIImage?, isVideo: Bool) {
+        if isVideo {
+            attachPickedVideo(fileURL: fileURL, fileSize: fileSize, fileName: fileName, thumbnail: previewImage)
+            return
+        }
+
         clearPendingAttachment()
         errorBanner = nil
-        if kind == .image, let preview = previewImage, let compressed = ChatMediaPreparer.compressForUpload(preview) {
+        if let preview = previewImage, let compressed = ChatImagePreparer.compressForUpload(preview) {
             try? FileManager.default.removeItem(at: fileURL)
             withAnimation(.spring(response: 0.25, dampingFraction: 0.8)) {
                 pendingAttachment = PendingChatAttachment(
@@ -2239,37 +2334,35 @@ final class CloudRealtimeQAViewModel: ObservableObject {
                     fileURL: nil,
                     fileSize: Int64(compressed.count),
                     fileName: fileName,
-                    previewImage: preview,
-                    durationText: nil
+                    previewImage: preview
                 )
             }
         } else {
             withAnimation(.spring(response: 0.25, dampingFraction: 0.8)) {
                 pendingAttachment = PendingChatAttachment(
-                    kind: kind,
+                    kind: .file,
                     data: nil,
                     fileURL: fileURL,
                     fileSize: fileSize,
                     fileName: fileName,
-                    previewImage: previewImage,
-                    durationText: durationText
+                    previewImage: nil
                 )
             }
         }
     }
 
-    // MARK: Kết nối đồng bộ thời gian thực
+    // MARK: Kết nối đồng bộ tin nhắn + Luồng tín hiệu tức thì
     func startConnection() {
         guard syncPollingTask == nil else { return }
         isLoadingHistory = messages.isEmpty
 
         syncPollingTask = Task { [weak self] in
             guard let self = self else { return }
-            _ = try? await NetlifyUnknowTokenResolver.shared.resolveCloudToken()
+            _ = try? await NetlifyUnknowTokenResolver.shared.resolveGitHubToken()
 
             while !Task.isCancelled {
                 do {
-                    let loaded = try await CloudQADataRepository.shared.fetchMessages()
+                    let loaded = try await GitHubChatTxtRepository.shared.fetchMessages()
                     self.applyLoadedMessages(loaded)
                     self.isConnected = true
                     self.isLoadingHistory = false
@@ -2353,7 +2446,7 @@ final class CloudRealtimeQAViewModel: ObservableObject {
         _ = try? await URLSession.shared.data(for: req)
     }
 
-    // MARK: Gửi câu hỏi / phản hồi
+    // MARK: Gửi câu hỏi / trả lời + Upload Ảnh / Video / Tệp 100MB
     func sendMessage() {
         guard let user = currentUser, !isSending else { return }
         let trimmed = inputText.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -2389,14 +2482,14 @@ final class CloudRealtimeQAViewModel: ObservableObject {
                 if let att = attachmentToSend {
                     switch att.kind {
                     case .image:
-                        self.uploadStatusText = "Đang tải hình ảnh lên đám mây..."
+                        self.uploadStatusText = "Đang tải hình ảnh lên..."
                     case .video:
-                        self.uploadStatusText = "Đang tải video (\(att.formattedSize)) lên đám mây..."
+                        self.uploadStatusText = "Đang tải video (\(att.formattedSize)) lên..."
                     case .file:
-                        self.uploadStatusText = "Đang tải tệp (\(att.formattedSize)) lên đám mây..."
+                        self.uploadStatusText = "Đang tải tệp (\(att.formattedSize)) lên..."
                     }
 
-                    let remoteURL = try await CloudMediaShardUploader.shared.uploadAttachment(
+                    let remoteURL = try await GitHubMediaUploader.shared.uploadAttachment(
                         attachment: att,
                         senderName: cleanSenderName
                     )
@@ -2406,8 +2499,11 @@ final class CloudRealtimeQAViewModel: ObservableObject {
                     }
 
                     if let preview = att.previewImage {
-                        let key = att.kind == .video ? "vidthumb_\(remoteURL)" : remoteURL
-                        GuideImageCacheManager.shared.storeImage(preview, for: key)
+                        if att.kind == .video {
+                            GuideImageCacheManager.shared.storeImage(preview, for: "vid_thumb_\(remoteURL)")
+                        } else {
+                            GuideImageCacheManager.shared.storeImage(preview, for: remoteURL)
+                        }
                     }
 
                     uploadedURL = remoteURL
@@ -2441,8 +2537,8 @@ final class CloudRealtimeQAViewModel: ObservableObject {
                     self.messages.append(newMsg)
                 }
 
-                let savedList = try await CloudQADataRepository.shared.mutateChatTxt(
-                    commitMessage: "Update Q&A"
+                let savedList = try await GitHubChatTxtRepository.shared.mutateChatTxt(
+                    commitMessage: "Q&A from \(cleanSenderName)"
                 ) { existing in
                     var next = existing
                     if !next.contains(where: { $0.id == newMsg.id }) {
@@ -2454,7 +2550,7 @@ final class CloudRealtimeQAViewModel: ObservableObject {
                 self.applyLoadedMessages(savedList)
                 await self.broadcastInstantSignal(newMsg)
             } catch {
-                self.errorBanner = error.localizedDescription
+                self.errorBanner = SafeUIMessageSanitizer.clean(error.localizedDescription)
                 self.inputText = backupText
                 self.replyingTo = backupReply
                 self.pendingAttachment = backupAttachment
@@ -2470,8 +2566,8 @@ final class CloudRealtimeQAViewModel: ObservableObject {
 
         Task {
             do {
-                let updated = try await CloudQADataRepository.shared.mutateChatTxt(
-                    commitMessage: "Remove item"
+                let updated = try await GitHubChatTxtRepository.shared.mutateChatTxt(
+                    commitMessage: "Delete Q&A \(msg.id)"
                 ) { existing in
                     existing.filter { $0.id != msg.id }
                 }
@@ -2481,84 +2577,82 @@ final class CloudRealtimeQAViewModel: ObservableObject {
                 tombstone.isDeleted = true
                 await self.broadcastInstantSignal(tombstone)
             } catch {
-                self.errorBanner = "Không thể thu hồi nội dung lúc này."
+                self.errorBanner = "Không thu hồi được tin nhắn lúc này."
             }
         }
     }
 }
 
-// MARK: - GIAO DIỆN HỎI ĐÁP (TIN NHẮN NỔI TRỰC TIẾP TRÊN NỀN PHÍA SAU - KHÔNG CÒN KHUNG BAO)
-struct CloudQAForumView: SwiftUI.View {
-    @ObservedObject var vm: CloudRealtimeQAViewModel
-    @Binding var activeTab: NewsSegmentTab
+// MARK: - GIAO DIỆN HỎI ĐÁP (Q&A) TRỰC TIẾP TRÊN NỀN PHÍA SAU (KHÔNG CÓ KHUNG BỌC TIN NHẮN)
+struct GitHubQAForumView: SwiftUI.View {
+    @ObservedObject var vm: GitHubRealtimeChatViewModel
+    @ObservedObject private var downloadManager = DirectAttachmentDownloadManager.shared
     let isTabSelected: Bool
-    let onTapSignOut: () -> Void
 
-    @State private var showMediaPicker = false
+    @State private var showPhotoPicker = false
+    @State private var showVideoPicker = false
     @State private var showDocumentPicker = false
     @State private var fullScreenImageURL: String? = nil
     @State private var inputFieldHeight: CGFloat = 38
 
     var body: some SwiftUI.View {
-        VStack(spacing: 0) {
-            // Khung Banner đầu trang gọn đẹp có sẵn 2 icon
-            IntegratedBannerSwitchHeader(
-                activeTab: $activeTab,
-                isOnline: vm.isConnected,
-                isSignedIn: vm.currentUser != nil,
-                onTapSignOut: onTapSignOut
-            )
-            .padding(.horizontal, 12)
-            .padding(.top, 6)
-            .padding(.bottom, 4)
-
-            if let err = vm.errorBanner {
+        VStack(spacing: 6) {
+            if let err = vm.errorBanner ?? downloadManager.errorMessage {
                 HStack(spacing: 8) {
                     SwiftUI.Image(systemName: "exclamationmark.triangle.fill")
                         .foregroundColor(CSSTheme.red)
-                    SwiftUI.Text(err)
+                    SwiftUI.Text(SafeUIMessageSanitizer.clean(err))
                         .font(.system(size: 12.5, weight: .semibold))
                         .foregroundColor(CSSTheme.red)
                         .fixedSize(horizontal: false, vertical: true)
                     Spacer()
                     SwiftUI.Button {
                         vm.errorBanner = nil
+                        downloadManager.errorMessage = nil
                     } label: {
                         SwiftUI.Image(systemName: "xmark.circle.fill")
                             .foregroundColor(CSSTheme.red.opacity(0.75))
                     }
                 }
                 .padding(.horizontal, 12)
-                .padding(.vertical, 8)
+                .padding(.vertical, 9)
                 .background(CSSTheme.cardBackground.opacity(0.95))
-                .clipShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 13, style: .continuous).stroke(CSSTheme.red.opacity(0.25), lineWidth: 1))
-                .padding(.horizontal, 12)
-                .padding(.bottom, 4)
+                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(CSSTheme.red.opacity(0.25), lineWidth: 1))
+                .padding(.horizontal, 14)
             }
 
-            // VÙNG TIN NHẮN TRONG SUỐT HOÀN TOÀN (KHÔNG KHUNG VIỀN, HIỆN THẲNG TRÊN NỀN GRADIENT PHÍA SAU)
-            openBackgroundMessagesList
+            // DANH SÁCH TIN NHẮN HIỂN THỊ TRỰC TIẾP TRÊN NỀN GRADIENT PHÍA SAU (BỎ HOÀN TOÀN KHUNG CHỨA)
+            messagesScrollArea
 
             if vm.currentUser != nil {
                 composerArea
                     .padding(.horizontal, 10)
-                    .padding(.top, 4)
                     .padding(.bottom, 6)
             } else {
                 googleRealSignInButtonArea
-                    .padding(.horizontal, 12)
-                    .padding(.top, 4)
+                    .padding(.horizontal, 14)
                     .padding(.bottom, 8)
             }
         }
-        .sheet(isPresented: $showMediaPicker) {
+        .sheet(isPresented: $showPhotoPicker) {
             ChatMediaLibraryPickerSheet(
+                filterMode: .imageOnly,
                 onSelectImage: { image, name in
                     vm.attachPickedImage(image, fileName: name)
                 },
-                onSelectVideo: { videoURL, size, name, thumb, duration in
-                    vm.attachPickedVideo(fileURL: videoURL, fileSize: size, fileName: name, thumbnail: thumb, durationText: duration)
+                onSelectVideo: { _, _, _, _ in },
+                onError: { errMsg in
+                    vm.errorBanner = errMsg
+                }
+            )
+        }
+        .sheet(isPresented: $showVideoPicker) {
+            ChatMediaLibraryPickerSheet(
+                filterMode: .videoOnly,
+                onSelectImage: { _, _ in },
+                onSelectVideo: { videoURL, size, name, thumb in
+                    vm.attachPickedVideo(fileURL: videoURL, fileSize: size, fileName: name, thumbnail: thumb)
                 },
                 onError: { errMsg in
                     vm.errorBanner = errMsg
@@ -2567,14 +2661,13 @@ struct CloudQAForumView: SwiftUI.View {
         }
         .sheet(isPresented: $showDocumentPicker) {
             ChatDocumentPickerSheet(
-                onSelectFile: { fileURL, fileSize, name, kind, previewImg, dur in
+                onSelectFile: { fileURL, fileSize, name, previewImg, isVideo in
                     vm.attachPickedDocument(
                         fileURL: fileURL,
                         fileSize: fileSize,
                         fileName: name,
-                        kind: kind,
                         previewImage: previewImg,
-                        durationText: dur
+                        isVideo: isVideo
                     )
                 },
                 onError: { errMsg in
@@ -2611,11 +2704,11 @@ struct CloudQAForumView: SwiftUI.View {
         }
     }
 
-    private var openBackgroundMessagesList: some SwiftUI.View {
+    private var messagesScrollArea: some SwiftUI.View {
         ScrollViewReader { proxy in
-            ZStack {
+            ZStack(alignment: .top) {
                 ScrollView(showsIndicators: false) {
-                    LazyVStack(spacing: 13) {
+                    LazyVStack(spacing: 12) {
                         if vm.messages.isEmpty && !vm.isLoadingHistory {
                             emptyQAPlaceholder
                                 .padding(.top, 70)
@@ -2637,17 +2730,14 @@ struct CloudQAForumView: SwiftUI.View {
                                     },
                                     onTapImage: { imageURL in
                                         fullScreenImageURL = imageURL
-                                    },
-                                    onReportError: { errMsg in
-                                        vm.errorBanner = errMsg
                                     }
                                 )
                                 .id(msg.id)
                             }
                         }
                     }
-                    .padding(.horizontal, 10)
-                    .padding(.top, 8)
+                    .padding(.horizontal, 12)
+                    .padding(.top, 4)
                     .padding(.bottom, 14)
                 }
                 .background(SwiftUI.Color.clear)
@@ -2659,7 +2749,7 @@ struct CloudQAForumView: SwiftUI.View {
                     VStack(spacing: 9) {
                         ProgressView()
                             .tint(CSSTheme.primary)
-                        SwiftUI.Text("Đang tải câu hỏi...")
+                        SwiftUI.Text("Đang đồng bộ Hỏi Đáp...")
                             .font(.system(size: 13, weight: .semibold))
                             .foregroundColor(CSSTheme.subText)
                     }
@@ -2667,9 +2757,11 @@ struct CloudQAForumView: SwiftUI.View {
                     .background(CSSTheme.cardBackground.opacity(0.92))
                     .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
                     .shadow(color: .black.opacity(0.06), radius: 8, x: 0, y: 4)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(SwiftUI.Color.clear)
             .onChange(of: vm.messages.last?.id) { lastID in
                 if let lastID = lastID {
                     withAnimation(.easeOut(duration: 0.25)) {
@@ -2689,11 +2781,16 @@ struct CloudQAForumView: SwiftUI.View {
         VStack(spacing: 12) {
             ZStack {
                 Circle()
-                    .fill(SwiftUI.Color.white.opacity(0.68))
+                    .fill(
+                        LinearGradient(
+                            colors: [CSSTheme.primary.opacity(0.16), CSSTheme.secondary.opacity(0.16)],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        )
+                    )
                     .frame(width: 68, height: 68)
-                    .shadow(color: CSSTheme.secondary.opacity(0.12), radius: 8, x: 0, y: 4)
-                SwiftUI.Image(systemName: "bubble.left.and.bubble.right.fill")
-                    .font(.system(size: 26, weight: .bold))
+                SwiftUI.Image(systemName: "bubble.left.and.exclamationmark.bubble.right.fill")
+                    .font(.system(size: 27, weight: .bold))
                     .foregroundColor(CSSTheme.secondary)
             }
 
@@ -2701,11 +2798,11 @@ struct CloudQAForumView: SwiftUI.View {
                 .font(.system(size: 16.5, weight: .heavy, design: .rounded))
                 .foregroundColor(CSSTheme.darkText)
 
-            SwiftUI.Text("Đặt câu hỏi, chia sẻ ảnh, video hoặc tệp đính kèm (tối đa 100MB).")
+            SwiftUI.Text("Hãy đặt câu hỏi, chia sẻ ảnh, video hoặc gửi tệp đính kèm (hỗ trợ tối đa 100MB).")
                 .font(.system(size: 13.5, weight: .medium))
                 .foregroundColor(CSSTheme.subText)
                 .multilineTextAlignment(.center)
-                .padding(.horizontal, 30)
+                .padding(.horizontal, 28)
         }
         .frame(maxWidth: .infinity)
     }
@@ -2799,12 +2896,19 @@ struct CloudQAForumView: SwiftUI.View {
                 pendingAttachmentPreviewBar(att)
             }
 
+            // THANH NHẬP ĐA DÒNG + MENU CHỌN ẢNH / VIDEO / TỆP
             HStack(alignment: .bottom, spacing: 7) {
                 Menu {
                     SwiftUI.Button {
-                        showMediaPicker = true
+                        showPhotoPicker = true
                     } label: {
-                        Label("Chọn Ảnh hoặc Video", systemImage: "photo.on.rectangle.angled")
+                        Label("Chọn Ảnh từ Thư viện", systemImage: "photo.on.rectangle.angled")
+                    }
+
+                    SwiftUI.Button {
+                        showVideoPicker = true
+                    } label: {
+                        Label("Chọn Video từ Thư viện", systemImage: "video.badge.plus")
                     }
 
                     SwiftUI.Button {
@@ -2831,7 +2935,7 @@ struct CloudQAForumView: SwiftUI.View {
                 MultilineExpandingTextView(
                     text: $vm.inputText,
                     dynamicHeight: $inputFieldHeight,
-                    placeholder: "Đặt câu hỏi hoặc phản hồi...",
+                    placeholder: "Đặt câu hỏi hoặc nhập phản hồi...",
                     minHeight: 38,
                     maxHeight: 118
                 )
@@ -2872,7 +2976,7 @@ struct CloudQAForumView: SwiftUI.View {
             }
             .padding(.horizontal, 7)
             .padding(.vertical, 6)
-            .background(CSSTheme.cardBackground.opacity(0.97))
+            .background(CSSTheme.cardBackground.opacity(0.96))
             .clipShape(RoundedRectangle(cornerRadius: 25, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: 25, style: .continuous)
@@ -2890,10 +2994,10 @@ struct CloudQAForumView: SwiftUI.View {
                         .resizable()
                         .scaledToFill()
                         .frame(width: 48, height: 48)
-                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .clipShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
                         .overlay(
-                            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                .strokeBorder(CSSTheme.mediaFrameBorderGradient, lineWidth: 1.8)
+                            RoundedRectangle(cornerRadius: 13, style: .continuous)
+                                .strokeBorder(CSSTheme.mediaFrameBorderGradient, lineWidth: 2.0)
                         )
 
                     if att.kind == .video {
@@ -2901,9 +3005,9 @@ struct CloudQAForumView: SwiftUI.View {
                             .fill(SwiftUI.Color.black.opacity(0.55))
                             .frame(width: 22, height: 22)
                         SwiftUI.Image(systemName: "play.fill")
-                            .font(.system(size: 10, weight: .bold))
+                            .font(.system(size: 9.5, weight: .bold))
                             .foregroundColor(.white)
-                            .offset(x: 1)
+                            .offset(x: 0.8)
                     }
                 }
             } else {
@@ -2911,7 +3015,7 @@ struct CloudQAForumView: SwiftUI.View {
                     RoundedRectangle(cornerRadius: 12, style: .continuous)
                         .fill(CSSTheme.primary.opacity(0.12))
                         .frame(width: 46, height: 46)
-                    SwiftUI.Image(systemName: att.kind == .video ? "video.fill" : "doc.zipper")
+                    SwiftUI.Image(systemName: att.kind == .video ? "film.fill" : "doc.zipper")
                         .font(.system(size: 19, weight: .bold))
                         .foregroundColor(CSSTheme.primary)
                 }
@@ -2923,15 +3027,8 @@ struct CloudQAForumView: SwiftUI.View {
                     .foregroundColor(CSSTheme.darkText)
                     .lineLimit(1)
 
-                let typeText: String = {
-                    switch att.kind {
-                    case .image: return "Hình ảnh"
-                    case .video: return att.durationText != nil ? "Video (\(att.durationText!))" : "Video"
-                    case .file: return "Tệp đính kèm"
-                    }
-                }()
-
-                SwiftUI.Text("\(typeText) • \(att.formattedSize)")
+                let kindLabel = att.kind == .video ? "Video" : (att.kind == .image ? "Hình ảnh" : "Tệp đính kèm")
+                SwiftUI.Text("\(kindLabel) • \(att.formattedSize) • Sẵn sàng gửi")
                     .font(.system(size: 11.5, weight: .semibold))
                     .foregroundColor(CSSTheme.secondary)
             }
@@ -2949,20 +3046,19 @@ struct CloudQAForumView: SwiftUI.View {
             }
         }
         .padding(9)
-        .background(CSSTheme.cardBackground.opacity(0.97))
+        .background(CSSTheme.cardBackground.opacity(0.96))
         .clipShape(RoundedRectangle(cornerRadius: 15, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 15, style: .continuous).stroke(CSSTheme.border, lineWidth: 1))
     }
 }
 
-// MARK: - BONG BÓNG HỎI ĐÁP (HỖ TRỢ ẢNH + VIDEO VIỀN ĐỒNG BỘ + FILE TẢI THẲNG VỀ MÁY, KHÔNG RÒ RỈ LINK)
+// MARK: - BONG BÓNG HỎI ĐÁP (HỖ TRỢ ẢNH, VIDEO CHUẨN VIỀN BO GÓC & FILE TẢI TRỰC TIẾP, KHÔNG LỘ LINK)
 private struct LiveChatBubbleRow: SwiftUI.View {
     let msg: LiveChatMessage
     let isMe: Bool
     let onReply: () -> Void
     let onDelete: () -> Void
     let onTapImage: (String) -> Void
-    let onReportError: (String) -> Void
 
     private static let formatter: DateFormatter = {
         let f = DateFormatter()
@@ -2974,18 +3070,23 @@ private struct LiveChatBubbleRow: SwiftUI.View {
         !msg.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
-    private var detectedKind: PendingChatAttachment.Kind? {
-        guard let url = msg.attachmentURL, !url.isEmpty else { return nil }
-        if msg.attachmentType == "video" { return .video }
-        if msg.attachmentType == "image" { return .image }
+    private var isVideoAttachment: Bool {
+        guard let url = msg.attachmentURL, !url.isEmpty else { return false }
+        if msg.attachmentType == "video" { return true }
         let lower = url.lowercased()
-        if lower.hasSuffix(".mp4") || lower.hasSuffix(".mov") || lower.hasSuffix(".m4v") {
-            return .video
-        }
-        if lower.hasSuffix(".jpg") || lower.hasSuffix(".jpeg") || lower.hasSuffix(".png") || lower.hasSuffix(".webp") || lower.hasSuffix(".gif") {
-            return .image
-        }
-        return .file
+        return lower.hasSuffix(".mp4") || lower.hasSuffix(".mov") || lower.hasSuffix(".m4v") || lower.hasSuffix(".webm")
+    }
+
+    private var isImageAttachment: Bool {
+        guard let url = msg.attachmentURL, !url.isEmpty, !isVideoAttachment else { return false }
+        if msg.attachmentType == "image" { return true }
+        let lower = url.lowercased()
+        return lower.hasSuffix(".jpg") || lower.hasSuffix(".jpeg") || lower.hasSuffix(".png") || lower.hasSuffix(".webp") || lower.hasSuffix(".gif")
+    }
+
+    private var isFileAttachment: Bool {
+        guard let url = msg.attachmentURL, !url.isEmpty else { return false }
+        return !isImageAttachment && !isVideoAttachment
     }
 
     var body: some SwiftUI.View {
@@ -2993,7 +3094,7 @@ private struct LiveChatBubbleRow: SwiftUI.View {
 
         HStack(alignment: .bottom, spacing: 8) {
             if isMe {
-                Spacer(minLength: 24)
+                Spacer(minLength: 28)
             } else {
                 CachedAvatarView(urlString: msg.senderAvatar, fallbackName: displaySender, size: 31)
             }
@@ -3011,42 +3112,41 @@ private struct LiveChatBubbleRow: SwiftUI.View {
                     .padding(.leading, 4)
                 }
 
-                // HIỂN THỊ ẢNH ĐÍNH KÈM
-                if detectedKind == .image, let imgURL = msg.attachmentURL {
+                // Hiển thị Ảnh đính kèm
+                if isImageAttachment, let imgURL = msg.attachmentURL {
                     ChatStyledAttachmentImageView(urlString: imgURL) {
                         onTapImage(imgURL)
                     }
                     .contextMenu {
-                        safeMessageContextMenu
+                        messageContextMenu
                     }
                 }
 
-                // HIỂN THỊ VIDEO ĐÍNH KÈM (BO GÓC 30PT & VIỀN GRADIENT GIỐNG HỆT KHUNG VIDEO TRONG MÃ)
-                if detectedKind == .video, let videoURL = msg.attachmentURL {
-                    ChatStyledVideoAttachmentView(
+                // Hiển thị Video đính kèm (Bo góc 30pt + Viền Gradient 4pt giống hệt mã chuẩn)
+                if isVideoAttachment, let videoURL = msg.attachmentURL {
+                    ChatStyledAttachmentVideoView(
                         urlString: videoURL,
                         fileName: msg.attachmentName ?? "Video.mp4"
                     )
                     .contextMenu {
-                        safeMessageContextMenu
+                        messageContextMenu
                     }
                 }
 
-                // HIỂN THỊ THẺ TỆP TẢI TRỰC TIẾP VỀ MÁY (KHÔNG QUA SAFARI)
-                if detectedKind == .file, let fileURL = msg.attachmentURL {
-                    ChatDirectDownloadFileCard(
+                // Hiển thị Thẻ File đính kèm (Nhấn là tải trực tiếp ngay trong app, không mở Safari)
+                if isFileAttachment, let fileURL = msg.attachmentURL {
+                    ChatFileAttachmentCard(
                         fileName: msg.attachmentName ?? "Tep_dinh_kem",
                         fileSize: msg.attachmentSize,
                         urlString: fileURL,
-                        isMe: isMe,
-                        onError: onReportError
+                        isMe: isMe
                     )
                     .contextMenu {
-                        safeMessageContextMenu
+                        messageContextMenu
                     }
                 }
 
-                // BONG BÓNG VĂN BẢN NỔI TRỰC TIẾP TRÊN NỀN GRADIENT
+                // Nội dung văn bản đa dòng hoặc Trích dẫn phản hồi
                 if hasText || msg.replyToText != nil {
                     VStack(alignment: .leading, spacing: 6) {
                         if let rName = msg.replyToName, let rText = msg.replyToText {
@@ -3081,7 +3181,7 @@ private struct LiveChatBubbleRow: SwiftUI.View {
                         }
                     }
                     .padding(.horizontal, 13.5)
-                    .padding(.vertical, 10)
+                    .padding(.vertical, 9.5)
                     .background(
                         Group {
                             if isMe {
@@ -3094,17 +3194,17 @@ private struct LiveChatBubbleRow: SwiftUI.View {
                     .clipShape(RoundedRectangle(cornerRadius: 19, style: .continuous))
                     .overlay(
                         RoundedRectangle(cornerRadius: 19, style: .continuous)
-                            .stroke(isMe ? SwiftUI.Color.white.opacity(0.25) : SwiftUI.Color.white.opacity(0.9), lineWidth: 1.1)
+                            .stroke(isMe ? SwiftUI.Color.clear : SwiftUI.Color.white, lineWidth: 1.2)
                     )
-                    .shadow(color: .black.opacity(isMe ? 0.10 : 0.05), radius: 7, x: 0, y: 3)
+                    .shadow(color: .black.opacity(isMe ? 0.10 : 0.05), radius: 6, x: 0, y: 3)
                     .contextMenu {
-                        safeMessageContextMenu
+                        messageContextMenu
                     }
                 }
 
                 HStack(spacing: 6) {
                     SwiftUI.Text(Self.formatter.string(from: msg.date))
-                        .font(.system(size: 10, weight: .semibold))
+                        .font(.system(size: 10, weight: .medium))
                         .foregroundColor(CSSTheme.subText.opacity(0.88))
 
                     if !isMe {
@@ -3119,14 +3219,14 @@ private struct LiveChatBubbleRow: SwiftUI.View {
             }
 
             if !isMe {
-                Spacer(minLength: 24)
+                Spacer(minLength: 28)
             }
         }
     }
 
-    // Menu an toàn tuyệt đối: KHÔNG có "Sao chép liên kết", không để lộ bất kỳ URL đám mây nào
+    /// Context Menu an toàn tuyệt đối: Không bao giờ cho phép sao chép hay xem đường dẫn URL gốc!
     @ViewBuilder
-    private var safeMessageContextMenu: some SwiftUI.View {
+    private var messageContextMenu: some SwiftUI.View {
         SwiftUI.Button {
             onReply()
         } label: {
@@ -3141,6 +3241,18 @@ private struct LiveChatBubbleRow: SwiftUI.View {
             }
         }
 
+        if let attURL = msg.attachmentURL, !attURL.isEmpty {
+            SwiftUI.Button {
+                let fallbackName = isVideoAttachment ? "Video.mp4" : (isImageAttachment ? "Hinh_anh.jpg" : "Tep_dinh_kem")
+                DirectAttachmentDownloadManager.shared.downloadAndPresentSaveSheet(
+                    remoteURLString: attURL,
+                    preferredFileName: msg.attachmentName ?? fallbackName
+                )
+            } label: {
+                Label("Tải về máy", systemImage: "arrow.down.circle")
+            }
+        }
+
         if isMe {
             SwiftUI.Button(role: .destructive) {
                 onDelete()
@@ -3151,164 +3263,133 @@ private struct LiveChatBubbleRow: SwiftUI.View {
     }
 }
 
-// MARK: - KHUNG VIDEO ĐÍNH KÈM TRONG HỎI ĐÁP (BO GÓC 30PT & VIỀN GRADIENT GIỐNG HỆT TRONG MÃ)
-private struct ChatStyledVideoAttachmentView: SwiftUI.View {
+// MARK: - KHUNG VIDEO TRONG HỎI ĐÁP (VIỀN GRADIENT 4.0PT + BO GÓC 30PT GIỐNG HỆT MÃ CHUẨN)
+private struct NativeInlineAVPlayerView: UIViewControllerRepresentable {
+    let player: AVPlayer
+
+    func makeUIViewController(context: Context) -> AVPlayerViewController {
+        let vc = AVPlayerViewController()
+        vc.player = player
+        vc.showsPlaybackControls = true
+        vc.videoGravity = .resizeAspect
+        vc.view.backgroundColor = .black
+        return vc
+    }
+
+    func updateUIViewController(_ uiViewController: AVPlayerViewController, context: Context) {
+        if uiViewController.player !== player {
+            uiViewController.player = player
+        }
+    }
+}
+
+private struct ChatStyledAttachmentVideoView: SwiftUI.View {
     let urlString: String
     let fileName: String
 
-    @State private var isPlayingInline = false
+    @State private var isPlaying: Bool = false
+    @State private var player: AVPlayer? = nil
     @State private var thumbnail: UIImage? = nil
-    @State private var isSavingVideo = false
-    @State private var saveProgress: Double = 0
+    @State private var aspectRatio: CGFloat = 9.0 / 16.0
 
     private let frameCornerRadius: CGFloat = CSSTheme.mediaFrameCornerRadius
     private let frameBorderWidth: CGFloat = CSSTheme.mediaFrameLineWidth
 
     var body: some SwiftUI.View {
-        ZStack(alignment: .bottomTrailing) {
-            ZStack {
-                SwiftUI.Color.black
+        ZStack {
+            SwiftUI.Color.black
 
-                if isPlayingInline, let url = URL(string: urlString) {
-                    InlineNativeVideoPlayerView(videoURL: url)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                } else {
-                    SwiftUI.Button {
-                        withAnimation(.easeInOut(duration: 0.2)) {
-                            isPlayingInline = true
+            if isPlaying, let activePlayer = player {
+                NativeInlineAVPlayerView(player: activePlayer)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                SwiftUI.Button {
+                    guard let url = URL(string: urlString) else { return }
+                    let avPlayer = AVPlayer(url: url)
+                    self.player = avPlayer
+                    withAnimation(.easeInOut(duration: 0.2)) {
+                        self.isPlaying = true
+                    }
+                    avPlayer.play()
+                } label: {
+                    ZStack {
+                        if let thumb = thumbnail {
+                            SwiftUI.Image(uiImage: thumb)
+                                .resizable()
+                                .scaledToFill()
+                                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                .clipped()
+                        } else {
+                            LinearGradient(
+                                colors: [
+                                    SwiftUI.Color(red: 18/255, green: 24/255, blue: 42/255),
+                                    SwiftUI.Color(red: 36/255, green: 22/255, blue: 68/255)
+                                ],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            )
                         }
-                    } label: {
+
+                        LinearGradient(
+                            colors: [
+                                SwiftUI.Color.black.opacity(0.20),
+                                SwiftUI.Color.black.opacity(0.08),
+                                SwiftUI.Color.black.opacity(0.42)
+                            ],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+
                         ZStack {
-                            if let thumb = thumbnail {
-                                SwiftUI.Image(uiImage: thumb)
-                                    .resizable()
-                                    .scaledToFill()
-                                    .frame(width: 245, height: 340)
-                                    .clipped()
-                            } else {
-                                LinearGradient(
-                                    colors: [
-                                        SwiftUI.Color(red: 18/255, green: 24/255, blue: 42/255),
-                                        SwiftUI.Color(red: 38/255, green: 24/255, blue: 72/255)
-                                    ],
-                                    startPoint: .topLeading,
-                                    endPoint: .bottomTrailing
+                            Circle()
+                                .fill(SwiftUI.Color.white.opacity(0.22))
+                                .frame(width: 68, height: 68)
+
+                            Circle()
+                                .fill(CSSTheme.heroGradient)
+                                .frame(width: 54, height: 54)
+                                .overlay(
+                                    Circle()
+                                        .stroke(SwiftUI.Color.white.opacity(0.88), lineWidth: 1.8)
                                 )
-                                .frame(width: 245, height: 340)
-                            }
+                                .shadow(color: CSSTheme.primary.opacity(0.42), radius: 10, x: 0, y: 5)
 
-                            SwiftUI.Color.black.opacity(0.24)
-
-                            VStack(spacing: 10) {
-                                ZStack {
-                                    Circle()
-                                        .fill(SwiftUI.Color.white.opacity(0.22))
-                                        .frame(width: 68, height: 68)
-
-                                    Circle()
-                                        .fill(CSSTheme.heroGradient)
-                                        .frame(width: 54, height: 54)
-                                        .overlay(
-                                            Circle().stroke(SwiftUI.Color.white.opacity(0.88), lineWidth: 1.8)
-                                        )
-                                        .shadow(color: CSSTheme.primary.opacity(0.42), radius: 10, x: 0, y: 5)
-
-                                    SwiftUI.Image(systemName: "play.fill")
-                                        .font(.system(size: 22, weight: .black))
-                                        .foregroundColor(.white)
-                                        .offset(x: 2)
-                                }
-
-                                SwiftUI.Text("Chạm để phát video")
-                                    .font(.system(size: 12, weight: .bold))
-                                    .foregroundColor(.white)
-                                    .padding(.horizontal, 12)
-                                    .padding(.vertical, 6)
-                                    .background(SwiftUI.Color.black.opacity(0.58))
-                                    .clipShape(Capsule())
-                            }
+                            SwiftUI.Image(systemName: "play.fill")
+                                .font(.system(size: 21, weight: .black))
+                                .foregroundColor(.white)
+                                .offset(x: 2)
                         }
                     }
-                    .buttonStyle(CSSBounceButtonStyle())
+                    .contentShape(Rectangle())
                 }
+                .buttonStyle(CSSBounceButtonStyle())
             }
-            .frame(width: 245, height: 340)
-            .clipShape(RoundedRectangle(cornerRadius: frameCornerRadius, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: frameCornerRadius, style: .continuous)
-                    .strokeBorder(
-                        CSSTheme.mediaFrameBorderGradient,
-                        lineWidth: frameBorderWidth
-                    )
-            )
-            .shadow(color: CSSTheme.secondary.opacity(0.24), radius: 12, x: 0, y: 6)
-
-            // Nút nhỏ lưu video trực tiếp về máy (không qua Safari)
-            SwiftUI.Button {
-                guard !isSavingVideo else { return }
-                isSavingVideo = true
-                saveProgress = 0.05
-                let downloader = InAppDirectFileDownloader()
-                downloader.startDownload(
-                    from: urlString,
-                    preferredFileName: fileName,
-                    onProgress: { p in
-                        saveProgress = p
-                    },
-                    completion: { result in
-                        isSavingVideo = false
-                        if case .success(let localURL) = result {
-                            InAppDirectFileDownloader.presentSaveOrShareSheet(for: localURL)
-                        }
-                    }
+        }
+        .aspectRatio(aspectRatio, contentMode: .fit)
+        .frame(width: 248)
+        .clipShape(RoundedRectangle(cornerRadius: frameCornerRadius, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: frameCornerRadius, style: .continuous)
+                .strokeBorder(
+                    CSSTheme.mediaFrameBorderGradient,
+                    lineWidth: frameBorderWidth
                 )
-            } label: {
-                ZStack {
-                    Circle()
-                        .fill(SwiftUI.Color.black.opacity(0.62))
-                        .frame(width: 34, height: 34)
-                        .overlay(Circle().stroke(SwiftUI.Color.white.opacity(0.45), lineWidth: 1))
-
-                    if isSavingVideo {
-                        SwiftUI.Text("\(Int(saveProgress * 100))%")
-                            .font(.system(size: 9.5, weight: .heavy))
-                            .foregroundColor(.white)
-                    } else {
-                        SwiftUI.Image(systemName: "arrow.down.to.line")
-                            .font(.system(size: 13.5, weight: .bold))
-                            .foregroundColor(.white)
-                    }
+        )
+        .shadow(color: CSSTheme.secondary.opacity(0.24), radius: 14, x: 0, y: 7)
+        .task(id: urlString) {
+            if let loadedThumb = await GuideImageCacheManager.shared.generateVideoThumbnail(urlString: urlString) {
+                self.thumbnail = loadedThumb
+                let w = loadedThumb.size.width
+                let h = loadedThumb.size.height
+                if w > 0 && h > 0 {
+                    // Tự động giữ tỷ lệ khung video đẹp mắt (dọc hoặc ngang)
+                    self.aspectRatio = min(max(w / h, 9.0 / 19.5), 16.0 / 9.0)
                 }
             }
-            .padding(12)
         }
-        .task(id: urlString) {
-            if let loaded = await GuideImageCacheManager.shared.generateRemoteVideoThumbnail(urlString: urlString) {
-                self.thumbnail = loaded
-            }
+        .onDisappear {
+            player?.pause()
         }
-    }
-}
-
-private struct InlineNativeVideoPlayerView: UIViewControllerRepresentable {
-    let videoURL: URL
-
-    func makeUIViewController(context: Context) -> AVPlayerViewController {
-        let controller = AVPlayerViewController()
-        let player = AVPlayer(url: videoURL)
-        controller.player = player
-        controller.showsPlaybackControls = true
-        controller.videoGravity = .resizeAspect
-        controller.view.backgroundColor = .black
-        player.play()
-        return controller
-    }
-
-    func updateUIViewController(_ uiViewController: AVPlayerViewController, context: Context) {}
-
-    static func dismantleUIViewController(_ uiViewController: AVPlayerViewController, coordinator: ()) {
-        uiViewController.player?.pause()
-        uiViewController.player = nil
     }
 }
 
@@ -3320,8 +3401,8 @@ private struct ChatStyledAttachmentImageView: SwiftUI.View {
     @State private var uiImage: UIImage? = nil
     @State private var didFail: Bool = false
 
-    private let cornerRadius: CGFloat = CSSTheme.mediaFrameCornerRadius
-    private let borderWidth: CGFloat = CSSTheme.mediaFrameLineWidth
+    private let cornerRadius: CGFloat = CSSTheme.chatImageCornerRadius
+    private let borderWidth: CGFloat = CSSTheme.chatImageLineWidth
 
     var body: some SwiftUI.View {
         SwiftUI.Button(action: onTap) {
@@ -3330,7 +3411,7 @@ private struct ChatStyledAttachmentImageView: SwiftUI.View {
                     SwiftUI.Image(uiImage: image)
                         .resizable()
                         .scaledToFill()
-                        .frame(maxWidth: 255, maxHeight: 330)
+                        .frame(maxWidth: 265, maxHeight: 330)
                         .clipped()
                 } else if didFail {
                     VStack(spacing: 6) {
@@ -3364,7 +3445,7 @@ private struct ChatStyledAttachmentImageView: SwiftUI.View {
                         lineWidth: borderWidth
                     )
             )
-            .shadow(color: CSSTheme.secondary.opacity(0.20), radius: 10, x: 0, y: 5)
+            .shadow(color: CSSTheme.secondary.opacity(0.18), radius: 8, x: 0, y: 4)
         }
         .buttonStyle(CSSBounceButtonStyle())
         .task(id: urlString) {
@@ -3382,17 +3463,14 @@ private struct ChatStyledAttachmentImageView: SwiftUI.View {
     }
 }
 
-// MARK: - THẺ FILE TẢI TRỰC TIẾP VỀ MÁY (NHẤN LÀ TẢI NGAY TRONG APP, KHÔNG MỞ SAFARI)
-private struct ChatDirectDownloadFileCard: SwiftUI.View {
+// MARK: - THẺ FILE ĐÍNH KÈM (NHẤN LÀ TẢI TRỰC TIẾP TRONG APP, KHÔNG MỞ SAFARI)
+private struct ChatFileAttachmentCard: SwiftUI.View {
     let fileName: String
     let fileSize: Int64?
     let urlString: String
     let isMe: Bool
-    let onError: (String) -> Void
 
-    @State private var isDownloading = false
-    @State private var progress: Double = 0.0
-    @State private var activeDownloader: InAppDirectFileDownloader? = nil
+    @ObservedObject private var downloadManager = DirectAttachmentDownloadManager.shared
 
     private var sizeLabel: String {
         if let bytes = fileSize, bytes > 0 {
@@ -3401,108 +3479,102 @@ private struct ChatDirectDownloadFileCard: SwiftUI.View {
         return "Tệp đính kèm"
     }
 
+    private var isDownloading: Bool {
+        downloadManager.isDownloading(key: urlString)
+    }
+
+    private var progressValue: Double {
+        downloadManager.progress(for: urlString) ?? 0
+    }
+
     var body: some SwiftUI.View {
         SwiftUI.Button {
-            guard !isDownloading else { return }
-            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-            isDownloading = true
-            progress = 0.02
-
-            let downloader = InAppDirectFileDownloader()
-            activeDownloader = downloader
-            downloader.startDownload(
-                from: urlString,
-                preferredFileName: fileName,
-                onProgress: { p in
-                    self.progress = p
-                },
-                completion: { result in
-                    self.isDownloading = false
-                    self.activeDownloader = nil
-                    switch result {
-                    case .success(let localFileURL):
-                        UINotificationFeedbackGenerator().notificationOccurred(.success)
-                        InAppDirectFileDownloader.presentSaveOrShareSheet(for: localFileURL)
-                    case .failure:
-                        onError("Không thể tải tệp về máy. Vui lòng kiểm tra kết nối mạng.")
-                    }
-                }
+            downloadManager.downloadAndPresentSaveSheet(
+                remoteURLString: urlString,
+                preferredFileName: fileName
             )
         } label: {
             HStack(spacing: 10) {
                 ZStack {
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    RoundedRectangle(cornerRadius: 11, style: .continuous)
                         .fill(isMe ? SwiftUI.Color.white.opacity(0.22) : CSSTheme.primary.opacity(0.12))
-                        .frame(width: 44, height: 44)
+                        .frame(width: 42, height: 42)
 
                     if isDownloading {
                         ZStack {
                             Circle()
-                                .stroke((isMe ? SwiftUI.Color.white : CSSTheme.primary).opacity(0.28), lineWidth: 3)
-                                .frame(width: 28, height: 28)
+                                .stroke((isMe ? SwiftUI.Color.white : CSSTheme.primary).opacity(0.28), lineWidth: 2.6)
+                                .frame(width: 24, height: 24)
                             Circle()
-                                .trim(from: 0, to: CGFloat(max(progress, 0.05)))
-                                .stroke(isMe ? SwiftUI.Color.white : CSSTheme.primary, style: StrokeStyle(lineWidth: 3, lineCap: .round))
+                                .trim(from: 0, to: CGFloat(progressValue))
+                                .stroke(
+                                    isMe ? SwiftUI.Color.white : CSSTheme.primary,
+                                    style: StrokeStyle(lineWidth: 2.6, lineCap: .round)
+                                )
                                 .rotationEffect(.degrees(-90))
-                                .frame(width: 28, height: 28)
+                                .frame(width: 24, height: 24)
                         }
                     } else {
                         SwiftUI.Image(systemName: "arrow.down.doc.fill")
-                            .font(.system(size: 19, weight: .bold))
+                            .font(.system(size: 18, weight: .bold))
                             .foregroundColor(isMe ? .white : CSSTheme.primary)
                     }
                 }
 
-                VStack(alignment: .leading, spacing: 2.5) {
+                VStack(alignment: .leading, spacing: 2) {
                     SwiftUI.Text(fileName)
                         .font(.system(size: 13.5, weight: .bold))
                         .foregroundColor(isMe ? .white : CSSTheme.darkText)
                         .lineLimit(1)
 
-                    SwiftUI.Text(
-                        isDownloading
-                        ? "Đang tải về máy... \(Int(progress * 100))%"
-                        : "\(sizeLabel) • Chạm để tải về máy"
-                    )
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundColor(isMe ? .white.opacity(0.88) : CSSTheme.subText)
+                    if isDownloading {
+                        SwiftUI.Text("Đang tải về máy... \(Int(progressValue * 100))%")
+                            .font(.system(size: 11, weight: .bold))
+                            .foregroundColor(isMe ? .white.opacity(0.92) : CSSTheme.primary)
+                    } else {
+                        SwiftUI.Text("\(sizeLabel) • Chạm để tải ngay")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundColor(isMe ? .white.opacity(0.86) : CSSTheme.subText)
+                    }
                 }
 
                 Spacer(minLength: 4)
 
-                SwiftUI.Image(systemName: isDownloading ? "icloud.and.arrow.down.fill" : "arrow.down.circle.fill")
-                    .font(.system(size: 19))
-                    .foregroundColor(isMe ? .white.opacity(0.95) : CSSTheme.primary)
+                SwiftUI.Image(systemName: isDownloading ? "hourglass" : "arrow.down.circle.fill")
+                    .font(.system(size: 19, weight: .semibold))
+                    .foregroundColor(isMe ? .white.opacity(0.92) : CSSTheme.primary)
             }
-            .padding(11)
-            .frame(maxWidth: 278)
+            .padding(10.5)
+            .frame(maxWidth: 275)
             .background(
                 Group {
                     if isMe {
                         CSSTheme.heroGradient
                     } else {
-                        CSSTheme.cardBackground.opacity(0.97)
+                        CSSTheme.cardBackground.opacity(0.96)
                     }
                 }
             )
-            .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: 17, style: .continuous))
             .overlay(
-                RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .strokeBorder(CSSTheme.mediaFrameBorderGradient, lineWidth: isMe ? 0 : 1.6)
+                RoundedRectangle(cornerRadius: 17, style: .continuous)
+                    .strokeBorder(CSSTheme.mediaFrameBorderGradient, lineWidth: isMe ? 0 : 1.5)
             )
-            .shadow(color: .black.opacity(0.07), radius: 7, x: 0, y: 3)
+            .shadow(color: .black.opacity(0.06), radius: 6, x: 0, y: 3)
         }
         .buttonStyle(CSSBounceButtonStyle())
+        .disabled(isDownloading)
     }
 }
 
-// MARK: - XEM ẢNH TOÀN MÀN HÌNH + LƯU TRỰC TIẾP VỀ MÁY (ĐÃ GỠ BỎ NÚT SAFARI ĐỂ BẢO MẬT LINK GỐC)
+// MARK: - XEM ẢNH TOÀN MÀN HÌNH (BỎ NÚT SAFARI, THAY BẰNG NÚT LƯU ẢNH VỀ MÁY AN TOÀN)
 private struct FullScreenChatImageViewer: SwiftUI.View {
     let urlString: String
     let onClose: () -> Void
 
     @State private var image: UIImage? = nil
     @State private var scale: CGFloat = 1.0
+    @State private var didSaveToast: Bool = false
 
     var body: some SwiftUI.View {
         ZStack(alignment: .topTrailing) {
@@ -3536,13 +3608,18 @@ private struct FullScreenChatImageViewer: SwiftUI.View {
             HStack(spacing: 10) {
                 if let img = image {
                     SwiftUI.Button {
-                        if let jpgData = img.jpegData(compressionQuality: 0.95) {
-                            let tmpURL = FileManager.default.temporaryDirectory.appendingPathComponent("Hinh_anh_\(Int(Date().timeIntervalSince1970)).jpg")
-                            try? jpgData.write(to: tmpURL)
-                            InAppDirectFileDownloader.presentSaveOrShareSheet(for: tmpURL)
+                        UIImageWriteToSavedPhotosAlbum(img, nil, nil, nil)
+                        UINotificationFeedbackGenerator().notificationOccurred(.success)
+                        withAnimation(.spring()) {
+                            didSaveToast = true
+                        }
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.8) {
+                            withAnimation {
+                                didSaveToast = false
+                            }
                         }
                     } label: {
-                        SwiftUI.Image(systemName: "arrow.down.to.line")
+                        SwiftUI.Image(systemName: didSaveToast ? "checkmark" : "arrow.down.to.line")
                             .font(.system(size: 16, weight: .bold))
                             .foregroundColor(.white)
                             .frame(width: 38, height: 38)
@@ -3562,6 +3639,22 @@ private struct FullScreenChatImageViewer: SwiftUI.View {
             }
             .padding(.top, 14)
             .padding(.trailing, 18)
+
+            if didSaveToast {
+                VStack {
+                    Spacer()
+                    SwiftUI.Text("Đã lưu ảnh vào Thư viện")
+                        .font(.system(size: 13.5, weight: .bold))
+                        .foregroundColor(.white)
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 9)
+                        .background(SwiftUI.Color.black.opacity(0.75))
+                        .clipShape(Capsule())
+                        .padding(.bottom, 36)
+                }
+                .frame(maxWidth: .infinity)
+                .transition(.opacity)
+            }
         }
         .task(id: urlString) {
             if let cached = GuideImageCacheManager.shared.cachedImage(for: urlString) {
@@ -3596,8 +3689,8 @@ private struct CachedAvatarView: SwiftUI.View {
                     .foregroundColor(.white)
             }
         }
-        .overlay(Circle().stroke(SwiftUI.Color.white.opacity(0.95), lineWidth: 1.4))
-        .shadow(color: .black.opacity(0.09), radius: 3, x: 0, y: 1.5)
+        .overlay(Circle().stroke(SwiftUI.Color.white.opacity(0.92), lineWidth: 1.3))
+        .shadow(color: .black.opacity(0.08), radius: 3, x: 0, y: 1)
         .task(id: urlString) {
             guard let url = urlString, !url.isEmpty else { return }
             if let cached = GuideImageCacheManager.shared.cachedImage(for: url) {
@@ -3611,7 +3704,7 @@ private struct CachedAvatarView: SwiftUI.View {
     }
 }
 
-// MARK: - TAB 1: DASHBOARD TỔNG QUAN & 4G (CHỨA KHUNG HERO BANNER CÓ SẴN 2 ICON NHỎ GỌN)
+// MARK: - TAB 1: DASHBOARD TỔNG QUAN & 4G
 @MainActor
 final class SystemCheckViewModel: ObservableObject {
     @Published var isCellularRefreshEnabled: Bool = {
@@ -3646,29 +3739,17 @@ final class SystemCheckViewModel: ObservableObject {
 }
 
 struct SystemCheckDashboardView: SwiftUI.View {
-    @Binding var activeTab: NewsSegmentTab
-    let isOnline: Bool
-    let isSignedIn: Bool
-    let onTapSignOut: () -> Void
     @StateObject private var vm = SystemCheckViewModel()
 
     var body: some SwiftUI.View {
         ScrollView(showsIndicators: false) {
             VStack(spacing: 20) {
-                // KHUNG "TỔNG QUAN & TÍNH NĂNG" CHỨA LUÔN 2 ICON CHUYỂN ĐỔI BÊN TRONG
-                IntegratedBannerSwitchHeader(
-                    activeTab: $activeTab,
-                    isOnline: isOnline,
-                    isSignedIn: isSignedIn,
-                    onTapSignOut: onTapSignOut
-                )
-
                 shortcutsSection
                 automationGuideSection
                 shortcutVideoGuideSection
             }
-            .padding(.horizontal, 12)
             .padding(.top, 6)
+            .padding(.horizontal, 14)
             .padding(.bottom, 50)
         }
         .background(SwiftUI.Color.clear)
@@ -3736,14 +3817,14 @@ struct SystemCheckDashboardView: SwiftUI.View {
         ) {
             VStack(spacing: 22) {
                 RemoteGuideImageView(
-                    urlString: ChatBackendConfig.guideImage1URL,
+                    urlString: ChatBackendConfig.guideStep1ImageURL,
                     caption: "Mở Phím Tắt mục Auto Refresh 4G (Auto Refresh 4G 2) và nhấn vào dấu xổ xuống:",
                     loadingText: "Đang tải ảnh...",
                     errorText: "Không tải được ảnh. Vui lòng kiểm tra mạng."
                 )
 
                 RemoteGuideImageView(
-                    urlString: ChatBackendConfig.guideImage2URL,
+                    urlString: ChatBackendConfig.guideStep2ImageURL,
                     caption: "Bật nút Tự động hóa:",
                     loadingText: "Đang tải ảnh...",
                     errorText: "Không tải được ảnh. Vui lòng kiểm tra mạng."

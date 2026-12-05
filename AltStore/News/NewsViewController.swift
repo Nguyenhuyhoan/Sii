@@ -12,23 +12,30 @@ import ImageIO
 import AuthenticationServices
 import CryptoKit
 import Security
+import PhotosUI
+import UniformTypeIdentifiers
 
-// MARK: - CẤU HÌNH NETLIFY TOKEN (unknow) + GITHUB chat.txt + GOOGLE OAUTH THẬT
+// MARK: - CẤU HÌNH NETLIFY TOKEN (unknow) + GITHUB chat.txt + UPLOAD MEDIA + GOOGLE OAUTH THẬT
 private enum ChatBackendConfig {
     static let netlifyTokenScriptURL: String = "https://hoaanhdao.netlify.app/script/chicken.shit"
     static let netlifyAllowedOrigin: String = "https://hoaanhdao.netlify.app"
 
-    /// 2. Cấu hình kho lưu trữ GitHub: https://raw.githubusercontent.com/Nguyenhuyhoan/Config/main/chat.txt
+    /// 2. Cấu hình kho lưu trữ tin nhắn: https://raw.githubusercontent.com/Nguyenhuyhoan/Config/main/chat.txt
     static let githubOwner: String = "Nguyenhuyhoan"
     static let githubRepo: String = "Config"
     static let githubBranch: String = "main"
     static let githubFilePath: String = "chat.txt"
 
+    /// Kho lưu trữ Ảnh & File đính kèm: Nguyenhuyhoan/Test/User
+    static let mediaUploadOwner: String = "Nguyenhuyhoan"
+    static let mediaUploadRepo: String = "Test"
+    static let mediaUploadFolder: String = "User"
+    static let maxAttachmentBytes: Int = 24 * 1024 * 1024 // Giới hạn an toàn GitHub API (~24MB)
+
     /// Số lượng tin nhắn tối đa giữ lại trong file chat.txt để file luôn nhẹ và tải nhanh
     static let maxStoredMessages: Int = 200
 
-    /// 3. BẮT BUỘC: Điền mã iOS Client ID của Google Cloud (Credentials -> Create OAuth client ID -> Application type: iOS)
-    /// Ví dụ: "1234567890-abcdefg123456.apps.googleusercontent.com"
+    /// 3. Mã iOS Client ID của Google Cloud
     static let googleIOSClientID: String = "182947212341-3i3kdsddq74fus81amskhcs2c7n9iucf.apps.googleusercontent.com"
 
     /// Kênh tín hiệu tức thì giúp báo cho các máy khác đọc lại chat.txt ngay lập tức không độ trễ
@@ -37,13 +44,10 @@ private enum ChatBackendConfig {
 
 // MARK: - BỘ XỬ LÝ TÊN HIỂN THỊ TỪ GMAIL (BỎ SỐ + BỎ @GMAIL.COM)
 private enum GmailDisplayNameFormatter {
-    /// Chuyển "nguyenhuyhoan1234@gmail.com" -> "nguyenhuyhoan"
     static func formatFromEmail(_ email: String, fallback: String = "member") -> String {
         let trimmed = email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        // 1. Cắt bỏ phần @gmail.com (hoặc bất kỳ đuôi @domain nào)
         let prefix = trimmed.components(separatedBy: "@").first ?? trimmed
 
-        // 2. Loại bỏ toàn bộ chữ số (0-9) và ký tự đặc biệt thừa ở đầu/cuối
         let withoutDigits = prefix.unicodeScalars.filter { scalar in
             !CharacterSet.decimalDigits.contains(scalar)
         }
@@ -54,7 +58,6 @@ private enum GmailDisplayNameFormatter {
             return cleaned
         }
 
-        // Trường hợp hiếm nếu gmail toàn là số (vd: 12345678@gmail.com) thì lọc fallback cũng bỏ số
         let cleanFallbackScalars = fallback.lowercased()
             .components(separatedBy: "@").first?
             .unicodeScalars.filter { !CharacterSet.decimalDigits.contains($0) }
@@ -133,6 +136,9 @@ private enum CSSTheme {
     static let mediaFrameCornerRadius: CGFloat = 30
     static let mediaFrameLineWidth: CGFloat = 4.0
 
+    static let chatImageCornerRadius: CGFloat = 22
+    static let chatImageLineWidth: CGFloat = 3.2
+
     static let cornerRadius: CGFloat = 18.0
     static let innerCornerRadius: CGFloat = 14.0
     static let pageBackground = SwiftUI.Color(red: 243/255, green: 224/255, blue: 255/255)
@@ -170,9 +176,9 @@ private final class CSSGradientBackgroundView: UIView {
 private struct CSSBounceButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some SwiftUI.View {
         configuration.label
-            .scaleEffect(configuration.isPressed ? 0.97 : 1.0)
-            .opacity(configuration.isPressed ? 0.92 : 1.0)
-            .animation(.spring(response: 0.26, dampingFraction: 0.68), value: configuration.isPressed)
+            .scaleEffect(configuration.isPressed ? 0.96 : 1.0)
+            .opacity(configuration.isPressed ? 0.90 : 1.0)
+            .animation(.spring(response: 0.24, dampingFraction: 0.68), value: configuration.isPressed)
     }
 }
 
@@ -264,16 +270,20 @@ private final class GuideImageCacheManager: @unchecked Sendable {
     private var inFlightTasks: [String: Task<UIImage?, Never>] = [:]
 
     private init() {
-        cache.countLimit = 60
-        cache.totalCostLimit = 50 * 1024 * 1024
+        cache.countLimit = 90
+        cache.totalCostLimit = 80 * 1024 * 1024
         let config = URLSessionConfiguration.default
         config.requestCachePolicy = .returnCacheDataElseLoad
-        config.urlCache = URLCache(memoryCapacity: 25 * 1024 * 1024, diskCapacity: 100 * 1024 * 1024)
+        config.urlCache = URLCache(memoryCapacity: 35 * 1024 * 1024, diskCapacity: 150 * 1024 * 1024)
         session = URLSession(configuration: config)
     }
 
     func cachedImage(for urlString: String) -> UIImage? {
         cache.object(forKey: urlString as NSString)
+    }
+
+    func storeImage(_ image: UIImage, for urlString: String) {
+        cache.setObject(image, forKey: urlString as NSString)
     }
 
     func prefetchAllGuideImages() {
@@ -290,7 +300,7 @@ private final class GuideImageCacheManager: @unchecked Sendable {
         }
     }
 
-    func loadAndDecodeImage(urlString: String, maxDimension: CGFloat = 1080) async -> UIImage? {
+    func loadAndDecodeImage(urlString: String, maxDimension: CGFloat = 1200) async -> UIImage? {
         if let existing = cachedImage(for: urlString) {
             return existing
         }
@@ -310,7 +320,13 @@ private final class GuideImageCacheManager: @unchecked Sendable {
                     return cached
                 }
                 do {
-                    let (data, response) = try await self.session.data(from: url)
+                    var req = URLRequest(url: url)
+                    if url.host == "raw.githubusercontent.com",
+                       let token = try? await NetlifyUnknowTokenResolver.shared.resolveGitHubToken(),
+                       !token.isEmpty {
+                        req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+                    }
+                    let (data, response) = try await self.session.data(for: req)
                     if let httpResponse = response as? HTTPURLResponse, httpResponse.statusCode >= 400 {
                         return nil
                     }
@@ -551,10 +567,10 @@ struct NewsTwoTabsContainerView: SwiftUI.View {
     @Namespace private var tabAnimation
 
     var body: some SwiftUI.View {
-        VStack(spacing: 10) {
+        VStack(spacing: 8) {
             segmentedHeader
-                .padding(.horizontal, 16)
-                .padding(.top, 6)
+                .padding(.horizontal, 10)
+                .padding(.top, 4)
 
             ZStack {
                 SystemCheckDashboardView()
@@ -572,7 +588,7 @@ struct NewsTwoTabsContainerView: SwiftUI.View {
     }
 
     private var segmentedHeader: some SwiftUI.View {
-        HStack(spacing: 6) {
+        HStack(spacing: 5) {
             ForEach(NewsSegmentTab.allCases, id: \.rawValue) { tab in
                 let isSelected = (activeTab == tab)
                 SwiftUI.Button {
@@ -581,23 +597,23 @@ struct NewsTwoTabsContainerView: SwiftUI.View {
                         activeTab = tab
                     }
                 } label: {
-                    HStack(spacing: 7) {
+                    HStack(spacing: 6) {
                         SwiftUI.Image(systemName: tab.icon)
-                            .font(.system(size: 13.5, weight: .bold))
+                            .font(.system(size: 13, weight: .bold))
                         SwiftUI.Text(tab.title)
-                            .font(.system(size: 14.5, weight: .heavy, design: .rounded))
+                            .font(.system(size: 14, weight: .heavy, design: .rounded))
                             .lineLimit(1)
                     }
                     .foregroundColor(isSelected ? .white : CSSTheme.pureBlack.opacity(0.72))
                     .frame(maxWidth: .infinity)
-                    .padding(.vertical, 10.5)
+                    .padding(.vertical, 9)
                     .background(
                         ZStack {
                             if isSelected {
                                 Capsule()
                                     .fill(CSSTheme.heroGradient)
                                     .matchedGeometryEffect(id: "SelectedNewsTab", in: tabAnimation)
-                                    .shadow(color: CSSTheme.primary.opacity(0.32), radius: 7, x: 0, y: 3)
+                                    .shadow(color: CSSTheme.primary.opacity(0.28), radius: 6, x: 0, y: 3)
                             }
                         }
                     )
@@ -605,11 +621,11 @@ struct NewsTwoTabsContainerView: SwiftUI.View {
                 .buttonStyle(CSSBounceButtonStyle())
             }
         }
-        .padding(5)
-        .background(CSSTheme.cardBackground.opacity(0.94))
+        .padding(4)
+        .background(CSSTheme.cardBackground.opacity(0.95))
         .clipShape(Capsule())
-        .overlay(Capsule().stroke(CSSTheme.border, lineWidth: 1.1))
-        .shadow(color: .black.opacity(0.05), radius: 8, x: 0, y: 4)
+        .overlay(Capsule().stroke(CSSTheme.border, lineWidth: 1.0))
+        .shadow(color: .black.opacity(0.04), radius: 6, x: 0, y: 3)
     }
 }
 
@@ -626,6 +642,22 @@ struct VerifiedChatUser: Codable, Equatable {
     let provider: VerifiedAuthProvider
 }
 
+struct PendingChatAttachment: Equatable {
+    enum Kind: String, Equatable {
+        case image
+        case file
+    }
+
+    let kind: Kind
+    let data: Data
+    let fileName: String
+    let previewImage: UIImage?
+
+    var formattedSize: String {
+        ByteCountFormatter.string(fromByteCount: Int64(data.count), countStyle: .file)
+    }
+}
+
 struct LiveChatMessage: Identifiable, Codable, Equatable {
     let id: String
     let senderId: String
@@ -639,16 +671,34 @@ struct LiveChatMessage: Identifiable, Codable, Equatable {
     let timestampMs: Int64
     var isDeleted: Bool? = nil
 
+    // Trường đính kèm Ảnh / File lưu trên Nguyenhuyhoan/Test/User (Tương thích ngược 100% với tin nhắn cũ)
+    var attachmentURL: String? = nil
+    var attachmentType: String? = nil // "image" | "file"
+    var attachmentName: String? = nil
+    var attachmentSize: Int64? = nil
+
     var date: Date {
         Date(timeIntervalSince1970: TimeInterval(timestampMs) / 1000.0)
     }
 
-    /// Đảm bảo tên hiển thị luôn là tên Gmail đã bỏ hết số và bỏ @gmail.com
     var cleanDisplayName: String {
         if !senderEmail.isEmpty {
             return GmailDisplayNameFormatter.formatFromEmail(senderEmail, fallback: senderName)
         }
         return GmailDisplayNameFormatter.formatFromEmail(senderName, fallback: senderName)
+    }
+
+    var replySummaryText: String {
+        if !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return text
+        }
+        if attachmentType == "image" {
+            return "[Hình ảnh]"
+        }
+        if let name = attachmentName, !name.isEmpty {
+            return "[Tệp] \(name)"
+        }
+        return "[Đính kèm]"
     }
 }
 
@@ -687,7 +737,6 @@ private enum ChatKeychainStore {
             return nil
         }
 
-        // Tự động chuẩn hóa lại tên hiển thị theo chuẩn Gmail bỏ số + bỏ @gmail.com
         let formattedName = GmailDisplayNameFormatter.formatFromEmail(loaded.email, fallback: loaded.displayName)
         return VerifiedChatUser(
             uid: loaded.uid,
@@ -722,7 +771,6 @@ private actor NetlifyUnknowTokenResolver {
         req.cachePolicy = .reloadIgnoringLocalAndRemoteCacheData
         req.timeoutInterval = 15
 
-        // Đính kèm Origin & Referer nằm trong allowedHostnames của Netlify Edge Function
         req.setValue(ChatBackendConfig.netlifyAllowedOrigin, forHTTPHeaderField: "Origin")
         req.setValue("\(ChatBackendConfig.netlifyAllowedOrigin)/", forHTTPHeaderField: "Referer")
         req.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15", forHTTPHeaderField: "User-Agent")
@@ -779,6 +827,102 @@ private actor NetlifyUnknowTokenResolver {
             return trimmed
         }
         return nil
+    }
+}
+
+// MARK: - BỘ UPLOAD ẢNH & FILE LÊN GITHUB: Nguyenhuyhoan/Test/User
+private actor GitHubMediaUploader {
+    static let shared = GitHubMediaUploader()
+    private var resolvedDefaultBranch: String? = nil
+
+    private func fetchDefaultBranch(token: String) async -> String {
+        if let branch = resolvedDefaultBranch {
+            return branch
+        }
+        let repoURL = URL(string: "https://api.github.com/repos/\(ChatBackendConfig.mediaUploadOwner)/\(ChatBackendConfig.mediaUploadRepo)")!
+        var req = URLRequest(url: repoURL)
+        req.httpMethod = "GET"
+        req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        req.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
+        req.setValue("2022-11-28", forHTTPHeaderField: "X-GitHub-Api-Version")
+
+        if let (data, res) = try? await URLSession.shared.data(for: req),
+           (res as? HTTPURLResponse)?.statusCode == 200,
+           let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+           let defaultBranch = json["default_branch"] as? String,
+           !defaultBranch.isEmpty {
+            resolvedDefaultBranch = defaultBranch
+            return defaultBranch
+        }
+        return "main"
+    }
+
+    func uploadToUserFolder(data: Data, originalFileName: String, senderName: String) async throws -> String {
+        guard data.count <= ChatBackendConfig.maxAttachmentBytes else {
+            throw NSError(domain: "GitHubMedia", code: 413, userInfo: [NSLocalizedDescriptionKey: "Tệp quá lớn (tối đa 24MB). Vui lòng chọn tệp nhẹ hơn."])
+        }
+
+        var token = try await NetlifyUnknowTokenResolver.shared.resolveGitHubToken()
+        let branch = await fetchDefaultBranch(token: token)
+
+        let sanitizedOriginal = Self.sanitizeFileName(originalFileName)
+        let timestamp = Int64(Date().timeIntervalSince1970 * 1000)
+        let shortID = UUID().uuidString.prefix(5).lowercased()
+        let uniqueFileName = "\(timestamp)_\(shortID)_\(sanitizedOriginal)"
+        let encodedFileName = uniqueFileName.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? uniqueFileName
+
+        let repoPath = "\(ChatBackendConfig.mediaUploadFolder)/\(encodedFileName)"
+        let apiURL = URL(string: "https://api.github.com/repos/\(ChatBackendConfig.mediaUploadOwner)/\(ChatBackendConfig.mediaUploadRepo)/contents/\(repoPath)")!
+
+        for attempt in 0..<2 {
+            var putReq = URLRequest(url: apiURL)
+            putReq.httpMethod = "PUT"
+            putReq.timeoutInterval = 60
+            putReq.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+            putReq.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
+            putReq.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            putReq.setValue("2022-11-28", forHTTPHeaderField: "X-GitHub-Api-Version")
+
+            let body: [String: Any] = [
+                "message": "Upload \(uniqueFileName) by \(senderName)",
+                "content": data.base64EncodedString(),
+                "branch": branch
+            ]
+            putReq.httpBody = try JSONSerialization.data(withJSONObject: body)
+
+            let (resData, response) = try await URLSession.shared.data(for: putReq)
+            guard let http = response as? HTTPURLResponse else {
+                throw NSError(domain: "GitHubMedia", code: -1, userInfo: [NSLocalizedDescriptionKey: "Mất kết nối khi tải tệp lên GitHub."])
+            }
+
+            if http.statusCode == 200 || http.statusCode == 201 {
+                if let json = try? JSONSerialization.jsonObject(with: resData) as? [String: Any],
+                   let contentObj = json["content"] as? [String: Any],
+                   let downloadURL = contentObj["download_url"] as? String,
+                   !downloadURL.isEmpty {
+                    return downloadURL
+                }
+                return "https://raw.githubusercontent.com/\(ChatBackendConfig.mediaUploadOwner)/\(ChatBackendConfig.mediaUploadRepo)/\(branch)/\(ChatBackendConfig.mediaUploadFolder)/\(encodedFileName)"
+            } else if http.statusCode == 401 && attempt == 0 {
+                await NetlifyUnknowTokenResolver.shared.invalidateToken()
+                token = try await NetlifyUnknowTokenResolver.shared.resolveGitHubToken(forceRefresh: true)
+                continue
+            } else {
+                let msg = (try? JSONSerialization.jsonObject(with: resData) as? [String: Any])?["message"] as? String ?? "HTTP \(http.statusCode)"
+                throw NSError(domain: "GitHubMedia", code: http.statusCode, userInfo: [NSLocalizedDescriptionKey: "Không thể lưu vào \(ChatBackendConfig.mediaUploadOwner)/\(ChatBackendConfig.mediaUploadRepo)/\(ChatBackendConfig.mediaUploadFolder): \(msg)"])
+            }
+        }
+
+        throw NSError(domain: "GitHubMedia", code: -2, userInfo: [NSLocalizedDescriptionKey: "Tải tệp lên thất bại, vui lòng thử lại."])
+    }
+
+    private static func sanitizeFileName(_ name: String) -> String {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return "file.bin" }
+        let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "._-"))
+        let cleanedScalars = trimmed.unicodeScalars.map { allowed.contains($0) ? Character($0) : Character("_") }
+        let result = String(cleanedScalars)
+        return String(result.suffix(60))
     }
 }
 
@@ -1040,17 +1184,137 @@ private final class GoogleAuthWindowAnchorProvider: NSObject, ASWebAuthenticatio
     }
 }
 
-// MARK: - VIEW MODEL CHAT GITHUB chat.txt + ĐĂNG NHẬP GOOGLE THẬT DUY NHẤT
+// MARK: - IMAGE COMPRESSION HELPER CHO CHAT
+private enum ChatImagePreparer {
+    static func compressForUpload(_ image: UIImage, maxDimension: CGFloat = 1440, quality: CGFloat = 0.78) -> Data? {
+        let size = image.size
+        let maxSide = max(size.width, size.height)
+        let targetImage: UIImage
+
+        if maxSide > maxDimension && maxSide > 0 {
+            let ratio = maxDimension / maxSide
+            let newSize = CGSize(width: floor(size.width * ratio), height: floor(size.height * ratio))
+            let renderer = UIGraphicsImageRenderer(size: newSize)
+            targetImage = renderer.image { _ in
+                image.draw(in: CGRect(origin: .zero, size: newSize))
+            }
+        } else {
+            targetImage = image
+        }
+
+        return targetImage.jpegData(compressionQuality: quality)
+    }
+}
+
+// MARK: - PICKERS (CHỌN ẢNH & CHỌN FILE)
+private struct ChatPhotoPickerSheet: UIViewControllerRepresentable {
+    var onSelectImage: (UIImage, String) -> Void
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(onSelectImage: onSelectImage)
+    }
+
+    func makeUIViewController(context: Context) -> PHPickerViewController {
+        var config = PHPickerConfiguration(photoLibrary: .shared())
+        config.filter = .images
+        config.selectionLimit = 1
+        let picker = PHPickerViewController(configuration: config)
+        picker.delegate = context.coordinator
+        return picker
+    }
+
+    func updateUIViewController(_ uiViewController: PHPickerViewController, context: Context) {}
+
+    final class Coordinator: NSObject, PHPickerViewControllerDelegate {
+        let onSelectImage: (UIImage, String) -> Void
+
+        init(onSelectImage: @escaping (UIImage, String) -> Void) {
+            self.onSelectImage = onSelectImage
+        }
+
+        func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
+            picker.dismiss(animated: true)
+            guard let provider = results.first?.itemProvider,
+                  provider.canLoadObject(ofClass: UIImage.self) else { return }
+
+            let suggested = provider.suggestedName ?? "photo"
+            provider.loadObject(ofClass: UIImage.self) { [weak self] object, _ in
+                guard let self = self, let image = object as? UIImage else { return }
+                DispatchQueue.main.async {
+                    self.onSelectImage(image, "\(suggested).jpg")
+                }
+            }
+        }
+    }
+}
+
+private struct ChatDocumentPickerSheet: UIViewControllerRepresentable {
+    var onSelectFile: (Data, String, UIImage?) -> Void
+    var onError: (String) -> Void
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(onSelectFile: onSelectFile, onError: onError)
+    }
+
+    func makeUIViewController(context: Context) -> UIDocumentPickerViewController {
+        let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.item, .data, .content], asCopy: true)
+        picker.allowsMultipleSelection = false
+        picker.delegate = context.coordinator
+        return picker
+    }
+
+    func updateUIViewController(_ uiViewController: UIDocumentPickerViewController, context: Context) {}
+
+    final class Coordinator: NSObject, UIDocumentPickerDelegate {
+        let onSelectFile: (Data, String, UIImage?) -> Void
+        let onError: (String) -> Void
+
+        init(onSelectFile: @escaping (Data, String, UIImage?) -> Void, onError: @escaping (String) -> Void) {
+            self.onSelectFile = onSelectFile
+            self.onError = onError
+        }
+
+        func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+            guard let url = urls.first else { return }
+            let accessed = url.startAccessingSecurityScopedResource()
+            defer {
+                if accessed { url.stopAccessingSecurityScopedResource() }
+            }
+
+            do {
+                let data = try Data(contentsOf: url)
+                if data.count > ChatBackendConfig.maxAttachmentBytes {
+                    onError("File vượt quá 24MB. Vui lòng chọn file nhỏ hơn.")
+                    return
+                }
+                let fileName = url.lastPathComponent
+                let ext = url.pathExtension.lowercased()
+                let imageExts: Set<String> = ["jpg", "jpeg", "png", "webp", "heic", "gif"]
+                if imageExts.contains(ext), let img = UIImage(data: data) {
+                    onSelectFile(data, fileName, img)
+                } else {
+                    onSelectFile(data, fileName, nil)
+                }
+            } catch {
+                onError("Không đọc được file đã chọn.")
+            }
+        }
+    }
+}
+
+// MARK: - VIEW MODEL CHAT GITHUB chat.txt + UPLOAD MEDIA Nguyenhuyhoan/Test/User
 @MainActor
 final class GitHubRealtimeChatViewModel: ObservableObject {
     @Published var currentUser: VerifiedChatUser? = nil
     @Published var messages: [LiveChatMessage] = []
     @Published var inputText: String = ""
+    @Published var pendingAttachment: PendingChatAttachment? = nil
     @Published var replyingTo: LiveChatMessage? = nil
     @Published var isConnected: Bool = false
     @Published var isLoadingHistory: Bool = false
     @Published var isSigningIn: Bool = false
-    @Published var isSavingToGitHub: Bool = false
+    @Published var isSending: Bool = false
+    @Published var uploadStatusText: String? = nil
     @Published var errorBanner: String? = nil
 
     private var webAuthSession: ASWebAuthenticationSession?
@@ -1062,17 +1326,23 @@ final class GitHubRealtimeChatViewModel: ObservableObject {
         self.currentUser = ChatKeychainStore.loadUser()
     }
 
+    var canSendCurrentInput: Bool {
+        if isSending { return false }
+        let hasText = !inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        return hasText || pendingAttachment != nil
+    }
+
     private func setVerifiedUser(_ user: VerifiedChatUser?) {
         self.currentUser = user
         ChatKeychainStore.saveUser(user)
     }
 
-    // MARK: Đăng nhập thật bằng Google OAuth 2.0 (PKCE - Không Apple ID, Không tài khoản ảo)
+    // MARK: Đăng nhập thật bằng Google OAuth 2.0 (PKCE)
     func signInWithGoogleReal() {
         errorBanner = nil
         let clientID = ChatBackendConfig.googleIOSClientID.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !clientID.isEmpty, let scheme = OAuthPKCEHelper.reversedClientScheme(from: clientID) else {
-            errorBanner = "Chưa điền googleIOSClientID trong ChatBackendConfig (đầu file NewsViewController.swift). Vui lòng điền mã iOS Client ID từ Google Cloud."
+            errorBanner = "Chưa cấu hình googleIOSClientID hợp lệ."
             return
         }
 
@@ -1145,7 +1415,7 @@ final class GitHubRealtimeChatViewModel: ObservableObject {
             let (data, _) = try await URLSession.shared.data(for: req)
             guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
                   let accessToken = json["access_token"] as? String else {
-                errorBanner = "Xác thực Google thất bại. Kiểm tra lại iOS Client ID."
+                errorBanner = "Xác thực Google thất bại."
                 return
             }
 
@@ -1159,8 +1429,6 @@ final class GitHubRealtimeChatViewModel: ObservableObject {
                !email.isEmpty {
                 let rawName = (uJson["name"] as? String) ?? "user"
                 let picture = uJson["picture"] as? String
-
-                // Tên hiển thị lấy từ Gmail: bỏ hết số + bỏ @gmail.com
                 let formattedGmailName = GmailDisplayNameFormatter.formatFromEmail(email, fallback: rawName)
 
                 let user = VerifiedChatUser(
@@ -1180,7 +1448,49 @@ final class GitHubRealtimeChatViewModel: ObservableObject {
     }
 
     func signOut() {
+        pendingAttachment = nil
+        replyingTo = nil
         setVerifiedUser(nil)
+    }
+
+    // MARK: Chọn Ảnh & File đính kèm
+    func attachPickedImage(_ image: UIImage, fileName: String) {
+        guard let compressed = ChatImagePreparer.compressForUpload(image) else {
+            errorBanner = "Không thể xử lý ảnh đã chọn."
+            return
+        }
+        errorBanner = nil
+        withAnimation(.spring(response: 0.25, dampingFraction: 0.8)) {
+            pendingAttachment = PendingChatAttachment(
+                kind: .image,
+                data: compressed,
+                fileName: fileName,
+                previewImage: image
+            )
+        }
+    }
+
+    func attachPickedDocument(data: Data, fileName: String, previewImage: UIImage?) {
+        errorBanner = nil
+        if let preview = previewImage, let compressed = ChatImagePreparer.compressForUpload(preview) {
+            withAnimation(.spring(response: 0.25, dampingFraction: 0.8)) {
+                pendingAttachment = PendingChatAttachment(
+                    kind: .image,
+                    data: compressed,
+                    fileName: fileName,
+                    previewImage: preview
+                )
+            }
+        } else {
+            withAnimation(.spring(response: 0.25, dampingFraction: 0.8)) {
+                pendingAttachment = PendingChatAttachment(
+                    kind: .file,
+                    data: data,
+                    fileName: fileName,
+                    previewImage: nil
+                )
+            }
+        }
     }
 
     // MARK: Kết nối đồng bộ `chat.txt` + Luồng tín hiệu tức thì
@@ -1278,51 +1588,87 @@ final class GitHubRealtimeChatViewModel: ObservableObject {
         _ = try? await URLSession.shared.data(for: req)
     }
 
-    // MARK: Gửi tin nhắn & Lưu vào `Nguyenhuyhoan/Config/main/chat.txt`
+    // MARK: Gửi tin nhắn + Upload Ảnh/File vào Nguyenhuyhoan/Test/User + Lưu chat.txt
     func sendMessage() {
-        guard let user = currentUser else { return }
+        guard let user = currentUser, !isSending else { return }
         let trimmed = inputText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
+        let attachmentToSend = pendingAttachment
 
-        if Date().timeIntervalSince(lastSentTime) < 0.8 { return }
+        guard !trimmed.isEmpty || attachmentToSend != nil else { return }
+        if Date().timeIntervalSince(lastSentTime) < 0.7 { return }
         lastSentTime = Date()
 
-        let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
-        let msgID = "\(nowMs)_\(UUID().uuidString.prefix(6).lowercased())"
-
-        // Đảm bảo tên gửi đi luôn chuẩn Gmail bỏ số + bỏ @gmail.com
         let cleanSenderName = GmailDisplayNameFormatter.formatFromEmail(user.email, fallback: user.displayName)
-
-        let newMsg = LiveChatMessage(
-            id: msgID,
-            senderId: user.uid,
-            senderName: cleanSenderName,
-            senderEmail: user.email,
-            senderAvatar: user.photoURL,
-            authProvider: user.provider.rawValue,
-            text: String(trimmed.prefix(600)),
-            replyToName: replyingTo?.cleanDisplayName,
-            replyToText: replyingTo?.text,
-            timestampMs: nowMs,
-            isDeleted: nil
-        )
-
         let backupText = inputText
         let backupReply = replyingTo
+        let backupAttachment = pendingAttachment
+
         inputText = ""
         replyingTo = nil
+        pendingAttachment = nil
         errorBanner = nil
+        isSending = true
 
-        withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
-            messages.append(newMsg)
-        }
-
-        isSavingToGitHub = true
         Task {
-            defer { self.isSavingToGitHub = false }
+            defer {
+                self.isSending = false
+                self.uploadStatusText = nil
+            }
+
+            var uploadedURL: String? = nil
+            var uploadedType: String? = nil
+            var uploadedName: String? = nil
+            var uploadedSize: Int64? = nil
+
             do {
+                if let att = attachmentToSend {
+                    self.uploadStatusText = att.kind == .image
+                        ? "Đang tải ảnh lên Test/User..."
+                        : "Đang tải tệp lên Test/User..."
+
+                    let remoteURL = try await GitHubMediaUploader.shared.uploadToUserFolder(
+                        data: att.data,
+                        originalFileName: att.fileName,
+                        senderName: cleanSenderName
+                    )
+
+                    if let preview = att.previewImage {
+                        GuideImageCacheManager.shared.storeImage(preview, for: remoteURL)
+                    }
+
+                    uploadedURL = remoteURL
+                    uploadedType = att.kind.rawValue
+                    uploadedName = att.fileName
+                    uploadedSize = Int64(att.data.count)
+                }
+
+                let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
+                let msgID = "\(nowMs)_\(UUID().uuidString.prefix(6).lowercased())"
+
+                let newMsg = LiveChatMessage(
+                    id: msgID,
+                    senderId: user.uid,
+                    senderName: cleanSenderName,
+                    senderEmail: user.email,
+                    senderAvatar: user.photoURL,
+                    authProvider: user.provider.rawValue,
+                    text: String(trimmed.prefix(800)),
+                    replyToName: backupReply?.cleanDisplayName,
+                    replyToText: backupReply?.replySummaryText,
+                    timestampMs: nowMs,
+                    isDeleted: nil,
+                    attachmentURL: uploadedURL,
+                    attachmentType: uploadedType,
+                    attachmentName: uploadedName,
+                    attachmentSize: uploadedSize
+                )
+
+                withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
+                    self.messages.append(newMsg)
+                }
+
                 let savedList = try await GitHubChatTxtRepository.shared.mutateChatTxt(
-                    commitMessage: "Chat message from \(cleanSenderName)"
+                    commitMessage: "Chat from \(cleanSenderName)"
                 ) { existing in
                     var next = existing
                     if !next.contains(where: { $0.id == newMsg.id }) {
@@ -1330,13 +1676,14 @@ final class GitHubRealtimeChatViewModel: ObservableObject {
                     }
                     return next
                 }
+
                 self.applyLoadedMessages(savedList)
                 await self.broadcastInstantSignal(newMsg)
             } catch {
                 self.errorBanner = error.localizedDescription
-                self.messages.removeAll { $0.id == newMsg.id }
                 self.inputText = backupText
                 self.replyingTo = backupReply
+                self.pendingAttachment = backupAttachment
             }
         }
     }
@@ -1360,22 +1707,24 @@ final class GitHubRealtimeChatViewModel: ObservableObject {
                 tombstone.isDeleted = true
                 await self.broadcastInstantSignal(tombstone)
             } catch {
-                self.errorBanner = "Không xoá được trên chat.txt: \(error.localizedDescription)"
+                self.errorBanner = "Không xoá được tin nhắn: \(error.localizedDescription)"
             }
         }
     }
 }
 
-// MARK: - GIAO DIỆN PHÒNG CHAT ĐĂNG NHẬP GOOGLE THẬT & LƯU chat.txt
+// MARK: - GIAO DIỆN PHÒNG CHAT RỘNG TỐI ĐA + NÚT ĐĂNG XUẤT GÓC PHẢI + ẢNH/FILE
 struct GitHubRealtimeChatView: SwiftUI.View {
     let isTabSelected: Bool
     @StateObject private var vm = GitHubRealtimeChatViewModel()
 
-    var body: some SwiftUI.View {
-        VStack(spacing: 10) {
-            chatTopStatusBar
-                .padding(.horizontal, 16)
+    @State private var showPhotoPicker = false
+    @State private var showDocumentPicker = false
+    @State private var fullScreenImageURL: String? = nil
+    @State private var showSignOutConfirm = false
 
+    var body: some SwiftUI.View {
+        VStack(spacing: 8) {
             if let err = vm.errorBanner {
                 HStack(spacing: 8) {
                     SwiftUI.Image(systemName: "exclamationmark.triangle.fill")
@@ -1389,27 +1738,66 @@ struct GitHubRealtimeChatView: SwiftUI.View {
                         vm.errorBanner = nil
                     } label: {
                         SwiftUI.Image(systemName: "xmark.circle.fill")
-                            .foregroundColor(CSSTheme.red.opacity(0.7))
+                            .foregroundColor(CSSTheme.red.opacity(0.75))
                     }
                 }
-                .padding(10)
-                .background(CSSTheme.cardBackground)
-                .cornerRadius(12)
-                .padding(.horizontal, 16)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 9)
+                .background(CSSTheme.cardBackground.opacity(0.96))
+                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(CSSTheme.red.opacity(0.25), lineWidth: 1))
+                .padding(.horizontal, 8)
             }
 
             messagesScrollArea
-                .padding(.horizontal, 16)
+                .padding(.horizontal, 8)
 
             if vm.currentUser != nil {
                 composerArea
-                    .padding(.horizontal, 16)
-                    .padding(.bottom, 8)
+                    .padding(.horizontal, 8)
+                    .padding(.bottom, 6)
             } else {
                 googleRealSignInButtonArea
-                    .padding(.horizontal, 16)
-                    .padding(.bottom, 10)
+                    .padding(.horizontal, 10)
+                    .padding(.bottom, 8)
             }
+        }
+        .sheet(isPresented: $showPhotoPicker) {
+            ChatPhotoPickerSheet { image, name in
+                vm.attachPickedImage(image, fileName: name)
+            }
+        }
+        .sheet(isPresented: $showDocumentPicker) {
+            ChatDocumentPickerSheet(
+                onSelectFile: { data, name, previewImg in
+                    vm.attachPickedDocument(data: data, fileName: name, previewImage: previewImg)
+                },
+                onError: { errMsg in
+                    vm.errorBanner = errMsg
+                }
+            )
+        }
+        .fullScreenCover(
+            isPresented: Binding(
+                get: { fullScreenImageURL != nil },
+                set: { if !$0 { fullScreenImageURL = nil } }
+            )
+        ) {
+            if let urlStr = fullScreenImageURL {
+                FullScreenChatImageViewer(urlString: urlStr) {
+                    fullScreenImageURL = nil
+                }
+            }
+        }
+        .confirmationDialog(
+            "Đăng xuất tài khoản Google khỏi phòng chat?",
+            isPresented: $showSignOutConfirm,
+            titleVisibility: .visible
+        ) {
+            SwiftUI.Button("Đăng xuất", role: .destructive) {
+                vm.signOut()
+            }
+            SwiftUI.Button("Huỷ", role: .cancel) {}
         }
         .onAppear {
             if isTabSelected {
@@ -1428,96 +1816,14 @@ struct GitHubRealtimeChatView: SwiftUI.View {
         }
     }
 
-    private var chatTopStatusBar: some SwiftUI.View {
-        HStack(spacing: 10) {
-            if let user = vm.currentUser {
-                let cleanName = GmailDisplayNameFormatter.formatFromEmail(user.email, fallback: user.displayName)
-                CachedAvatarView(urlString: user.photoURL, fallbackName: cleanName, size: 38)
-
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack(spacing: 5) {
-                        SwiftUI.Text(cleanName)
-                            .font(.system(size: 14.5, weight: .heavy))
-                            .foregroundColor(CSSTheme.pureBlack)
-                            .lineLimit(1)
-
-                        SwiftUI.Image(systemName: "checkmark.seal.fill")
-                            .font(.system(size: 11.5))
-                            .foregroundColor(CSSTheme.primary)
-                    }
-
-                    HStack(spacing: 5) {
-                        Circle()
-                            .fill(vm.isConnected ? CSSTheme.green : SwiftUI.Color.orange)
-                            .frame(width: 7, height: 7)
-                        SwiftUI.Text(vm.isSavingToGitHub ? "Đang lưu vào chat.txt..." : (vm.isConnected ? "Đã đồng bộ Config/chat.txt" : "Đang kết nối GitHub..."))
-                            .font(.system(size: 11.5, weight: .semibold))
-                            .foregroundColor(CSSTheme.subText)
-                    }
-                }
-
-                Spacer()
-
-                SwiftUI.Button {
-                    vm.signOut()
-                } label: {
-                    HStack(spacing: 4) {
-                        SwiftUI.Image(systemName: "rectangle.portrait.and.arrow.right")
-                            .font(.system(size: 11.5, weight: .bold))
-                        SwiftUI.Text("Đăng xuất")
-                            .font(.system(size: 12, weight: .bold))
-                    }
-                    .foregroundColor(CSSTheme.red)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 6.5)
-                    .background(CSSTheme.red.opacity(0.10))
-                    .clipShape(Capsule())
-                }
-                .buttonStyle(CSSBounceButtonStyle())
-            } else {
-                ZStack {
-                    Circle()
-                        .fill(CSSTheme.heroGradient)
-                        .frame(width: 36, height: 36)
-                    SwiftUI.Image(systemName: "envelope.badge.shield.half.filled.fill")
-                        .font(.system(size: 14, weight: .bold))
-                        .foregroundColor(.white)
-                }
-
-                VStack(alignment: .leading, spacing: 2) {
-                    SwiftUI.Text("Phòng Chat Xác Thực Gmail")
-                        .font(.system(size: 15, weight: .heavy))
-                        .foregroundColor(CSSTheme.pureBlack)
-
-                    HStack(spacing: 5) {
-                        Circle()
-                            .fill(vm.isConnected ? CSSTheme.green : SwiftUI.Color.orange)
-                            .frame(width: 7, height: 7)
-                        SwiftUI.Text(vm.isConnected ? "Lưu trữ trực tiếp trên Config/chat.txt" : "Đang đọc dữ liệu chat.txt...")
-                            .font(.system(size: 11.5, weight: .semibold))
-                            .foregroundColor(CSSTheme.subText)
-                    }
-                }
-
-                Spacer()
-            }
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 9)
-        .background(CSSTheme.cardBackground.opacity(0.95))
-        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(CSSTheme.border, lineWidth: 1))
-        .shadow(color: .black.opacity(0.04), radius: 6, x: 0, y: 3)
-    }
-
     private var messagesScrollArea: some SwiftUI.View {
         ScrollViewReader { proxy in
-            ZStack {
+            ZStack(alignment: .topTrailing) {
                 ScrollView(showsIndicators: false) {
-                    LazyVStack(spacing: 11) {
+                    LazyVStack(spacing: 12) {
                         if vm.messages.isEmpty && !vm.isLoadingHistory {
                             emptyChatPlaceholder
-                                .padding(.top, 40)
+                                .padding(.top, 56)
                         } else {
                             ForEach(vm.messages) { msg in
                                 LiveChatBubbleRow(
@@ -1532,35 +1838,72 @@ struct GitHubRealtimeChatView: SwiftUI.View {
                                     },
                                     onDelete: {
                                         vm.deleteOwnMessage(msg)
+                                    },
+                                    onTapImage: { imageURL in
+                                        fullScreenImageURL = imageURL
                                     }
                                 )
                                 .id(msg.id)
                             }
                         }
                     }
-                    .padding(12)
+                    .padding(.horizontal, 10)
+                    .padding(.top, vm.currentUser != nil ? 46 : 12)
+                    .padding(.bottom, 12)
+                }
+                .onTapGesture {
+                    UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+                }
+
+                // Icon Đăng xuất nổi góc trên bên phải trong khung chat (chỉ icon, không chữ)
+                if vm.currentUser != nil {
+                    SwiftUI.Button {
+                        showSignOutConfirm = true
+                    } label: {
+                        ZStack {
+                            Circle()
+                                .fill(CSSTheme.cardBackground.opacity(0.94))
+                                .frame(width: 34, height: 34)
+                                .overlay(
+                                    Circle()
+                                        .stroke(CSSTheme.red.opacity(0.28), lineWidth: 1.1)
+                                )
+                                .shadow(color: .black.opacity(0.10), radius: 6, x: 0, y: 3)
+
+                            SwiftUI.Image(systemName: "rectangle.portrait.and.arrow.right")
+                                .font(.system(size: 14, weight: .bold))
+                                .foregroundColor(CSSTheme.red)
+                                .offset(x: 1)
+                        }
+                    }
+                    .buttonStyle(CSSBounceButtonStyle())
+                    .padding(.top, 9)
+                    .padding(.trailing, 10)
+                    .accessibilityLabel("Đăng xuất")
                 }
 
                 if vm.isLoadingHistory {
                     VStack(spacing: 8) {
                         ProgressView()
                             .tint(CSSTheme.primary)
-                        SwiftUI.Text("Đang tải chat.txt từ GitHub...")
+                        SwiftUI.Text("Đang tải tin nhắn...")
                             .font(.system(size: 13, weight: .semibold))
                             .foregroundColor(CSSTheme.subText)
                     }
                     .padding(16)
                     .background(CSSTheme.cardBackground.opacity(0.95))
-                    .cornerRadius(14)
+                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(CSSTheme.cardBackground.opacity(0.86))
-            .clipShape(RoundedRectangle(cornerRadius: CSSTheme.cornerRadius, style: .continuous))
+            .background(CSSTheme.cardBackground.opacity(0.90))
+            .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
             .overlay(
-                RoundedRectangle(cornerRadius: CSSTheme.cornerRadius, style: .continuous)
+                RoundedRectangle(cornerRadius: 22, style: .continuous)
                     .stroke(CSSTheme.border, lineWidth: 1.1)
             )
+            .shadow(color: CSSTheme.primary.opacity(0.06), radius: 10, x: 0, y: 4)
             .onChange(of: vm.messages.last?.id) { lastID in
                 if let lastID = lastID {
                     withAnimation(.easeOut(duration: 0.25)) {
@@ -1582,20 +1925,20 @@ struct GitHubRealtimeChatView: SwiftUI.View {
                 Circle()
                     .fill(CSSTheme.primary.opacity(0.10))
                     .frame(width: 64, height: 64)
-                SwiftUI.Image(systemName: "text.bubble.fill")
+                SwiftUI.Image(systemName: "bubble.left.and.bubble.right.fill")
                     .font(.system(size: 26, weight: .bold))
                     .foregroundColor(CSSTheme.primary)
             }
 
-            SwiftUI.Text("Chưa có tin nhắn trong chat.txt")
+            SwiftUI.Text("Bắt đầu cuộc trò chuyện")
                 .font(.system(size: 16, weight: .heavy, design: .rounded))
                 .foregroundColor(CSSTheme.pureBlack)
 
-            SwiftUI.Text("Đăng nhập Google thật bên dưới để trò chuyện với tên Gmail rút gọn.")
+            SwiftUI.Text("Hỗ trợ gửi tin nhắn, hình ảnh và tệp đính kèm tức thì.")
                 .font(.system(size: 13.5, weight: .medium))
                 .foregroundColor(CSSTheme.subText)
                 .multilineTextAlignment(.center)
-                .padding(.horizontal, 24)
+                .padding(.horizontal, 28)
         }
         .frame(maxWidth: .infinity)
     }
@@ -1619,7 +1962,7 @@ struct GitHubRealtimeChatView: SwiftUI.View {
                     }
                 }
 
-                SwiftUI.Text(vm.isSigningIn ? "Đang xác thực Google..." : "Đăng nhập bằng Google")
+                SwiftUI.Text(vm.isSigningIn ? "Đang xác thực Google..." : "Đăng nhập bằng Google để Chat")
                     .font(.system(size: 15.5, weight: .heavy, design: .rounded))
                     .foregroundColor(.white)
             }
@@ -1635,6 +1978,23 @@ struct GitHubRealtimeChatView: SwiftUI.View {
 
     private var composerArea: some SwiftUI.View {
         VStack(spacing: 6) {
+            if let status = vm.uploadStatusText {
+                HStack(spacing: 8) {
+                    ProgressView()
+                        .scaleEffect(0.85)
+                        .tint(CSSTheme.primary)
+                    SwiftUI.Text(status)
+                        .font(.system(size: 12, weight: .bold))
+                        .foregroundColor(CSSTheme.primary)
+                    Spacer()
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 7)
+                .background(CSSTheme.cardBackground.opacity(0.96))
+                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 12).stroke(CSSTheme.border, lineWidth: 1))
+            }
+
             if let reply = vm.replyingTo {
                 HStack(spacing: 8) {
                     RoundedRectangle(cornerRadius: 2)
@@ -1642,10 +2002,10 @@ struct GitHubRealtimeChatView: SwiftUI.View {
                         .frame(width: 3.5, height: 28)
 
                     VStack(alignment: .leading, spacing: 1) {
-                        SwiftUI.Text("Đang trả lời \(reply.cleanDisplayName)")
+                        SwiftUI.Text("Trả lời \(reply.cleanDisplayName)")
                             .font(.system(size: 11.5, weight: .heavy))
                             .foregroundColor(CSSTheme.primary)
-                        SwiftUI.Text(reply.text)
+                        SwiftUI.Text(reply.replySummaryText)
                             .font(.system(size: 12, weight: .medium))
                             .foregroundColor(CSSTheme.subText)
                             .lineLimit(1)
@@ -1668,12 +2028,43 @@ struct GitHubRealtimeChatView: SwiftUI.View {
                 .overlay(RoundedRectangle(cornerRadius: 12).stroke(CSSTheme.border, lineWidth: 1))
             }
 
-            HStack(spacing: 9) {
-                TextField("Nhập tin nhắn lưu vào chat.txt...", text: $vm.inputText)
+            if let att = vm.pendingAttachment {
+                pendingAttachmentPreviewBar(att)
+            }
+
+            HStack(spacing: 7) {
+                Menu {
+                    SwiftUI.Button {
+                        showPhotoPicker = true
+                    } label: {
+                        Label("Chọn Ảnh từ Thư viện", systemImage: "photo.on.rectangle.angled")
+                    }
+
+                    SwiftUI.Button {
+                        showDocumentPicker = true
+                    } label: {
+                        Label("Đính kèm Tệp (File)", systemImage: "doc.badge.plus")
+                    }
+                } label: {
+                    ZStack {
+                        Circle()
+                            .fill(CSSTheme.innerRowBackground)
+                            .frame(width: 39, height: 39)
+                            .overlay(
+                                Circle().stroke(CSSTheme.innerBorder, lineWidth: 1)
+                            )
+                        SwiftUI.Image(systemName: "plus")
+                            .font(.system(size: 16.5, weight: .bold))
+                            .foregroundColor(CSSTheme.primary)
+                    }
+                }
+                .disabled(vm.isSending)
+
+                TextField("Nhập tin nhắn...", text: $vm.inputText)
                     .font(.system(size: 15, weight: .medium))
                     .foregroundColor(CSSTheme.pureBlack)
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 10.5)
+                    .padding(.horizontal, 13)
+                    .padding(.vertical, 10)
                     .background(CSSTheme.innerRowBackground)
                     .clipShape(Capsule())
                     .overlay(Capsule().stroke(CSSTheme.innerBorder, lineWidth: 1))
@@ -1685,34 +2076,95 @@ struct GitHubRealtimeChatView: SwiftUI.View {
                 SwiftUI.Button {
                     vm.sendMessage()
                 } label: {
-                    SwiftUI.Image(systemName: "paperplane.fill")
-                        .font(.system(size: 15.5, weight: .bold))
-                        .foregroundColor(.white)
-                        .frame(width: 42, height: 42)
-                        .background(
-                            vm.inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                            ? LinearGradient(colors: [SwiftUI.Color.gray.opacity(0.45), SwiftUI.Color.gray.opacity(0.35)], startPoint: .top, endPoint: .bottom)
-                            : CSSTheme.heroGradient
-                        )
-                        .clipShape(Circle())
+                    ZStack {
+                        if vm.isSending {
+                            ProgressView()
+                                .tint(.white)
+                        } else {
+                            SwiftUI.Image(systemName: "paperplane.fill")
+                                .font(.system(size: 15, weight: .bold))
+                                .foregroundColor(.white)
+                                .offset(x: -1, y: 1)
+                        }
+                    }
+                    .frame(width: 40, height: 40)
+                    .background(
+                        vm.canSendCurrentInput
+                        ? CSSTheme.heroGradient
+                        : LinearGradient(colors: [SwiftUI.Color.gray.opacity(0.42), SwiftUI.Color.gray.opacity(0.32)], startPoint: .top, endPoint: .bottom)
+                    )
+                    .clipShape(Circle())
                 }
                 .buttonStyle(CSSBounceButtonStyle())
-                .disabled(vm.inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .disabled(!vm.canSendCurrentInput)
             }
-            .padding(7)
-            .background(CSSTheme.cardBackground)
+            .padding(6)
+            .background(CSSTheme.cardBackground.opacity(0.97))
             .clipShape(Capsule())
             .overlay(Capsule().stroke(CSSTheme.border, lineWidth: 1))
             .shadow(color: .black.opacity(0.05), radius: 8, x: 0, y: 4)
         }
     }
+
+    private func pendingAttachmentPreviewBar(_ att: PendingChatAttachment) -> some SwiftUI.View {
+        HStack(spacing: 10) {
+            if let img = att.previewImage {
+                SwiftUI.Image(uiImage: img)
+                    .resizable()
+                    .scaledToFill()
+                    .frame(width: 48, height: 48)
+                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .strokeBorder(CSSTheme.mediaFrameBorderGradient, lineWidth: 2)
+                    )
+            } else {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .fill(CSSTheme.primary.opacity(0.12))
+                        .frame(width: 44, height: 44)
+                    SwiftUI.Image(systemName: "doc.zipper")
+                        .font(.system(size: 19, weight: .bold))
+                        .foregroundColor(CSSTheme.primary)
+                }
+            }
+
+            VStack(alignment: .leading, spacing: 2) {
+                SwiftUI.Text(att.fileName)
+                    .font(.system(size: 13, weight: .bold))
+                    .foregroundColor(CSSTheme.pureBlack)
+                    .lineLimit(1)
+                SwiftUI.Text("\(att.formattedSize) • Lưu vào Test/User")
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundColor(CSSTheme.secondary)
+            }
+
+            Spacer()
+
+            SwiftUI.Button {
+                withAnimation(.easeOut(duration: 0.18)) {
+                    vm.pendingAttachment = nil
+                }
+            } label: {
+                SwiftUI.Image(systemName: "xmark.circle.fill")
+                    .font(.system(size: 18))
+                    .foregroundColor(CSSTheme.subText)
+            }
+        }
+        .padding(9)
+        .background(CSSTheme.cardBackground.opacity(0.97))
+        .clipShape(RoundedRectangle(cornerRadius: 15, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 15, style: .continuous).stroke(CSSTheme.border, lineWidth: 1))
+    }
 }
 
+// MARK: - BONG BÓNG CHAT (HIỂN THỊ ẢNH VIỀN CHUYỂN SẮC BO GÓC + THẺ FILE)
 private struct LiveChatBubbleRow: SwiftUI.View {
     let msg: LiveChatMessage
     let isMe: Bool
     let onReply: () -> Void
     let onDelete: () -> Void
+    let onTapImage: (String) -> Void
 
     private static let formatter: DateFormatter = {
         let f = DateFormatter()
@@ -1720,17 +2172,33 @@ private struct LiveChatBubbleRow: SwiftUI.View {
         return f
     }()
 
+    private var hasText: Bool {
+        !msg.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private var isImageAttachment: Bool {
+        guard let url = msg.attachmentURL, !url.isEmpty else { return false }
+        if msg.attachmentType == "image" { return true }
+        let lower = url.lowercased()
+        return lower.hasSuffix(".jpg") || lower.hasSuffix(".jpeg") || lower.hasSuffix(".png") || lower.hasSuffix(".webp") || lower.hasSuffix(".gif")
+    }
+
+    private var isFileAttachment: Bool {
+        guard let url = msg.attachmentURL, !url.isEmpty else { return false }
+        return !isImageAttachment
+    }
+
     var body: some SwiftUI.View {
         let displaySender = msg.cleanDisplayName
 
-        HStack(alignment: .bottom, spacing: 8) {
+        HStack(alignment: .bottom, spacing: 7) {
             if isMe {
-                Spacer(minLength: 44)
+                Spacer(minLength: 36)
             } else {
-                CachedAvatarView(urlString: msg.senderAvatar, fallbackName: displaySender, size: 30)
+                CachedAvatarView(urlString: msg.senderAvatar, fallbackName: displaySender, size: 29)
             }
 
-            VStack(alignment: isMe ? .trailing : .leading, spacing: 3) {
+            VStack(alignment: isMe ? .trailing : .leading, spacing: 5) {
                 if !isMe {
                     HStack(spacing: 4) {
                         SwiftUI.Text(displaySender)
@@ -1743,64 +2211,74 @@ private struct LiveChatBubbleRow: SwiftUI.View {
                     .padding(.leading, 4)
                 }
 
-                VStack(alignment: .leading, spacing: 5) {
-                    if let rName = msg.replyToName, let rText = msg.replyToText {
-                        let cleanReplyName = GmailDisplayNameFormatter.formatFromEmail(rName, fallback: rName)
-                        VStack(alignment: .leading, spacing: 1) {
-                            SwiftUI.Text(cleanReplyName)
-                                .font(.system(size: 11, weight: .heavy))
-                                .foregroundColor(isMe ? .white.opacity(0.95) : CSSTheme.primary)
-                            SwiftUI.Text(rText)
-                                .font(.system(size: 11.5, weight: .medium))
-                                .foregroundColor(isMe ? .white.opacity(0.82) : CSSTheme.subText)
-                                .lineLimit(2)
-                        }
-                        .padding(.horizontal, 9)
-                        .padding(.vertical, 5)
-                        .background(isMe ? SwiftUI.Color.white.opacity(0.16) : CSSTheme.cardBackground.opacity(0.9))
-                        .cornerRadius(9)
+                // Hiển thị Ảnh đính kèm với viền Gradient & bo góc mềm giống ảnh mẫu trong mã
+                if isImageAttachment, let imgURL = msg.attachmentURL {
+                    ChatStyledAttachmentImageView(urlString: imgURL) {
+                        onTapImage(imgURL)
                     }
-
-                    SwiftUI.Text(msg.text)
-                        .font(.system(size: 14.5, weight: .medium))
-                        .foregroundColor(isMe ? .white : CSSTheme.pureBlack)
-                        .fixedSize(horizontal: false, vertical: true)
+                    .contextMenu {
+                        messageContextMenu
+                    }
                 }
-                .padding(.horizontal, 13)
-                .padding(.vertical, 9)
-                .background(
-                    Group {
-                        if isMe {
-                            CSSTheme.heroGradient
-                        } else {
-                            CSSTheme.innerRowBackground
+
+                // Hiển thị Thẻ File đính kèm
+                if isFileAttachment, let fileURL = msg.attachmentURL {
+                    ChatFileAttachmentCard(
+                        fileName: msg.attachmentName ?? "Tệp đính kèm",
+                        fileSize: msg.attachmentSize,
+                        urlString: fileURL,
+                        isMe: isMe
+                    )
+                    .contextMenu {
+                        messageContextMenu
+                    }
+                }
+
+                // Nội dung văn bản hoặc Trích dẫn trả lời
+                if hasText || msg.replyToText != nil {
+                    VStack(alignment: .leading, spacing: 5) {
+                        if let rName = msg.replyToName, let rText = msg.replyToText {
+                            let cleanReplyName = GmailDisplayNameFormatter.formatFromEmail(rName, fallback: rName)
+                            VStack(alignment: .leading, spacing: 1) {
+                                SwiftUI.Text(cleanReplyName)
+                                    .font(.system(size: 11, weight: .heavy))
+                                    .foregroundColor(isMe ? .white.opacity(0.95) : CSSTheme.primary)
+                                SwiftUI.Text(rText)
+                                    .font(.system(size: 11.5, weight: .medium))
+                                    .foregroundColor(isMe ? .white.opacity(0.84) : CSSTheme.subText)
+                                    .lineLimit(2)
+                            }
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 5)
+                            .background(isMe ? SwiftUI.Color.white.opacity(0.16) : CSSTheme.cardBackground.opacity(0.92))
+                            .cornerRadius(9)
+                        }
+
+                        if hasText {
+                            SwiftUI.Text(msg.text)
+                                .font(.system(size: 14.5, weight: .medium))
+                                .foregroundColor(isMe ? .white : CSSTheme.pureBlack)
+                                .fixedSize(horizontal: false, vertical: true)
                         }
                     }
-                )
-                .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 16, style: .continuous)
-                        .stroke(isMe ? SwiftUI.Color.clear : CSSTheme.innerBorder, lineWidth: 1)
-                )
-                .contextMenu {
-                    SwiftUI.Button {
-                        onReply()
-                    } label: {
-                        Label("Trả lời", systemImage: "arrowshape.turn.up.left")
-                    }
-
-                    SwiftUI.Button {
-                        UIPasteboard.general.string = msg.text
-                    } label: {
-                        Label("Sao chép nội dung", systemImage: "doc.on.doc")
-                    }
-
-                    if isMe {
-                        SwiftUI.Button(role: .destructive) {
-                            onDelete()
-                        } label: {
-                            Label("Thu hồi khỏi chat.txt", systemImage: "trash")
+                    .padding(.horizontal, 13)
+                    .padding(.vertical, 9)
+                    .background(
+                        Group {
+                            if isMe {
+                                CSSTheme.heroGradient
+                            } else {
+                                CSSTheme.innerRowBackground
+                            }
                         }
+                    )
+                    .clipShape(RoundedRectangle(cornerRadius: 17, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 17, style: .continuous)
+                            .stroke(isMe ? SwiftUI.Color.clear : CSSTheme.innerBorder, lineWidth: 1)
+                    )
+                    .contextMenu {
+                        messageContextMenu
                     }
                 }
 
@@ -1811,8 +2289,253 @@ private struct LiveChatBubbleRow: SwiftUI.View {
             }
 
             if !isMe {
-                Spacer(minLength: 44)
+                Spacer(minLength: 36)
             }
+        }
+    }
+
+    @ViewBuilder
+    private var messageContextMenu: some SwiftUI.View {
+        SwiftUI.Button {
+            onReply()
+        } label: {
+            Label("Trả lời", systemImage: "arrowshape.turn.up.left")
+        }
+
+        if hasText {
+            SwiftUI.Button {
+                UIPasteboard.general.string = msg.text
+            } label: {
+                Label("Sao chép nội dung", systemImage: "doc.on.doc")
+            }
+        }
+
+        if let attURL = msg.attachmentURL, !attURL.isEmpty {
+            SwiftUI.Button {
+                UIPasteboard.general.string = attURL
+            } label: {
+                Label("Sao chép liên kết tệp", systemImage: "link")
+            }
+        }
+
+        if isMe {
+            SwiftUI.Button(role: .destructive) {
+                onDelete()
+            } label: {
+                Label("Thu hồi tin nhắn", systemImage: "trash")
+            }
+        }
+    }
+}
+
+// MARK: - KHUNG ẢNH TRONG CHAT (VIỀN CHUYỂN SẮC + BO GÓC GIỐNG MẪU TRONG MÃ)
+private struct ChatStyledAttachmentImageView: SwiftUI.View {
+    let urlString: String
+    let onTap: () -> Void
+
+    @State private var uiImage: UIImage? = nil
+    @State private var didFail: Bool = false
+
+    private let cornerRadius: CGFloat = CSSTheme.chatImageCornerRadius
+    private let borderWidth: CGFloat = CSSTheme.chatImageLineWidth
+
+    var body: some SwiftUI.View {
+        SwiftUI.Button(action: onTap) {
+            Group {
+                if let image = uiImage {
+                    SwiftUI.Image(uiImage: image)
+                        .resizable()
+                        .scaledToFill()
+                        .frame(maxWidth: 245, maxHeight: 310)
+                        .clipped()
+                } else if didFail {
+                    VStack(spacing: 6) {
+                        SwiftUI.Image(systemName: "photo.badge.exclamationmark")
+                            .font(.system(size: 22, weight: .bold))
+                            .foregroundColor(CSSTheme.primary)
+                        SwiftUI.Text("Không tải được ảnh")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundColor(CSSTheme.subText)
+                    }
+                    .frame(width: 210, height: 150)
+                    .background(CSSTheme.cardBackground)
+                } else {
+                    HStack(spacing: 8) {
+                        ProgressView()
+                            .tint(CSSTheme.primary)
+                        SwiftUI.Text("Đang tải ảnh...")
+                            .font(.system(size: 12.5, weight: .semibold))
+                            .foregroundColor(CSSTheme.subText)
+                    }
+                    .frame(width: 210, height: 165)
+                    .background(CSSTheme.cardBackground)
+                }
+            }
+            .background(SwiftUI.Color.black.opacity(0.04))
+            .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                    .strokeBorder(
+                        CSSTheme.mediaFrameBorderGradient,
+                        lineWidth: borderWidth
+                    )
+            )
+            .shadow(color: CSSTheme.secondary.opacity(0.22), radius: 10, x: 0, y: 5)
+        }
+        .buttonStyle(CSSBounceButtonStyle())
+        .task(id: urlString) {
+            if let cached = GuideImageCacheManager.shared.cachedImage(for: urlString) {
+                self.uiImage = cached
+                return
+            }
+            if let loaded = await GuideImageCacheManager.shared.loadAndDecodeImage(urlString: urlString, maxDimension: 1080) {
+                self.uiImage = loaded
+                self.didFail = false
+            } else {
+                self.didFail = true
+            }
+        }
+    }
+}
+
+// MARK: - THẺ FILE ĐÍNH KÈM TRONG CHAT
+private struct ChatFileAttachmentCard: SwiftUI.View {
+    let fileName: String
+    let fileSize: Int64?
+    let urlString: String
+    let isMe: Bool
+
+    private var sizeLabel: String {
+        if let bytes = fileSize, bytes > 0 {
+            return ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
+        }
+        return "Tệp đính kèm"
+    }
+
+    var body: some SwiftUI.View {
+        SwiftUI.Button {
+            if let url = URL(string: urlString) {
+                UIApplication.shared.open(url)
+            }
+        } label: {
+            HStack(spacing: 10) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 11, style: .continuous)
+                        .fill(isMe ? SwiftUI.Color.white.opacity(0.22) : CSSTheme.primary.opacity(0.12))
+                        .frame(width: 40, height: 40)
+                    SwiftUI.Image(systemName: "arrow.down.doc.fill")
+                        .font(.system(size: 18, weight: .bold))
+                        .foregroundColor(isMe ? .white : CSSTheme.primary)
+                }
+
+                VStack(alignment: .leading, spacing: 2) {
+                    SwiftUI.Text(fileName)
+                        .font(.system(size: 13.5, weight: .bold))
+                        .foregroundColor(isMe ? .white : CSSTheme.pureBlack)
+                        .lineLimit(1)
+
+                    SwiftUI.Text("\(sizeLabel) • Chạm để mở")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundColor(isMe ? .white.opacity(0.85) : CSSTheme.subText)
+                }
+
+                Spacer(minLength: 4)
+
+                SwiftUI.Image(systemName: "arrow.up.right.circle.fill")
+                    .font(.system(size: 18))
+                    .foregroundColor(isMe ? .white.opacity(0.9) : CSSTheme.primary)
+            }
+            .padding(10)
+            .frame(maxWidth: 255)
+            .background(
+                Group {
+                    if isMe {
+                        CSSTheme.heroGradient
+                    } else {
+                        CSSTheme.cardBackground
+                    }
+                }
+            )
+            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .strokeBorder(CSSTheme.mediaFrameBorderGradient, lineWidth: isMe ? 0 : 1.6)
+            )
+            .shadow(color: .black.opacity(0.06), radius: 6, x: 0, y: 3)
+        }
+        .buttonStyle(CSSBounceButtonStyle())
+    }
+}
+
+// MARK: - XEM ẢNH TOÀN MÀN HÌNH KHI CHẠM VÀO ẢNH TRONG CHAT
+private struct FullScreenChatImageViewer: SwiftUI.View {
+    let urlString: String
+    let onClose: () -> Void
+
+    @State private var image: UIImage? = nil
+    @State private var scale: CGFloat = 1.0
+
+    var body: some SwiftUI.View {
+        ZStack(alignment: .topTrailing) {
+            SwiftUI.Color.black.ignoresSafeArea()
+
+            if let img = image {
+                SwiftUI.Image(uiImage: img)
+                    .resizable()
+                    .scaledToFit()
+                    .scaleEffect(scale)
+                    .gesture(
+                        MagnificationGesture()
+                            .onChanged { val in
+                                scale = max(1.0, min(val, 4.0))
+                            }
+                            .onEnded { _ in
+                                withAnimation(.spring()) {
+                                    scale = 1.0
+                                }
+                            }
+                    )
+                    .padding(14)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                ProgressView()
+                    .tint(.white)
+                    .scaleEffect(1.3)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+
+            HStack(spacing: 10) {
+                if let url = URL(string: urlString) {
+                    SwiftUI.Button {
+                        UIApplication.shared.open(url)
+                    } label: {
+                        SwiftUI.Image(systemName: "safari")
+                            .font(.system(size: 16, weight: .bold))
+                            .foregroundColor(.white)
+                            .frame(width: 38, height: 38)
+                            .background(SwiftUI.Color.white.opacity(0.2))
+                            .clipShape(Circle())
+                    }
+                }
+
+                SwiftUI.Button(action: onClose) {
+                    SwiftUI.Image(systemName: "xmark")
+                        .font(.system(size: 16, weight: .bold))
+                        .foregroundColor(.white)
+                        .frame(width: 38, height: 38)
+                        .background(SwiftUI.Color.white.opacity(0.2))
+                        .clipShape(Circle())
+                }
+            }
+            .padding(.top, 14)
+            .padding(.trailing, 18)
+        }
+        .task(id: urlString) {
+            if let cached = GuideImageCacheManager.shared.cachedImage(for: urlString) {
+                self.image = cached
+                return
+            }
+            self.image = await GuideImageCacheManager.shared.loadAndDecodeImage(urlString: urlString, maxDimension: 2048)
         }
     }
 }
@@ -1840,7 +2563,7 @@ private struct CachedAvatarView: SwiftUI.View {
                     .foregroundColor(.white)
             }
         }
-        .overlay(Circle().stroke(SwiftUI.Color.white.opacity(0.8), lineWidth: 1.2))
+        .overlay(Circle().stroke(SwiftUI.Color.white.opacity(0.85), lineWidth: 1.2))
         .task(id: urlString) {
             guard let url = urlString, !url.isEmpty else { return }
             if let cached = GuideImageCacheManager.shared.cachedImage(for: url) {

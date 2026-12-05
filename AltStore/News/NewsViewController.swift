@@ -1,4 +1,4 @@
-	
+
 //
 //  NewsViewController.swift
 //  AltStore
@@ -13,12 +13,9 @@ import AuthenticationServices
 import CryptoKit
 import Security
 
-// MARK: - CẤU HÌNH NETLIFY TOKEN (`unknow`) + GITHUB `chat.txt` + ĐĂNG NHẬP THẬT
+// MARK: - CẤU HÌNH NETLIFY TOKEN (unknow) + GITHUB chat.txt + GOOGLE OAUTH THẬT
 private enum ChatBackendConfig {
-    /// 1. Đường dẫn file/API trên Netlify chứa dòng `const unknow = "ghp_...";`
-    /// App sẽ tự gắn Header Origin & Referer = "https://hoaanhdao.netlify.app" để vượt qua Edge Function bảo vệ của bạn!
-    /// (Hãy sửa lại đúng đường dẫn file JS/API chứa biến `unknow` trên web hoaanhdao.netlify.app của bạn)
-    static let netlifyTokenScriptURL: String = "https://hoaanhdao.netlify.app/unknow.js"
+    static let netlifyTokenScriptURL: String = "https://hoaanhdao.netlify.app/script/chicken.shit"
     static let netlifyAllowedOrigin: String = "https://hoaanhdao.netlify.app"
 
     /// 2. Cấu hình kho lưu trữ GitHub: https://raw.githubusercontent.com/Nguyenhuyhoan/Config/main/chat.txt
@@ -30,12 +27,43 @@ private enum ChatBackendConfig {
     /// Số lượng tin nhắn tối đa giữ lại trong file chat.txt để file luôn nhẹ và tải nhanh
     static let maxStoredMessages: Int = 200
 
-    /// 3. Mã iOS Client ID của Google Cloud (Authentication -> OAuth 2.0 Client IDs -> iOS)
-    /// Ví dụ: "1234567890-abcdefg.apps.googleusercontent.com"
-    static let googleIOSClientID: String = ""
+    /// 3. BẮT BUỘC: Điền mã iOS Client ID của Google Cloud (Credentials -> Create OAuth client ID -> Application type: iOS)
+    /// Ví dụ: "1234567890-abcdefg123456.apps.googleusercontent.com"
+    static let googleIOSClientID: String = "182947212341-3i3kdsddq74fus81amskhcs2c7n9iucf.apps.googleusercontent.com"
 
     /// Kênh tín hiệu tức thì giúp báo cho các máy khác đọc lại chat.txt ngay lập tức không độ trễ
     static let realtimePingTopic: String = "hoaanhdao_config_chattxt_sync_v1"
+}
+
+// MARK: - BỘ XỬ LÝ TÊN HIỂN THỊ TỪ GMAIL (BỎ SỐ + BỎ @GMAIL.COM)
+private enum GmailDisplayNameFormatter {
+    /// Chuyển "nguyenhuyhoan1234@gmail.com" -> "nguyenhuyhoan"
+    static func formatFromEmail(_ email: String, fallback: String = "member") -> String {
+        let trimmed = email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        // 1. Cắt bỏ phần @gmail.com (hoặc bất kỳ đuôi @domain nào)
+        let prefix = trimmed.components(separatedBy: "@").first ?? trimmed
+
+        // 2. Loại bỏ toàn bộ chữ số (0-9) và ký tự đặc biệt thừa ở đầu/cuối
+        let withoutDigits = prefix.unicodeScalars.filter { scalar in
+            !CharacterSet.decimalDigits.contains(scalar)
+        }
+        let cleaned = String(String.UnicodeScalarView(withoutDigits))
+            .trimmingCharacters(in: CharacterSet(charactersIn: "._- "))
+
+        if !cleaned.isEmpty {
+            return cleaned
+        }
+
+        // Trường hợp hiếm nếu gmail toàn là số (vd: 12345678@gmail.com) thì lọc fallback cũng bỏ số
+        let cleanFallbackScalars = fallback.lowercased()
+            .components(separatedBy: "@").first?
+            .unicodeScalars.filter { !CharacterSet.decimalDigits.contains($0) }
+        if let scalars = cleanFallbackScalars {
+            let fb = String(String.UnicodeScalarView(scalars)).trimmingCharacters(in: .whitespacesAndNewlines)
+            if !fb.isEmpty { return fb }
+        }
+        return "user"
+    }
 }
 
 // MARK: - THEME
@@ -585,11 +613,9 @@ struct NewsTwoTabsContainerView: SwiftUI.View {
     }
 }
 
-// MARK: - MODELS & KEYCHAIN LƯU TRỮ PHIÊN ĐĂNG NHẬP THẬT
+// MARK: - MODELS & KEYCHAIN LƯU TRỮ PHIÊN ĐĂNG NHẬP GOOGLE THẬT
 enum VerifiedAuthProvider: String, Codable {
-    case apple = "Apple ID"
     case google = "Google"
-    case github = "GitHub"
 }
 
 struct VerifiedChatUser: Codable, Equatable {
@@ -616,11 +642,19 @@ struct LiveChatMessage: Identifiable, Codable, Equatable {
     var date: Date {
         Date(timeIntervalSince1970: TimeInterval(timestampMs) / 1000.0)
     }
+
+    /// Đảm bảo tên hiển thị luôn là tên Gmail đã bỏ hết số và bỏ @gmail.com
+    var cleanDisplayName: String {
+        if !senderEmail.isEmpty {
+            return GmailDisplayNameFormatter.formatFromEmail(senderEmail, fallback: senderName)
+        }
+        return GmailDisplayNameFormatter.formatFromEmail(senderName, fallback: senderName)
+    }
 }
 
 private enum ChatKeychainStore {
-    private static let service = "com.altstore.verifiedchat.session"
-    private static let account = "current_verified_user"
+    private static let service = "com.altstore.verifiedchat.google.session"
+    private static let account = "current_google_verified_user"
 
     static func saveUser(_ user: VerifiedChatUser?) {
         let query: [String: Any] = [
@@ -649,14 +683,23 @@ private enum ChatKeychainStore {
         let status = SecItemCopyMatching(query as CFDictionary, &item)
         guard status == errSecSuccess,
               let data = item as? Data,
-              let user = try? JSONDecoder().decode(VerifiedChatUser.self, from: data) else {
+              let loaded = try? JSONDecoder().decode(VerifiedChatUser.self, from: data) else {
             return nil
         }
-        return user
+
+        // Tự động chuẩn hóa lại tên hiển thị theo chuẩn Gmail bỏ số + bỏ @gmail.com
+        let formattedName = GmailDisplayNameFormatter.formatFromEmail(loaded.email, fallback: loaded.displayName)
+        return VerifiedChatUser(
+            uid: loaded.uid,
+            displayName: formattedName,
+            email: loaded.email,
+            photoURL: loaded.photoURL,
+            provider: .google
+        )
     }
 }
 
-// MARK: - TRÌNH GỌI LỆNH `unknow` TỪ NETLIFY (VƯỢT PHONG ẤN ORIGIN/REFERER)
+// MARK: - TRÌNH GỌI LỆNH unknow TỪ NETLIFY (VƯỢT PHONG ẤN ORIGIN/REFERER)
 private actor NetlifyUnknowTokenResolver {
     static let shared = NetlifyUnknowTokenResolver()
     private var cachedToken: String? = nil
@@ -679,7 +722,7 @@ private actor NetlifyUnknowTokenResolver {
         req.cachePolicy = .reloadIgnoringLocalAndRemoteCacheData
         req.timeoutInterval = 15
 
-        // BẮT BUỘC: Đính kèm Origin & Referer nằm trong `allowedHostnames` của Netlify Edge Function
+        // Đính kèm Origin & Referer nằm trong allowedHostnames của Netlify Edge Function
         req.setValue(ChatBackendConfig.netlifyAllowedOrigin, forHTTPHeaderField: "Origin")
         req.setValue("\(ChatBackendConfig.netlifyAllowedOrigin)/", forHTTPHeaderField: "Referer")
         req.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15", forHTTPHeaderField: "User-Agent")
@@ -712,7 +755,6 @@ private actor NetlifyUnknowTokenResolver {
         cachedToken = nil
     }
 
-    /// Tự động đọc `const unknow = "ghp_..."`, JSON `{"unknow": "..."}`, hoặc chuỗi `ghp_...` / `github_pat_...`
     private static func extractUnknowVariable(from text: String) -> String? {
         let patterns = [
             #"unknow\s*[:=]\s*["'`]([^"'`\s]+)["'`]"#,
@@ -740,7 +782,7 @@ private actor NetlifyUnknowTokenResolver {
     }
 }
 
-// MARK: - GITHUB `chat.txt` STORAGE ENGINE (ĐỌC / GHI / CHỐNG XUNG ĐỘT SHA)
+// MARK: - GITHUB chat.txt STORAGE ENGINE (ĐỌC / GHI / CHỐNG XUNG ĐỘT SHA)
 private struct GitHubFileResponse: Decodable {
     let sha: String
     let content: String?
@@ -764,7 +806,6 @@ private actor GitHubChatTxtRepository {
         URL(string: "https://raw.githubusercontent.com/\(ChatBackendConfig.githubOwner)/\(ChatBackendConfig.githubRepo)/\(ChatBackendConfig.githubBranch)/\(ChatBackendConfig.githubFilePath)?t=\(Int(Date().timeIntervalSince1970))")!
     }
 
-    /// Đọc danh sách tin nhắn từ `chat.txt` (ưu tiên GitHub API kèm ETag để cập nhật tức thì không dính cache 5 phút của link raw)
     func fetchMessages(forceIgnoreETag: Bool = false) async throws -> [LiveChatMessage] {
         let token = try? await NetlifyUnknowTokenResolver.shared.resolveGitHubToken()
 
@@ -786,7 +827,6 @@ private actor GitHubChatTxtRepository {
                 return cachedMessages
             }
             if http.statusCode == 404 {
-                // File chat.txt chưa tồn tại -> Sẽ được tự động khởi tạo ở lần gửi tin đầu tiên
                 lastKnownSHA = nil
                 cachedMessages = []
                 return []
@@ -807,7 +847,6 @@ private actor GitHubChatTxtRepository {
             }
         }
 
-        // Dự phòng đọc qua raw.githubusercontent.com nếu API gặp sự cố tạm thời
         let (rawData, rawRes) = try await URLSession.shared.data(from: rawFallbackURL)
         if let http = rawRes as? HTTPURLResponse, http.statusCode == 200,
            let rawText = String(data: rawData, encoding: .utf8) {
@@ -819,7 +858,6 @@ private actor GitHubChatTxtRepository {
         return cachedMessages
     }
 
-    /// Ghi tin nhắn mới hoặc xoá tin nhắn vào `Nguyenhuyhoan/Config/main/chat.txt` (Tự động retry nếu 2 người gửi cùng giây)
     func mutateChatTxt(
         commitMessage: String,
         mutator: @Sendable ([LiveChatMessage]) -> [LiveChatMessage]
@@ -827,7 +865,6 @@ private actor GitHubChatTxtRepository {
         var token = try await NetlifyUnknowTokenResolver.shared.resolveGitHubToken()
 
         for attempt in 0..<3 {
-            // Lấy bản mới nhất + mã SHA hiện tại của chat.txt trước khi ghi
             let currentSnapshot = try await fetchLatestContentAndSHA(token: token)
             var updatedList = mutator(currentSnapshot.messages)
             updatedList.sort { $0.timestampMs < $1.timestampMs }
@@ -871,11 +908,9 @@ private actor GitHubChatTxtRepository {
                 self.cachedMessages = updatedList
                 return updatedList
             } else if http.statusCode == 409 || http.statusCode == 422 {
-                // Xung đột SHA do có người khác vừa nhắn tin cùng lúc -> Thử trộn lại ngay
                 try? await Task.sleep(nanoseconds: UInt64(250_000_000 * (attempt + 1)))
                 continue
             } else if http.statusCode == 401 {
-                // Token cũ hết hạn -> Gọi lại lệnh `unknow` trên Netlify lấy token mới
                 await NetlifyUnknowTokenResolver.shared.invalidateToken()
                 token = try await NetlifyUnknowTokenResolver.shared.resolveGitHubToken(forceRefresh: true)
                 continue
@@ -920,21 +955,18 @@ private actor GitHubChatTxtRepository {
         return text
     }
 
-    /// Đọc định dạng JSON Lines trong `chat.txt` (mỗi dòng 1 JSON tin nhắn, dễ đọc và không lỗi cú pháp)
     static func parseChatTxt(_ content: String) -> [LiveChatMessage] {
         let trimmed = content.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return [] }
 
         let decoder = JSONDecoder()
 
-        // Hỗ trợ cả mảng JSON truyền thống nếu có sẵn
         if trimmed.hasPrefix("["),
            let data = trimmed.data(using: .utf8),
            let array = try? decoder.decode([LiveChatMessage].self, from: data) {
             return array.filter { $0.isDeleted != true }.sorted { $0.timestampMs < $1.timestampMs }
         }
 
-        // Chuẩn chính: JSON Lines (Mỗi dòng trong chat.txt là 1 tin nhắn)
         var list: [LiveChatMessage] = []
         let lines = trimmed.components(separatedBy: .newlines)
         for line in lines {
@@ -963,7 +995,7 @@ private actor GitHubChatTxtRepository {
     }
 }
 
-// MARK: - HELPER ĐĂNG NHẬP THẬT (APPLE ID NATIVE + GOOGLE OAUTH PKCE)
+// MARK: - HELPER ĐĂNG NHẬP THẬT GOOGLE OAUTH 2.0 (PKCE)
 private enum OAuthPKCEHelper {
     static func generateCodeVerifier() -> String {
         var bytes = [UInt8](repeating: 0, count: 32)
@@ -994,10 +1026,10 @@ private extension Data {
     }
 }
 
-private final class AuthWindowAnchorProvider: NSObject, ASWebAuthenticationPresentationContextProviding, ASAuthorizationControllerPresentationContextProviding {
-    static let shared = AuthWindowAnchorProvider()
+private final class GoogleAuthWindowAnchorProvider: NSObject, ASWebAuthenticationPresentationContextProviding {
+    static let shared = GoogleAuthWindowAnchorProvider()
 
-    private func keyWindow() -> ASPresentationAnchor {
+    func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor {
         let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
         for scene in scenes {
             if let win = scene.windows.first(where: { $0.isKeyWindow }) {
@@ -1006,74 +1038,9 @@ private final class AuthWindowAnchorProvider: NSObject, ASWebAuthenticationPrese
         }
         return ASPresentationAnchor()
     }
-
-    func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor {
-        keyWindow()
-    }
-
-    func presentationAnchor(for controller: ASAuthorizationController) -> ASPresentationAnchor {
-        keyWindow()
-    }
 }
 
-private final class AppleSignInCoordinator: NSObject, ASAuthorizationControllerDelegate {
-    var onResult: ((Result<VerifiedChatUser, Error>) -> Void)?
-
-    func startSignIn() {
-        let provider = ASAuthorizationAppleIDProvider()
-        let request = provider.createRequest()
-        request.requestedScopes = [.fullName, .email]
-
-        let controller = ASAuthorizationController(authorizationRequests: [request])
-        controller.delegate = self
-        controller.presentationContextProvider = AuthWindowAnchorProvider.shared
-        controller.performRequests()
-    }
-
-    func authorizationController(controller: ASAuthorizationController, didCompleteWithAuthorization authorization: ASAuthorization) {
-        guard let credential = authorization.credential as? ASAuthorizationAppleIDCredential else { return }
-
-        let appleUID = credential.user
-        let cachedNameKey = "com.altstore.appleauth.name.\(appleUID)"
-        let cachedEmailKey = "com.altstore.appleauth.email.\(appleUID)"
-
-        let formatter = PersonNameComponentsFormatter()
-        let freshName = credential.fullName.flatMap { formatter.string(from: $0).trimmingCharacters(in: .whitespacesAndNewlines) }
-        if let freshName = freshName, !freshName.isEmpty {
-            UserDefaults.standard.set(freshName, forKey: cachedNameKey)
-        }
-        if let freshEmail = credential.email, !freshEmail.isEmpty {
-            UserDefaults.standard.set(freshEmail, forKey: cachedEmailKey)
-        }
-
-        let savedName = UserDefaults.standard.string(forKey: cachedNameKey)
-        let savedEmail = UserDefaults.standard.string(forKey: cachedEmailKey) ?? "apple_verified@icloud.com"
-        let displayName: String = {
-            if let n = savedName, !n.isEmpty { return n }
-            let prefix = savedEmail.split(separator: "@").first.map(String.init) ?? ""
-            if !prefix.isEmpty && prefix != "apple_verified" { return prefix }
-            return "Thành viên Apple (\(appleUID.suffix(4).uppercased()))"
-        }()
-
-        let hash = SHA256.hash(data: Data(appleUID.utf8)).compactMap { String(format: "%02x", $0) }.joined()
-        let avatar = "https://www.gravatar.com/avatar/\(hash.prefix(32))?d=identicon&s=128"
-
-        let verifiedUser = VerifiedChatUser(
-            uid: "apple_\(appleUID)",
-            displayName: displayName,
-            email: savedEmail,
-            photoURL: avatar,
-            provider: .apple
-        )
-        onResult?(.success(verifiedUser))
-    }
-
-    func authorizationController(controller: ASAuthorizationController, didCompleteWithError error: Error) {
-        onResult?(.failure(error))
-    }
-}
-
-// MARK: - VIEW MODEL CHAT GITHUB `chat.txt` + NETLIFY `unknow`
+// MARK: - VIEW MODEL CHAT GITHUB chat.txt + ĐĂNG NHẬP GOOGLE THẬT DUY NHẤT
 @MainActor
 final class GitHubRealtimeChatViewModel: ObservableObject {
     @Published var currentUser: VerifiedChatUser? = nil
@@ -1087,14 +1054,9 @@ final class GitHubRealtimeChatViewModel: ObservableObject {
     @Published var errorBanner: String? = nil
 
     private var webAuthSession: ASWebAuthenticationSession?
-    private var appleCoordinator: AppleSignInCoordinator?
     private var syncPollingTask: Task<Void, Never>?
     private var instantPingStreamTask: Task<Void, Never>?
     private var lastSentTime: Date = .distantPast
-
-    var hasGoogleClientID: Bool {
-        !ChatBackendConfig.googleIOSClientID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-    }
 
     init() {
         self.currentUser = ChatKeychainStore.loadUser()
@@ -1105,39 +1067,12 @@ final class GitHubRealtimeChatViewModel: ObservableObject {
         ChatKeychainStore.saveUser(user)
     }
 
-    // MARK: 1. Đăng nhập thật bằng Apple ID (Chạy thật 100% ngay trên iOS)
-    func signInWithApple() {
-        errorBanner = nil
-        isSigningIn = true
-
-        let coordinator = AppleSignInCoordinator()
-        self.appleCoordinator = coordinator
-        coordinator.onResult = { [weak self] result in
-            Task { @MainActor in
-                guard let self = self else { return }
-                self.isSigningIn = false
-                switch result {
-                case .success(let user):
-                    self.setVerifiedUser(user)
-                case .failure(let error):
-                    let nsErr = error as NSError
-                    if nsErr.domain == ASAuthorizationError.errorDomain,
-                       nsErr.code == ASAuthorizationError.canceled.rawValue {
-                        return
-                    }
-                    self.errorBanner = "Không thể xác thực Apple ID: \(error.localizedDescription)"
-                }
-            }
-        }
-        coordinator.startSignIn()
-    }
-
-    // MARK: 2. Đăng nhập thật bằng Google OAuth 2.0 (PKCE - Không có chế độ nhập tay giả)
+    // MARK: Đăng nhập thật bằng Google OAuth 2.0 (PKCE - Không Apple ID, Không tài khoản ảo)
     func signInWithGoogleReal() {
         errorBanner = nil
         let clientID = ChatBackendConfig.googleIOSClientID.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !clientID.isEmpty, let scheme = OAuthPKCEHelper.reversedClientScheme(from: clientID) else {
-            errorBanner = "Chưa cấu hình googleIOSClientID trong ChatBackendConfig. Hãy dùng Đăng nhập Apple ID hoặc điền mã Client ID."
+            errorBanner = "Chưa điền googleIOSClientID trong ChatBackendConfig (đầu file NewsViewController.swift). Vui lòng điền mã iOS Client ID từ Google Cloud."
             return
         }
 
@@ -1183,7 +1118,7 @@ final class GitHubRealtimeChatViewModel: ObservableObject {
             }
         }
 
-        webAuthSession?.presentationContextProvider = AuthWindowAnchorProvider.shared
+        webAuthSession?.presentationContextProvider = GoogleAuthWindowAnchorProvider.shared
         webAuthSession?.prefersEphemeralWebBrowserSession = false
         webAuthSession?.start()
     }
@@ -1219,19 +1154,25 @@ final class GitHubRealtimeChatViewModel: ObservableObject {
             let (uData, _) = try await URLSession.shared.data(for: infoReq)
 
             if let uJson = try JSONSerialization.jsonObject(with: uData) as? [String: Any],
-               let sub = uJson["sub"] as? String {
-                let name = (uJson["name"] as? String) ?? "Thành viên Google"
-                let email = (uJson["email"] as? String) ?? ""
+               let sub = uJson["sub"] as? String,
+               let email = uJson["email"] as? String,
+               !email.isEmpty {
+                let rawName = (uJson["name"] as? String) ?? "user"
                 let picture = uJson["picture"] as? String
+
+                // Tên hiển thị lấy từ Gmail: bỏ hết số + bỏ @gmail.com
+                let formattedGmailName = GmailDisplayNameFormatter.formatFromEmail(email, fallback: rawName)
 
                 let user = VerifiedChatUser(
                     uid: "google_\(sub)",
-                    displayName: name,
+                    displayName: formattedGmailName,
                     email: email,
                     photoURL: picture,
                     provider: .google
                 )
                 setVerifiedUser(user)
+            } else {
+                errorBanner = "Tài khoản Google không cung cấp địa chỉ Gmail hợp lệ."
             }
         } catch {
             errorBanner = "Lỗi kết nối máy chủ Google OAuth."
@@ -1247,10 +1188,8 @@ final class GitHubRealtimeChatViewModel: ObservableObject {
         guard syncPollingTask == nil else { return }
         isLoadingHistory = messages.isEmpty
 
-        // Luồng 1: Tải trực tiếp từ GitHub `Nguyenhuyhoan/Config/main/chat.txt` (có ETag tiết kiệm băng thông)
         syncPollingTask = Task { [weak self] in
             guard let self = self else { return }
-            // Khởi động trước token `unknow` từ Netlify
             _ = try? await NetlifyUnknowTokenResolver.shared.resolveGitHubToken()
 
             while !Task.isCancelled {
@@ -1266,7 +1205,6 @@ final class GitHubRealtimeChatViewModel: ObservableObject {
             }
         }
 
-        // Luồng 2: Nhận tín hiệu phát sóng tức thì để cập nhật ngay không cần chờ 5 giây
         instantPingStreamTask = Task { [weak self] in
             guard let self = self else { return }
             let topic = ChatBackendConfig.realtimePingTopic
@@ -1352,15 +1290,18 @@ final class GitHubRealtimeChatViewModel: ObservableObject {
         let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
         let msgID = "\(nowMs)_\(UUID().uuidString.prefix(6).lowercased())"
 
+        // Đảm bảo tên gửi đi luôn chuẩn Gmail bỏ số + bỏ @gmail.com
+        let cleanSenderName = GmailDisplayNameFormatter.formatFromEmail(user.email, fallback: user.displayName)
+
         let newMsg = LiveChatMessage(
             id: msgID,
             senderId: user.uid,
-            senderName: user.displayName,
+            senderName: cleanSenderName,
             senderEmail: user.email,
             senderAvatar: user.photoURL,
             authProvider: user.provider.rawValue,
             text: String(trimmed.prefix(600)),
-            replyToName: replyingTo?.senderName,
+            replyToName: replyingTo?.cleanDisplayName,
             replyToText: replyingTo?.text,
             timestampMs: nowMs,
             isDeleted: nil
@@ -1381,7 +1322,7 @@ final class GitHubRealtimeChatViewModel: ObservableObject {
             defer { self.isSavingToGitHub = false }
             do {
                 let savedList = try await GitHubChatTxtRepository.shared.mutateChatTxt(
-                    commitMessage: "Chat message from \(user.displayName)"
+                    commitMessage: "Chat message from \(cleanSenderName)"
                 ) { existing in
                     var next = existing
                     if !next.contains(where: { $0.id == newMsg.id }) {
@@ -1425,7 +1366,7 @@ final class GitHubRealtimeChatViewModel: ObservableObject {
     }
 }
 
-// MARK: - GIAO DIỆN PHÒNG CHAT ĐĂNG NHẬP THẬT & LƯU `chat.txt`
+// MARK: - GIAO DIỆN PHÒNG CHAT ĐĂNG NHẬP GOOGLE THẬT & LƯU chat.txt
 struct GitHubRealtimeChatView: SwiftUI.View {
     let isTabSelected: Bool
     @StateObject private var vm = GitHubRealtimeChatViewModel()
@@ -1465,7 +1406,7 @@ struct GitHubRealtimeChatView: SwiftUI.View {
                     .padding(.horizontal, 16)
                     .padding(.bottom, 8)
             } else {
-                realSignInButtonsArea
+                googleRealSignInButtonArea
                     .padding(.horizontal, 16)
                     .padding(.bottom, 10)
             }
@@ -1490,11 +1431,12 @@ struct GitHubRealtimeChatView: SwiftUI.View {
     private var chatTopStatusBar: some SwiftUI.View {
         HStack(spacing: 10) {
             if let user = vm.currentUser {
-                CachedAvatarView(urlString: user.photoURL, fallbackName: user.displayName, size: 38)
+                let cleanName = GmailDisplayNameFormatter.formatFromEmail(user.email, fallback: user.displayName)
+                CachedAvatarView(urlString: user.photoURL, fallbackName: cleanName, size: 38)
 
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 5) {
-                        SwiftUI.Text(user.displayName)
+                        SwiftUI.Text(cleanName)
                             .font(.system(size: 14.5, weight: .heavy))
                             .foregroundColor(CSSTheme.pureBlack)
                             .lineLimit(1)
@@ -1537,13 +1479,13 @@ struct GitHubRealtimeChatView: SwiftUI.View {
                     Circle()
                         .fill(CSSTheme.heroGradient)
                         .frame(width: 36, height: 36)
-                    SwiftUI.Image(systemName: "lock.shield.fill")
+                    SwiftUI.Image(systemName: "envelope.badge.shield.half.filled.fill")
                         .font(.system(size: 14, weight: .bold))
                         .foregroundColor(.white)
                 }
 
                 VStack(alignment: .leading, spacing: 2) {
-                    SwiftUI.Text("Phòng Chat Xác Thực")
+                    SwiftUI.Text("Phòng Chat Xác Thực Gmail")
                         .font(.system(size: 15, weight: .heavy))
                         .foregroundColor(CSSTheme.pureBlack)
 
@@ -1649,7 +1591,7 @@ struct GitHubRealtimeChatView: SwiftUI.View {
                 .font(.system(size: 16, weight: .heavy, design: .rounded))
                 .foregroundColor(CSSTheme.pureBlack)
 
-            SwiftUI.Text("Đăng nhập xác thực thật bên dưới để ghi tin nhắn đầu tiên lên kho lưu trữ.")
+            SwiftUI.Text("Đăng nhập Google thật bên dưới để trò chuyện với tên Gmail rút gọn.")
                 .font(.system(size: 13.5, weight: .medium))
                 .foregroundColor(CSSTheme.subText)
                 .multilineTextAlignment(.center)
@@ -1658,62 +1600,37 @@ struct GitHubRealtimeChatView: SwiftUI.View {
         .frame(maxWidth: .infinity)
     }
 
-    private var realSignInButtonsArea: some SwiftUI.View {
-        VStack(spacing: 8) {
-            // Nút 1: Đăng nhập Apple ID thật (Chạy trực tiếp bằng hệ điều hành iOS)
-            SwiftUI.Button {
-                vm.signInWithApple()
-            } label: {
-                HStack(spacing: 10) {
-                    if vm.isSigningIn {
-                        ProgressView()
-                            .tint(.white)
-                    } else {
-                        SwiftUI.Image(systemName: "apple.logo")
-                            .font(.system(size: 17, weight: .bold))
-                            .foregroundColor(.white)
+    private var googleRealSignInButtonArea: some SwiftUI.View {
+        SwiftUI.Button {
+            vm.signInWithGoogleReal()
+        } label: {
+            HStack(spacing: 10) {
+                if vm.isSigningIn {
+                    ProgressView()
+                        .tint(.white)
+                } else {
+                    ZStack {
+                        Circle()
+                            .fill(SwiftUI.Color.white)
+                            .frame(width: 26, height: 26)
+                        SwiftUI.Text("G")
+                            .font(.system(size: 15, weight: .black, design: .rounded))
+                            .foregroundColor(CSSTheme.primary)
                     }
-                    SwiftUI.Text(vm.isSigningIn ? "Đang xác thực tài khoản..." : "Đăng nhập thật bằng Apple ID")
-                        .font(.system(size: 15, weight: .heavy, design: .rounded))
-                        .foregroundColor(.white)
                 }
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 12.5)
-                .background(SwiftUI.Color.black)
-                .clipShape(Capsule())
-                .shadow(color: .black.opacity(0.22), radius: 7, x: 0, y: 3)
-            }
-            .buttonStyle(CSSBounceButtonStyle())
-            .disabled(vm.isSigningIn)
 
-            // Nút 2: Đăng nhập Google OAuth 2.0 thật (Hiển thị khi đã điền googleIOSClientID)
-            if vm.hasGoogleClientID {
-                SwiftUI.Button {
-                    vm.signInWithGoogleReal()
-                } label: {
-                    HStack(spacing: 10) {
-                        ZStack {
-                            Circle()
-                                .fill(SwiftUI.Color.white)
-                                .frame(width: 24, height: 24)
-                            SwiftUI.Text("G")
-                                .font(.system(size: 14, weight: .black, design: .rounded))
-                                .foregroundColor(CSSTheme.primary)
-                        }
-                        SwiftUI.Text("Đăng nhập thật bằng Google")
-                            .font(.system(size: 15, weight: .heavy, design: .rounded))
-                            .foregroundColor(.white)
-                    }
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 11.5)
-                    .background(CSSTheme.heroGradient)
-                    .clipShape(Capsule())
-                    .shadow(color: CSSTheme.primary.opacity(0.28), radius: 7, x: 0, y: 3)
-                }
-                .buttonStyle(CSSBounceButtonStyle())
-                .disabled(vm.isSigningIn)
+                SwiftUI.Text(vm.isSigningIn ? "Đang xác thực Google..." : "Đăng nhập bằng Google")
+                    .font(.system(size: 15.5, weight: .heavy, design: .rounded))
+                    .foregroundColor(.white)
             }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 12.5)
+            .background(CSSTheme.heroGradient)
+            .clipShape(Capsule())
+            .shadow(color: CSSTheme.primary.opacity(0.28), radius: 8, x: 0, y: 4)
         }
+        .buttonStyle(CSSBounceButtonStyle())
+        .disabled(vm.isSigningIn)
     }
 
     private var composerArea: some SwiftUI.View {
@@ -1725,7 +1642,7 @@ struct GitHubRealtimeChatView: SwiftUI.View {
                         .frame(width: 3.5, height: 28)
 
                     VStack(alignment: .leading, spacing: 1) {
-                        SwiftUI.Text("Đang trả lời \(reply.senderName)")
+                        SwiftUI.Text("Đang trả lời \(reply.cleanDisplayName)")
                             .font(.system(size: 11.5, weight: .heavy))
                             .foregroundColor(CSSTheme.primary)
                         SwiftUI.Text(reply.text)
@@ -1804,17 +1721,19 @@ private struct LiveChatBubbleRow: SwiftUI.View {
     }()
 
     var body: some SwiftUI.View {
+        let displaySender = msg.cleanDisplayName
+
         HStack(alignment: .bottom, spacing: 8) {
             if isMe {
                 Spacer(minLength: 44)
             } else {
-                CachedAvatarView(urlString: msg.senderAvatar, fallbackName: msg.senderName, size: 30)
+                CachedAvatarView(urlString: msg.senderAvatar, fallbackName: displaySender, size: 30)
             }
 
             VStack(alignment: isMe ? .trailing : .leading, spacing: 3) {
                 if !isMe {
                     HStack(spacing: 4) {
-                        SwiftUI.Text(msg.senderName)
+                        SwiftUI.Text(displaySender)
                             .font(.system(size: 11.5, weight: .bold))
                             .foregroundColor(CSSTheme.secondary)
                         SwiftUI.Image(systemName: "checkmark.seal.fill")
@@ -1826,8 +1745,9 @@ private struct LiveChatBubbleRow: SwiftUI.View {
 
                 VStack(alignment: .leading, spacing: 5) {
                     if let rName = msg.replyToName, let rText = msg.replyToText {
+                        let cleanReplyName = GmailDisplayNameFormatter.formatFromEmail(rName, fallback: rName)
                         VStack(alignment: .leading, spacing: 1) {
-                            SwiftUI.Text(rName)
+                            SwiftUI.Text(cleanReplyName)
                                 .font(.system(size: 11, weight: .heavy))
                                 .foregroundColor(isMe ? .white.opacity(0.95) : CSSTheme.primary)
                             SwiftUI.Text(rText)

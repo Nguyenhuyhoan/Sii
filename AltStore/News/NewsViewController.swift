@@ -548,6 +548,7 @@ struct SystemCheckDashboardView: SwiftUI.View {
             ShortcutLinkRow(
                 title: "Phím tắt Tắt 4G",
                 buttonTitle: "Nhận",
+                icon: "antenna.radiowaves.left.and.right.slash",
                 color: CSSTheme.secondary,
                 urlString: "https://www.icloud.com/shortcuts/ee47f3710b02435883faa746c7355236"
             )
@@ -555,6 +556,7 @@ struct SystemCheckDashboardView: SwiftUI.View {
             ShortcutLinkRow(
                 title: "Phím tắt Bật 4G",
                 buttonTitle: "Nhận",
+                icon: "antenna.radiowaves.left.and.right",
                 color: CSSTheme.primary,
                 urlString: "https://www.icloud.com/shortcuts/10bd8bb0aa1540c4b1221182b835fc43"
             )
@@ -562,6 +564,7 @@ struct SystemCheckDashboardView: SwiftUI.View {
             ShortcutLinkRow(
                 title: "Auto Refresh 4g 6AM",
                 buttonTitle: "Nhận",
+                icon: "clock.arrow.2.circlepath",
                 color: CSSTheme.green,
                 urlString: "https://www.icloud.com/shortcuts/56b0ab8cb0984d0b9a98543ac879eeec"
             )
@@ -569,6 +572,7 @@ struct SystemCheckDashboardView: SwiftUI.View {
             ShortcutLinkRow(
                 title: "Auto Refresh 4g 3PM",
                 buttonTitle: "Nhận",
+                icon: "sun.max.circle.fill",
                 color: CSSTheme.primary,
                 urlString: "https://www.icloud.com/shortcuts/9f93051e8bf142258ffc93e08f3c0849"
             )
@@ -1014,7 +1018,7 @@ struct CellularRefreshToggleRow: SwiftUI.View {
 struct ShortcutLinkRow: SwiftUI.View {
     let title: String
     let buttonTitle: String
-    var icon: String? = nil
+    let icon: String
     let color: SwiftUI.Color
     let urlString: String
 
@@ -1025,15 +1029,13 @@ struct ShortcutLinkRow: SwiftUI.View {
             }
         }) {
             HStack(spacing: 13) {
-                if let icon = icon, !icon.isEmpty {
-                    ZStack {
-                        RoundedRectangle(cornerRadius: 12, style: .continuous)
-                            .fill(color.opacity(0.14))
-                            .frame(width: 44, height: 44)
-                        SwiftUI.Image(systemName: icon)
-                            .font(.system(size: 19, weight: .bold))
-                            .foregroundColor(color)
-                    }
+                ZStack {
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .fill(color.opacity(0.14))
+                        .frame(width: 44, height: 44)
+                    SwiftUI.Image(systemName: icon)
+                        .font(.system(size: 19, weight: .bold))
+                        .foregroundColor(color)
                 }
 
                 SwiftUI.Text(title)
@@ -1043,24 +1045,20 @@ struct ShortcutLinkRow: SwiftUI.View {
 
                 Spacer()
 
-                HStack(spacing: 4) {
-                    SwiftUI.Text(buttonTitle)
-                        .font(.system(size: 13, weight: .heavy))
-                    SwiftUI.Image(systemName: "arrow.up.right")
-                        .font(.system(size: 11, weight: .heavy))
-                }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 7.5)
-                .background(
-                    LinearGradient(
-                        colors: [color, color.opacity(0.84)],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
+                SwiftUI.Text(buttonTitle)
+                    .font(.system(size: 13, weight: .heavy))
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 7.5)
+                    .background(
+                        LinearGradient(
+                            colors: [color, color.opacity(0.84)],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        )
                     )
-                )
-                .foregroundColor(.white)
-                .clipShape(Capsule())
-                .shadow(color: color.opacity(0.28), radius: 5, x: 0, y: 3)
+                    .foregroundColor(.white)
+                    .clipShape(Capsule())
+                    .shadow(color: color.opacity(0.28), radius: 5, x: 0, y: 3)
             }
             .padding(12)
             .background(CSSTheme.innerRowBackground)

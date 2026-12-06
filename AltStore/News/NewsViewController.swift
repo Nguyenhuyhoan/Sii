@@ -562,20 +562,14 @@ struct SystemCheckDashboardView: SwiftUI.View {
             )
 
             ShortcutLinkRow(
-                title: "Auto Refresh 4g 6AM",
+                title: "Làm mới 4g 6h",
                 buttonTitle: "Nhận",
                 icon: "clock.arrow.2.circlepath",
                 color: CSSTheme.green,
                 urlString: "https://www.icloud.com/shortcuts/56b0ab8cb0984d0b9a98543ac879eeec"
             )
 
-            ShortcutLinkRow(
-                title: "Auto Refresh 4g 3PM",
-                buttonTitle: "Nhận",
-                icon: "sun.max.circle.fill",
-                color: CSSTheme.primary,
-                urlString: "https://www.icloud.com/shortcuts/9f93051e8bf142258ffc93e08f3c0849"
-            )
+           
         }
     }
 

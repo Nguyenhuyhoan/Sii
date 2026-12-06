@@ -968,7 +968,7 @@ struct ShortcutLinkRow: SwiftUI.View {
                 UIApplication.shared.open(url)
             }
         }) {
-            HStack(spacing: 13) {
+            HStack(alignment: .center, spacing: 12) {
                 ZStack {
                     RoundedRectangle(cornerRadius: 12, style: .continuous)
                         .fill(color.opacity(0.14))
@@ -978,7 +978,7 @@ struct ShortcutLinkRow: SwiftUI.View {
                         .foregroundColor(color)
                 }
 
-                VStack(alignment: .leading, spacing: 3) {
+                VStack(alignment: .leading, spacing: 2) {
                     SwiftUI.Text(title)
                         .font(.system(size: 15.5, weight: .bold))
                         .foregroundColor(CSSTheme.pureBlack)
@@ -989,11 +989,9 @@ struct ShortcutLinkRow: SwiftUI.View {
                             .font(.system(size: 12.5, weight: .medium))
                             .foregroundColor(CSSTheme.pureBlack.opacity(0.72))
                             .multilineTextAlignment(.leading)
-                            .fixedSize(horizontal: false, vertical: true)
                     }
                 }
-
-                Spacer(minLength: 8)
+                .frame(maxWidth: .infinity, alignment: .leading)
 
                 SwiftUI.Text(buttonTitle)
                     .font(.system(size: 13, weight: .heavy))
@@ -1009,6 +1007,7 @@ struct ShortcutLinkRow: SwiftUI.View {
                     .foregroundColor(.white)
                     .clipShape(Capsule())
                     .shadow(color: color.opacity(0.28), radius: 5, x: 0, y: 3)
+                    .fixedSize()
             }
             .padding(12)
             .background(CSSTheme.innerRowBackground)

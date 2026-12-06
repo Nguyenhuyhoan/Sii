@@ -1014,7 +1014,7 @@ struct CellularRefreshToggleRow: SwiftUI.View {
 struct ShortcutLinkRow: SwiftUI.View {
     let title: String
     let buttonTitle: String
-    let icon: String
+    var icon: String? = nil
     let color: SwiftUI.Color
     let urlString: String
 
@@ -1025,13 +1025,15 @@ struct ShortcutLinkRow: SwiftUI.View {
             }
         }) {
             HStack(spacing: 13) {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .fill(color.opacity(0.14))
-                        .frame(width: 44, height: 44)
-                    SwiftUI.Image(systemName: icon)
-                        .font(.system(size: 19, weight: .bold))
-                        .foregroundColor(color)
+                if let icon = icon, !icon.isEmpty {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .fill(color.opacity(0.14))
+                            .frame(width: 44, height: 44)
+                        SwiftUI.Image(systemName: icon)
+                            .font(.system(size: 19, weight: .bold))
+                            .foregroundColor(color)
+                    }
                 }
 
                 SwiftUI.Text(title)

@@ -150,20 +150,160 @@ private struct FeaturedAppItem: Codable, Equatable, Sendable {
     let sourceURLString: String
     let tintHex: String?
 
-    var formattedSize: String {
-        guard sizeBytes > 0 else { return "IPA" }
-        let formatter = ByteCountFormatter()
-        formatter.allowedUnits = [.useMB, .useGB]
-        formatter.countStyle = .file
-        return formatter.string(fromByteCount: sizeBytes)
+    let formattedSize: String
+    let safeFileName: String
+    let cleanSummary: String
+    let searchableText: String
+
+    private enum CodingKeys: String, CodingKey {
+        case uniqueKey, name, bundleIdentifier, developerName, version, versionDateString
+        case downloadURL, iconURL, sizeBytes, subtitle, localizedDescription
+        case sourceName, sourceURLString, tintHex
+        case formattedSize, safeFileName, cleanSummary
     }
 
-    var safeFileName: String {
-        let rawName = "\(name)_\(version)_\(bundleIdentifier)"
+    init(
+        uniqueKey: String,
+        name: String,
+        bundleIdentifier: String,
+        developerName: String,
+        version: String,
+        versionDateString: String,
+        downloadURL: URL,
+        iconURL: URL?,
+        sizeBytes: Int64,
+        subtitle: String,
+        localizedDescription: String,
+        sourceName: String,
+        sourceURLString: String,
+        tintHex: String?
+    ) {
+        self.uniqueKey = uniqueKey
+        self.name = name
+        self.bundleIdentifier = bundleIdentifier
+        self.developerName = developerName
+        self.version = version
+        self.versionDateString = versionDateString
+        self.downloadURL = downloadURL
+        self.iconURL = iconURL
+        self.sizeBytes = sizeBytes
+        self.subtitle = subtitle
+        self.localizedDescription = localizedDescription
+        self.sourceName = sourceName
+        self.sourceURLString = sourceURLString
+        self.tintHex = tintHex
+
+        self.formattedSize = Self.makeFormattedSize(sizeBytes: sizeBytes)
+        self.safeFileName = Self.makeSafeFileName(name: name, version: version, bundleID: bundleIdentifier, uniqueKey: uniqueKey)
+        let summary = Self.makeCleanSummary(description: localizedDescription, sourceName: sourceName)
+        self.cleanSummary = summary
+        self.searchableText = Self.makeSearchableText(
+            name: name,
+            bundleID: bundleIdentifier,
+            developer: developerName,
+            sourceName: sourceName,
+            summary: summary
+        )
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let uniqueKey = try container.decode(String.self, forKey: .uniqueKey)
+        let name = try container.decode(String.self, forKey: .name)
+        let bundleIdentifier = try container.decode(String.self, forKey: .bundleIdentifier)
+        let developerName = try container.decode(String.self, forKey: .developerName)
+        let version = try container.decode(String.self, forKey: .version)
+        let versionDateString = try container.decode(String.self, forKey: .versionDateString)
+        let downloadURL = try container.decode(URL.self, forKey: .downloadURL)
+        let iconURL = try container.decodeIfPresent(URL.self, forKey: .iconURL)
+        let sizeBytes = try container.decode(Int64.self, forKey: .sizeBytes)
+        let subtitle = try container.decode(String.self, forKey: .subtitle)
+        let localizedDescription = try container.decode(String.self, forKey: .localizedDescription)
+        let sourceName = try container.decode(String.self, forKey: .sourceName)
+        let sourceURLString = try container.decode(String.self, forKey: .sourceURLString)
+        let tintHex = try container.decodeIfPresent(String.self, forKey: .tintHex)
+
+        self.uniqueKey = uniqueKey
+        self.name = name
+        self.bundleIdentifier = bundleIdentifier
+        self.developerName = developerName
+        self.version = version
+        self.versionDateString = versionDateString
+        self.downloadURL = downloadURL
+        self.iconURL = iconURL
+        self.sizeBytes = sizeBytes
+        self.subtitle = subtitle
+        self.localizedDescription = localizedDescription
+        self.sourceName = sourceName
+        self.sourceURLString = sourceURLString
+        self.tintHex = tintHex
+
+        self.formattedSize = try container.decodeIfPresent(String.self, forKey: .formattedSize)
+            ?? Self.makeFormattedSize(sizeBytes: sizeBytes)
+        self.safeFileName = try container.decodeIfPresent(String.self, forKey: .safeFileName)
+            ?? Self.makeSafeFileName(name: name, version: version, bundleID: bundleIdentifier, uniqueKey: uniqueKey)
+        let summary = try container.decodeIfPresent(String.self, forKey: .cleanSummary)
+            ?? Self.makeCleanSummary(description: localizedDescription, sourceName: sourceName)
+        self.cleanSummary = summary
+        self.searchableText = Self.makeSearchableText(
+            name: name,
+            bundleID: bundleIdentifier,
+            developer: developerName,
+            sourceName: sourceName,
+            summary: summary
+        )
+    }
+
+    private static func makeFormattedSize(sizeBytes: Int64) -> String {
+        guard sizeBytes > 0 else { return "IPA" }
+        let mb = Double(sizeBytes) / (1024.0 * 1024.0)
+        if mb >= 1024.0 {
+            return String(format: "%.2f GB", mb / 1024.0)
+        } else if mb >= 10.0 {
+            return String(format: "%.1f MB", mb)
+        } else {
+            return String(format: "%.2f MB", mb)
+        }
+    }
+
+    private static func makeSafeFileName(name: String, version: String, bundleID: String, uniqueKey: String) -> String {
+        let rawName = "\(name)_\(version)_\(bundleID)"
         let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "._-"))
         let sanitized = rawName.components(separatedBy: allowed.inverted).joined(separator: "_")
         let trimmed = String(sanitized.prefix(90))
         return trimmed.isEmpty ? "App_\(abs(uniqueKey.hashValue)).ipa" : "\(trimmed).ipa"
+    }
+
+    private static func makeCleanSummary(description: String, sourceName: String) -> String {
+        let sliced = description.prefix(360)
+        var result = ""
+        result.reserveCapacity(min(sliced.count, 240))
+        var lastWasSpace = true
+        for ch in sliced {
+            if ch == "#" { continue }
+            if ch.isWhitespace || ch.isNewline {
+                if !lastWasSpace {
+                    result.append(" ")
+                    lastWasSpace = true
+                }
+            } else {
+                result.append(ch)
+                lastWasSpace = false
+            }
+            if result.count >= 220 { break }
+        }
+        let trimmed = result.trimmingCharacters(in: .whitespaces)
+        return trimmed.isEmpty ? "Ứng dụng từ nguồn \(sourceName)" : trimmed
+    }
+
+    private static func makeSearchableText(
+        name: String,
+        bundleID: String,
+        developer: String,
+        sourceName: String,
+        summary: String
+    ) -> String {
+        return "\(name)\n\(bundleID)\n\(developer)\n\(sourceName)\n\(summary)".lowercased()
     }
 }
 
@@ -179,10 +319,15 @@ private struct FeaturedDownloadedIPAEntry: Codable, Equatable, Sendable {
     let iconURLString: String?
 
     var formattedSize: String {
-        let formatter = ByteCountFormatter()
-        formatter.allowedUnits = [.useMB, .useGB, .useKB]
-        formatter.countStyle = .file
-        return formatter.string(fromByteCount: max(fileSize, 1024))
+        let bytes = max(fileSize, 1024)
+        let mb = Double(bytes) / (1024.0 * 1024.0)
+        if mb >= 1024.0 {
+            return String(format: "%.2f GB", mb / 1024.0)
+        } else if mb >= 1.0 {
+            return String(format: "%.1f MB", mb)
+        } else {
+            return String(format: "%.0f KB", Double(bytes) / 1024.0)
+        }
     }
 }
 
@@ -192,125 +337,129 @@ private enum FeaturedUniversalRepoParser {
             return (fallbackSource.displayName, fallbackSource.iconURLString, [])
         }
 
-        guard let jsonObject = try? JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed]),
-              let rootDict = jsonObject as? [String: Any] else {
-            return (fallbackSource.displayName, fallbackSource.iconURLString, [])
-        }
+        return autoreleasepool {
+            guard let jsonObject = try? JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed]),
+                  let rootDict = jsonObject as? [String: Any] else {
+                return (fallbackSource.displayName, fallbackSource.iconURLString, [])
+            }
 
-        let metaDict = rootDict["META"] as? [String: Any]
-        let rawRepoName = (rootDict["name"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
-            ?? (metaDict?["repoName"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
-            ?? (rootDict["identifier"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
-            ?? fallbackSource.displayName
-        let repoName = rawRepoName.isEmpty ? fallbackSource.displayName : rawRepoName
+            let metaDict = rootDict["META"] as? [String: Any]
+            let rawRepoName = (rootDict["name"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+                ?? (metaDict?["repoName"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+                ?? (rootDict["identifier"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+                ?? fallbackSource.displayName
+            let repoName = rawRepoName.isEmpty ? fallbackSource.displayName : rawRepoName
 
-        let repoIcon = Self.cleanLink(rootDict["iconURL"] as? String)
-            ?? Self.cleanLink(metaDict?["repoIcon"] as? String)
-            ?? Self.cleanLink(rootDict["icon"] as? String)
-            ?? Self.cleanLink(rootDict["headerURL"] as? String)
-            ?? fallbackSource.iconURLString
+            let repoIcon = Self.cleanLink(rootDict["iconURL"] as? String)
+                ?? Self.cleanLink(metaDict?["repoIcon"] as? String)
+                ?? Self.cleanLink(rootDict["icon"] as? String)
+                ?? Self.cleanLink(rootDict["headerURL"] as? String)
+                ?? fallbackSource.iconURLString
 
-        let repoTint = rootDict["tintColor"] as? String
+            let repoTint = rootDict["tintColor"] as? String
 
-        guard let rawApps = rootDict["apps"] as? [[String: Any]] else {
-            return (repoName, repoIcon, [])
-        }
-
-        var parsedApps: [FeaturedAppItem] = []
-        parsedApps.reserveCapacity(min(rawApps.count, 1200))
-
-        for (idx, dict) in rawApps.enumerated() {
-            if idx % 100 == 0 && Task.isCancelled {
+            guard let rawApps = rootDict["apps"] as? [[String: Any]] else {
                 return (repoName, repoIcon, [])
             }
 
-            let versionsArray = dict["versions"] as? [[String: Any]]
-            let latestVersionDict = versionsArray?.first
+            var parsedApps: [FeaturedAppItem] = []
+            parsedApps.reserveCapacity(min(rawApps.count, 1500))
+            let normalizedSourceID = fallbackSource.normalizedID
 
-            let rawDownloadURL = Self.cleanLink(dict["downloadURL"] as? String)
-                ?? Self.cleanLink(latestVersionDict?["downloadURL"] as? String)
-                ?? Self.cleanLink(dict["down"] as? String)
-                ?? Self.cleanLink(latestVersionDict?["down"] as? String)
-                ?? Self.cleanLink(dict["url"] as? String)
-
-            guard let downloadStr = rawDownloadURL, let downloadURL = Self.makeSafeURL(from: downloadStr) else {
-                continue
-            }
-
-            let rawBundleID = (dict["bundleIdentifier"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
-                ?? (dict["bundleID"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
-                ?? (dict["appID"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
-                ?? ""
-            let bundleID = rawBundleID.isEmpty ? "app.sidestore.item.\(idx)" : rawBundleID
-
-            var appName = (dict["name"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            if appName.isEmpty {
-                let lastComponent = downloadURL.deletingPathExtension().lastPathComponent.removingPercentEncoding ?? ""
-                let cleanedComponent = lastComponent
-                    .replacingOccurrences(of: "_", with: " ")
-                    .trimmingCharacters(in: .whitespacesAndNewlines)
-                if !cleanedComponent.isEmpty {
-                    appName = cleanedComponent
-                } else {
-                    appName = bundleID.components(separatedBy: ".").last ?? bundleID
+            for (idx, dict) in rawApps.enumerated() {
+                if idx % 150 == 0 && Task.isCancelled {
+                    return (repoName, repoIcon, [])
                 }
+
+                let versionsArray = dict["versions"] as? [[String: Any]]
+                let latestVersionDict = versionsArray?.first
+
+                let rawDownloadURL = Self.cleanLink(dict["downloadURL"] as? String)
+                    ?? Self.cleanLink(latestVersionDict?["downloadURL"] as? String)
+                    ?? Self.cleanLink(dict["down"] as? String)
+                    ?? Self.cleanLink(latestVersionDict?["down"] as? String)
+                    ?? Self.cleanLink(dict["url"] as? String)
+
+                guard let downloadStr = rawDownloadURL, let downloadURL = Self.makeSafeURL(from: downloadStr) else {
+                    continue
+                }
+
+                let rawBundleID = (dict["bundleIdentifier"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+                    ?? (dict["bundleID"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+                    ?? (dict["appID"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+                    ?? ""
+                let bundleID = rawBundleID.isEmpty ? "app.sidestore.item.\(idx)" : rawBundleID
+
+                var appName = (dict["name"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                if appName.isEmpty {
+                    let lastComponent = downloadURL.deletingPathExtension().lastPathComponent.removingPercentEncoding ?? ""
+                    let cleanedComponent = lastComponent
+                        .replacingOccurrences(of: "_", with: " ")
+                        .trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !cleanedComponent.isEmpty {
+                        appName = cleanedComponent
+                    } else {
+                        appName = bundleID.components(separatedBy: ".").last ?? bundleID
+                    }
+                }
+
+                let version = (dict["version"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+                    ?? (latestVersionDict?["version"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+                    ?? (dict["absoluteVersion"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+                    ?? (latestVersionDict?["absoluteVersion"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+                    ?? "1.0"
+
+                let dateStr = (dict["versionDate"] as? String)
+                    ?? (latestVersionDict?["date"] as? String)
+                    ?? (dict["fullDate"] as? String)
+                    ?? (dict["date"] as? String)
+                    ?? ""
+
+                let sizeBytes: Int64 = Self.parseInt64(dict["size"])
+                    ?? Self.parseInt64(latestVersionDict?["size"])
+                    ?? 0
+
+                let rawIcon = Self.cleanLink(dict["iconURL"] as? String)
+                    ?? Self.cleanLink(dict["icon"] as? String)
+                    ?? repoIcon
+                let iconURL = rawIcon != nil ? Self.makeSafeURL(from: rawIcon!) : nil
+
+                let devNameRaw = (dict["developerName"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+                    ?? (dict["author"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+                    ?? ""
+                let developerName = devNameRaw.isEmpty ? repoName : devNameRaw
+
+                let subtitle = (dict["subtitle"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                let rawDesc = (dict["localizedDescription"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+                    ?? (latestVersionDict?["localizedDescription"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+                    ?? (dict["versionDescription"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+                    ?? subtitle
+                let desc = rawDesc.count > 4000 ? String(rawDesc.prefix(4000)) : rawDesc
+
+                let tintHex = (dict["tintColor"] as? String) ?? repoTint
+                let uniqueKey = "\(normalizedSourceID)|\(bundleID)|\(version)|\(downloadURL.absoluteString)"
+
+                let item = FeaturedAppItem(
+                    uniqueKey: uniqueKey,
+                    name: appName,
+                    bundleIdentifier: bundleID,
+                    developerName: developerName,
+                    version: version,
+                    versionDateString: dateStr,
+                    downloadURL: downloadURL,
+                    iconURL: iconURL,
+                    sizeBytes: sizeBytes,
+                    subtitle: subtitle,
+                    localizedDescription: desc,
+                    sourceName: repoName,
+                    sourceURLString: fallbackSource.urlString,
+                    tintHex: tintHex
+                )
+                parsedApps.append(item)
             }
 
-            let version = (dict["version"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
-                ?? (latestVersionDict?["version"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
-                ?? (dict["absoluteVersion"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
-                ?? (latestVersionDict?["absoluteVersion"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
-                ?? "1.0"
-
-            let dateStr = (dict["versionDate"] as? String)
-                ?? (latestVersionDict?["date"] as? String)
-                ?? (dict["fullDate"] as? String)
-                ?? (dict["date"] as? String)
-                ?? ""
-
-            let sizeBytes: Int64 = Self.parseInt64(dict["size"])
-                ?? Self.parseInt64(latestVersionDict?["size"])
-                ?? 0
-
-            let rawIcon = Self.cleanLink(dict["iconURL"] as? String)
-                ?? Self.cleanLink(dict["icon"] as? String)
-                ?? repoIcon
-            let iconURL = rawIcon != nil ? Self.makeSafeURL(from: rawIcon!) : nil
-
-            let devNameRaw = (dict["developerName"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
-                ?? (dict["author"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
-                ?? ""
-            let developerName = devNameRaw.isEmpty ? repoName : devNameRaw
-
-            let subtitle = (dict["subtitle"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            let desc = (dict["localizedDescription"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
-                ?? (latestVersionDict?["localizedDescription"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
-                ?? (dict["versionDescription"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
-                ?? subtitle
-
-            let tintHex = (dict["tintColor"] as? String) ?? repoTint
-            let uniqueKey = "\(fallbackSource.normalizedID)|\(bundleID)|\(version)|\(downloadURL.absoluteString)"
-
-            let item = FeaturedAppItem(
-                uniqueKey: uniqueKey,
-                name: appName,
-                bundleIdentifier: bundleID,
-                developerName: developerName,
-                version: version,
-                versionDateString: dateStr,
-                downloadURL: downloadURL,
-                iconURL: iconURL,
-                sizeBytes: sizeBytes,
-                subtitle: subtitle,
-                localizedDescription: desc,
-                sourceName: repoName,
-                sourceURLString: fallbackSource.urlString,
-                tintHex: tintHex
-            )
-            parsedApps.append(item)
+            return (repoName, repoIcon, parsedApps)
         }
-
-        return (repoName, repoIcon, parsedApps)
     }
 
     private static func cleanLink(_ raw: String?) -> String? {
@@ -351,32 +500,55 @@ private final class FeaturedIPADownloadCenter: NSObject, URLSessionDownloadDeleg
         var progress: Double
         var receivedBytes: Int64
         var totalBytes: Int64
+        var lastNotifiedProgress: Double
+        var lastNotifiedTimestamp: TimeInterval
     }
 
     private(set) var activeDownloads: [String: ActiveDownload] = [:]
     private var taskKeyMap: [Int: String] = [:]
     private(set) var downloadedEntries: [FeaturedDownloadedIPAEntry] = []
 
+    // Fast O(1) lookup caches to avoid FileManager.fileExists on Main Thread during scroll
+    private var downloadedURLKeySet: Set<String> = []
+    private var downloadedFileNameSet: Set<String> = []
+    private var downloadedIdentitySet: Set<String> = []
+
     private let metadataStorageKey = "SideStore_Hub_DownloadedIPAs_v2"
     private lazy var urlSession: URLSession = {
         let config = URLSessionConfiguration.default
         config.timeoutIntervalForRequest = 30
         config.timeoutIntervalForResource = 3600
-        return URLSession(configuration: config, delegate: self, delegateQueue: .main)
+        return URLSession(configuration: config, delegate: self, delegateQueue: nil)
     }()
 
-    var downloadsDirectoryURL: URL {
+    lazy var downloadsDirectoryURL: URL = {
         let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first!
         let dir = docs.appendingPathComponent("DownloadedIPAs", isDirectory: true)
         if !FileManager.default.fileExists(atPath: dir.path) {
             try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         }
         return dir
-    }
+    }()
 
     private override init() {
         super.init()
         reloadDownloadedFiles()
+    }
+
+    private func rebuildFastLookupSets() {
+        var urlKeys = Set<String>(minimumCapacity: downloadedEntries.count)
+        var fileNames = Set<String>(minimumCapacity: downloadedEntries.count)
+        var identities = Set<String>(minimumCapacity: downloadedEntries.count)
+
+        for entry in downloadedEntries {
+            urlKeys.insert(entry.downloadURLString)
+            fileNames.insert(entry.fileName)
+            identities.insert("\(entry.bundleIdentifier)|\(entry.version)|\(entry.appName)")
+        }
+
+        self.downloadedURLKeySet = urlKeys
+        self.downloadedFileNameSet = fileNames
+        self.downloadedIdentitySet = identities
     }
 
     func reloadDownloadedFiles() {
@@ -388,51 +560,76 @@ private final class FeaturedIPADownloadCenter: NSObject, URLSessionDownloadDeleg
             savedEntries = decoded
         }
 
-        var validEntries: [FeaturedDownloadedIPAEntry] = []
-        for entry in savedEntries {
-            let fileURL = dir.appendingPathComponent(entry.fileName)
-            if fm.fileExists(atPath: fileURL.path) {
-                validEntries.append(entry)
+        var existingIPAFiles: [String: URL] = [:]
+        if let fileURLs = try? fm.contentsOfDirectory(
+            at: dir,
+            includingPropertiesForKeys: [.fileSizeKey, .creationDateKey],
+            options: [.skipsHiddenFiles]
+        ) {
+            for url in fileURLs where url.pathExtension.lowercased() == "ipa" {
+                existingIPAFiles[url.lastPathComponent] = url
             }
         }
 
-        if let fileURLs = try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.fileSizeKey, .creationDateKey], options: [.skipsHiddenFiles]) {
-            for url in fileURLs where url.pathExtension.lowercased() == "ipa" {
-                let fileName = url.lastPathComponent
-                if !validEntries.contains(where: { $0.fileName == fileName }) {
-                    let attrs = try? fm.attributesOfItem(atPath: url.path)
-                    let size = (attrs?[.size] as? NSNumber)?.int64Value ?? 0
-                    let date = (attrs?[.creationDate] as? Date) ?? Date()
-                    let fallbackName = url.deletingPathExtension().lastPathComponent
-                    validEntries.append(
-                        FeaturedDownloadedIPAEntry(
-                            fileName: fileName,
-                            appName: fallbackName,
-                            bundleIdentifier: "unknown.bundle.id",
-                            version: "1.0",
-                            sourceName: "File IPA Đã Tải",
-                            downloadURLString: fileName,
-                            fileSize: size,
-                            downloadedDate: date,
-                            iconURLString: nil
-                        )
-                    )
-                }
+        var validEntries: [FeaturedDownloadedIPAEntry] = []
+        var seenFileNames = Set<String>()
+
+        for entry in savedEntries {
+            if existingIPAFiles[entry.fileName] != nil && !seenFileNames.contains(entry.fileName) {
+                validEntries.append(entry)
+                seenFileNames.insert(entry.fileName)
             }
+        }
+
+        for (fileName, url) in existingIPAFiles where !seenFileNames.contains(fileName) {
+            let resourceValues = try? url.resourceValues(forKeys: [.fileSizeKey, .creationDateKey])
+            let size = Int64(resourceValues?.fileSize ?? 0)
+            let date = resourceValues?.creationDate ?? Date()
+            let fallbackName = url.deletingPathExtension().lastPathComponent
+            validEntries.append(
+                FeaturedDownloadedIPAEntry(
+                    fileName: fileName,
+                    appName: fallbackName,
+                    bundleIdentifier: "unknown.bundle.id",
+                    version: "1.0",
+                    sourceName: "File IPA Đã Tải",
+                    downloadURLString: fileName,
+                    fileSize: size,
+                    downloadedDate: date,
+                    iconURLString: nil
+                )
+            )
+            seenFileNames.insert(fileName)
         }
 
         validEntries.sort { $0.downloadedDate > $1.downloadedDate }
         self.downloadedEntries = validEntries
+        rebuildFastLookupSets()
         saveMetadata()
     }
 
     private func saveMetadata() {
-        if let encoded = try? JSONEncoder().encode(downloadedEntries) {
-            UserDefaults.standard.set(encoded, forKey: metadataStorageKey)
+        let snapshot = downloadedEntries
+        let key = metadataStorageKey
+        Task.detached(priority: .utility) {
+            if let encoded = try? JSONEncoder().encode(snapshot) {
+                UserDefaults.standard.set(encoded, forKey: key)
+            }
         }
     }
 
+    func isDownloadedFast(for app: FeaturedAppItem) -> Bool {
+        if downloadedURLKeySet.contains(app.downloadURL.absoluteString) {
+            return true
+        }
+        if downloadedFileNameSet.contains(app.safeFileName) {
+            return true
+        }
+        return downloadedIdentitySet.contains("\(app.bundleIdentifier)|\(app.version)|\(app.name)")
+    }
+
     func localFileURL(for app: FeaturedAppItem) -> URL? {
+        guard isDownloadedFast(for: app) else { return nil }
         let key = app.downloadURL.absoluteString
         if let entry = downloadedEntries.first(where: {
             $0.downloadURLString == key ||
@@ -472,7 +669,9 @@ private final class FeaturedIPADownloadCenter: NSObject, URLSessionDownloadDeleg
             task: task,
             progress: 0.01,
             receivedBytes: 0,
-            totalBytes: max(app.sizeBytes, 0)
+            totalBytes: max(app.sizeBytes, 0),
+            lastNotifiedProgress: 0.0,
+            lastNotifiedTimestamp: 0.0
         )
         task.resume()
 
@@ -491,22 +690,35 @@ private final class FeaturedIPADownloadCenter: NSObject, URLSessionDownloadDeleg
         let url = localFileURL(for: entry)
         try? FileManager.default.removeItem(at: url)
         downloadedEntries.removeAll { $0.fileName == entry.fileName }
+        rebuildFastLookupSets()
         saveMetadata()
         NotificationCenter.default.post(name: Self.stateDidChangeNotification, object: nil)
     }
 
     func deleteAllDownloadedFiles() {
-        for entry in downloadedEntries {
-            let url = localFileURL(for: entry)
-            try? FileManager.default.removeItem(at: url)
-        }
+        let urlsToDelete = downloadedEntries.map { localFileURL(for: $0) }
         downloadedEntries.removeAll()
+        rebuildFastLookupSets()
         saveMetadata()
         NotificationCenter.default.post(name: Self.stateDidChangeNotification, object: nil)
+
+        Task.detached(priority: .utility) {
+            for url in urlsToDelete {
+                try? FileManager.default.removeItem(at: url)
+            }
+        }
     }
 
-    nonisolated func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didWriteData bytesWritten: Int64, totalBytesWritten: Int64, totalBytesExpectedToWrite: Int64) {
+    nonisolated func urlSession(
+        _ session: URLSession,
+        downloadTask: URLSessionDownloadTask,
+        didWriteData bytesWritten: Int64,
+        totalBytesWritten: Int64,
+        totalBytesExpectedToWrite: Int64
+    ) {
         let taskID = downloadTask.taskIdentifier
+        let now = CACurrentMediaTime()
+
         Task { @MainActor in
             guard let key = self.taskKeyMap[taskID], var active = self.activeDownloads[key] else { return }
             let expected = totalBytesExpectedToWrite > 0 ? totalBytesExpectedToWrite : active.app.sizeBytes
@@ -516,16 +728,28 @@ private final class FeaturedIPADownloadCenter: NSObject, URLSessionDownloadDeleg
             } else {
                 ratio = min(Double(totalBytesWritten) / Double(60 * 1024 * 1024), 0.95)
             }
+
             active.progress = ratio
             active.receivedBytes = totalBytesWritten
             active.totalBytes = expected
+
+            let progressDelta = abs(ratio - active.lastNotifiedProgress)
+            let timeDelta = now - active.lastNotifiedTimestamp
+            let shouldNotify = progressDelta >= 0.01 || timeDelta >= 0.12
+
+            if shouldNotify {
+                active.lastNotifiedProgress = ratio
+                active.lastNotifiedTimestamp = now
+            }
             self.activeDownloads[key] = active
 
-            NotificationCenter.default.post(
-                name: Self.progressDidChangeNotification,
-                object: nil,
-                userInfo: ["key": key, "progress": ratio]
-            )
+            if shouldNotify {
+                NotificationCenter.default.post(
+                    name: Self.progressDidChangeNotification,
+                    object: nil,
+                    userInfo: ["key": key, "progress": ratio]
+                )
+            }
         }
     }
 
@@ -570,6 +794,7 @@ private final class FeaturedIPADownloadCenter: NSObject, URLSessionDownloadDeleg
 
                 self.downloadedEntries.removeAll { $0.fileName == newEntry.fileName || $0.downloadURLString == key }
                 self.downloadedEntries.insert(newEntry, at: 0)
+                self.rebuildFastLookupSets()
                 self.saveMetadata()
 
                 let generator = UINotificationFeedbackGenerator()
@@ -608,6 +833,8 @@ private final class FeaturedSmartRepoStoreManager {
     private let sourcesStorageKey = "SideStore_VNSourcesOnly_v6"
     private(set) var sources: [FeaturedRepoSource] = []
     private var memoryCache: [String: [FeaturedAppItem]] = [:]
+    private var diskCachePreloadTask: Task<Void, Never>?
+    private(set) var didFinishDiskPreload: Bool = false
 
     private lazy var diskCacheDirectoryURL: URL = {
         let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first!
@@ -834,7 +1061,7 @@ private final class FeaturedSmartRepoStoreManager {
 
     private init() {
         loadSavedSources()
-        preloadDiskCacheIntoMemory()
+        startBackgroundDiskCachePreload()
     }
 
     private func loadSavedSources() {
@@ -848,24 +1075,55 @@ private final class FeaturedSmartRepoStoreManager {
         }
     }
 
-    private func diskCacheFileURL(for normalizedID: String) -> URL {
+    private nonisolated static func makeDiskCacheFileURL(in directoryURL: URL, normalizedID: String) -> URL {
         var hash: UInt64 = 5381
         for byte in normalizedID.utf8 {
             hash = ((hash << 5) &+ hash) &+ UInt64(byte)
         }
-        return diskCacheDirectoryURL.appendingPathComponent("repo_cache_\(hash).json")
+        return directoryURL.appendingPathComponent("repo_cache_\(hash).json")
     }
 
-    private func preloadDiskCacheIntoMemory() {
-        let decoder = JSONDecoder()
-        for source in sources {
-            let id = source.normalizedID
-            let fileURL = diskCacheFileURL(for: id)
-            if let data = try? Data(contentsOf: fileURL),
-               let cachedItems = try? decoder.decode([FeaturedAppItem].self, from: data),
-               !cachedItems.isEmpty {
-                memoryCache[id] = cachedItems
+    private func diskCacheFileURL(for normalizedID: String) -> URL {
+        Self.makeDiskCacheFileURL(in: diskCacheDirectoryURL, normalizedID: normalizedID)
+    }
+
+    private func startBackgroundDiskCachePreload() {
+        guard diskCachePreloadTask == nil else { return }
+        let sourceIDs = sources.map { $0.normalizedID }
+        let cacheDir = diskCacheDirectoryURL
+
+        diskCachePreloadTask = Task { @MainActor [weak self] in
+            let loadedMap: [String: [FeaturedAppItem]] = await Task.detached(priority: .userInitiated) {
+                var result: [String: [FeaturedAppItem]] = [:]
+                let decoder = JSONDecoder()
+                for id in sourceIDs {
+                    if Task.isCancelled { break }
+                    autoreleasepool {
+                        let fileURL = Self.makeDiskCacheFileURL(in: cacheDir, normalizedID: id)
+                        if let data = try? Data(contentsOf: fileURL, options: [.mappedIfSafe]),
+                           let cachedItems = try? decoder.decode([FeaturedAppItem].self, from: data),
+                           !cachedItems.isEmpty {
+                            result[id] = cachedItems
+                        }
+                    }
+                }
+                return result
+            }.value
+
+            guard let self else { return }
+            for (id, items) in loadedMap {
+                // Only populate if live network hasn't already written newer items
+                if self.memoryCache[id] == nil {
+                    self.memoryCache[id] = items
+                }
             }
+            self.didFinishDiskPreload = true
+        }
+    }
+
+    func ensureDiskCachePreloaded() async {
+        if let task = diskCachePreloadTask {
+            await task.value
         }
     }
 
@@ -873,30 +1131,44 @@ private final class FeaturedSmartRepoStoreManager {
         let fileURL = diskCacheFileURL(for: normalizedID)
         Task.detached(priority: .utility) {
             guard !Task.isCancelled else { return }
-            if let encoded = try? JSONEncoder().encode(apps) {
-                try? encoded.write(to: fileURL, options: .atomic)
+            autoreleasepool {
+                if let encoded = try? JSONEncoder().encode(apps) {
+                    try? encoded.write(to: fileURL, options: .atomic)
+                }
             }
         }
     }
 
     func saveSources() {
-        if let data = try? JSONEncoder().encode(sources) {
-            UserDefaults.standard.set(data, forKey: sourcesStorageKey)
+        let snapshot = sources
+        let key = sourcesStorageKey
+        Task.detached(priority: .utility) {
+            if let data = try? JSONEncoder().encode(snapshot) {
+                UserDefaults.standard.set(data, forKey: key)
+            }
         }
     }
 
     func instantCachedAppsForEnabledSources() -> [FeaturedAppItem] {
         let enabledSources = sources.filter { $0.isEnabledInAllTab }
-        var combined: [FeaturedAppItem] = []
+        var totalCapacity = 0
         for src in enabledSources {
-            if let apps = memoryCache[src.normalizedID], !apps.isEmpty {
-                combined.append(contentsOf: apps)
-            }
+            totalCapacity += memoryCache[src.normalizedID]?.count ?? 0
         }
-        if combined.isEmpty && !enabledSources.isEmpty {
+        if totalCapacity > 0 {
+            var combined: [FeaturedAppItem] = []
+            combined.reserveCapacity(totalCapacity)
+            for src in enabledSources {
+                if let apps = memoryCache[src.normalizedID], !apps.isEmpty {
+                    combined.append(contentsOf: apps)
+                }
+            }
+            return combined
+        }
+        if !enabledSources.isEmpty {
             return Self.instantBootstrapApps
         }
-        return combined
+        return []
     }
 
     func instantCachedApps(for source: FeaturedRepoSource) -> [FeaturedAppItem] {
@@ -904,10 +1176,9 @@ private final class FeaturedSmartRepoStoreManager {
         if let cached = memoryCache[id], !cached.isEmpty {
             return cached
         }
-        let matchingBootstrap = Self.instantBootstrapApps.filter {
+        return Self.instantBootstrapApps.filter {
             $0.sourceURLString.lowercased() == id
         }
-        return matchingBootstrap
     }
 
     func cachedApps(for source: FeaturedRepoSource) -> [FeaturedAppItem]? {
@@ -925,7 +1196,10 @@ private final class FeaturedSmartRepoStoreManager {
         let removed = sources.remove(at: index)
         let id = removed.normalizedID
         memoryCache.removeValue(forKey: id)
-        try? FileManager.default.removeItem(at: diskCacheFileURL(for: id))
+        let cacheURL = diskCacheFileURL(for: id)
+        Task.detached(priority: .utility) {
+            try? FileManager.default.removeItem(at: cacheURL)
+        }
         saveSources()
     }
 
@@ -994,8 +1268,16 @@ private final class FeaturedSmartRepoStoreManager {
             return memoryCache[id] ?? []
         }
 
-        if !forceRefresh, let cached = memoryCache[id], !cached.isEmpty {
-            return cached
+        if !forceRefresh {
+            if let cached = memoryCache[id], !cached.isEmpty {
+                return cached
+            }
+            if !didFinishDiskPreload {
+                await ensureDiskCachePreloaded()
+                if let cached = memoryCache[id], !cached.isEmpty {
+                    return cached
+                }
+            }
         }
 
         let cleaned = FeaturedRepoSource.cleanURLString(source.urlString)
@@ -1033,14 +1315,23 @@ private final class FeaturedSmartRepoStoreManager {
                 saveSourceAppsToDiskCache(normalizedID: id, apps: parsed.apps)
 
                 if let idx = sources.firstIndex(where: { $0.normalizedID == id }) {
-                    if !parsed.repoName.isEmpty {
+                    var didMutate = false
+                    if !parsed.repoName.isEmpty && sources[idx].displayName != parsed.repoName {
                         sources[idx].displayName = parsed.repoName
+                        didMutate = true
                     }
-                    sources[idx].subtitle = "\(parsed.apps.count) ứng dụng • \(url.host ?? "Repo")"
+                    let newSubtitle = "\(parsed.apps.count) ứng dụng • \(url.host ?? "Repo")"
+                    if sources[idx].subtitle != newSubtitle {
+                        sources[idx].subtitle = newSubtitle
+                        didMutate = true
+                    }
                     if let icon = parsed.repoIcon, sources[idx].iconURLString == nil {
                         sources[idx].iconURLString = icon
+                        didMutate = true
                     }
-                    saveSources()
+                    if didMutate {
+                        saveSources()
+                    }
                 }
                 return parsed.apps
             }
@@ -1100,6 +1391,8 @@ private final class FeaturedWebScrollHeaderView: UIView, UITextFieldDelegate {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         heroGradient.frame = heroCard.bounds
+        heroCard.layer.shadowPath = UIBezierPath(roundedRect: heroCard.bounds, cornerRadius: 16).cgPath
+        searchBoxView.layer.shadowPath = UIBezierPath(roundedRect: searchBoxView.bounds, cornerRadius: 11).cgPath
         CATransaction.commit()
     }
 
@@ -1320,16 +1613,25 @@ private final class FeaturedWebScrollHeaderView: UIView, UITextFieldDelegate {
         downloadedCount: Int
     ) {
         if isLoading {
-            loadingSpinner.startAnimating()
-        } else {
+            if !loadingSpinner.isAnimating {
+                loadingSpinner.startAnimating()
+            }
+        } else if loadingSpinner.isAnimating {
             loadingSpinner.stopAnimating()
         }
 
         let dlTitle = downloadedCount > 0 ? "📥 (\(downloadedCount))" : "📥 Đã tải"
-        downloadedPillButton.setTitle(dlTitle, for: .normal)
+        if downloadedPillButton.title(for: .normal) != dlTitle {
+            downloadedPillButton.setTitle(dlTitle, for: .normal)
+        }
 
-        filterStatusPillButton.setTitle(filterText, for: .normal)
-        sectionTitleLabel.text = "DANH SÁCH APP & GAME (\(totalAppsCount))"
+        if filterStatusPillButton.title(for: .normal) != filterText {
+            filterStatusPillButton.setTitle(filterText, for: .normal)
+        }
+        let sectionText = "DANH SÁCH APP & GAME (\(totalAppsCount))"
+        if sectionTitleLabel.text != sectionText {
+            sectionTitleLabel.text = sectionText
+        }
     }
 
     @objc private func handleTextFieldEditingChanged(_ sender: UITextField) {
@@ -1676,6 +1978,24 @@ private final class FeaturedCompactFloatingBarView: UIView, UITextFieldDelegate 
 private final class FeaturedHubAppCollectionViewCell: UICollectionViewCell {
     static let reuseIdentifier = "FeaturedHubAppCollectionViewCell"
 
+    private static let placeholderIconImage: UIImage? = {
+        UIImage(systemName: "app.badge.fill")?.withTintColor(
+            FeaturedCSSTheme.blue.withAlphaComponent(0.35),
+            renderingMode: .alwaysOriginal
+        )
+    }()
+
+    private static let summaryAttributes: [NSAttributedString.Key: Any] = {
+        let paragraphStyle = NSMutableParagraphStyle()
+        paragraphStyle.lineSpacing = 1.5
+        paragraphStyle.lineBreakMode = .byTruncatingTail
+        return [
+            .font: UIFont.systemFont(ofSize: 12, weight: .regular),
+            .foregroundColor: FeaturedCSSTheme.darkGray,
+            .paragraphStyle: paragraphStyle
+        ]
+    }()
+
     private let cardView = UIView()
     private let iconImageView = UIImageView()
     private let nameLabel = UILabel()
@@ -1716,10 +2036,6 @@ private final class FeaturedHubAppCollectionViewCell: UICollectionViewCell {
         cardView.layer.cornerRadius = 16
         cardView.layer.borderWidth = 1.0
         cardView.layer.borderColor = FeaturedCSSTheme.cardBorder.cgColor
-        cardView.layer.shadowColor = FeaturedCSSTheme.blue.cgColor
-        cardView.layer.shadowOffset = CGSize(width: 0, height: 3)
-        cardView.layer.shadowRadius = 10
-        cardView.layer.shadowOpacity = 0.05
         cardView.clipsToBounds = true
         contentView.addSubview(cardView)
 
@@ -1851,7 +2167,7 @@ private final class FeaturedHubAppCollectionViewCell: UICollectionViewCell {
         super.prepareForReuse()
         imageLoadTask?.cancel()
         imageLoadTask = nil
-        iconImageView.image = UIImage(systemName: "app.fill")?.withTintColor(FeaturedCSSTheme.blue.withAlphaComponent(0.35), renderingMode: .alwaysOriginal)
+        iconImageView.image = Self.placeholderIconImage
         currentDownloadKey = nil
     }
 
@@ -1875,36 +2191,26 @@ private final class FeaturedHubAppCollectionViewCell: UICollectionViewCell {
         metaLabel.text = "v\(app.version) • \(app.formattedSize) • \(app.developerName)"
         sourceBadgeLabel.text = "📦 \(app.sourceName)"
 
-        let normalizedDesc = app.localizedDescription
-            .replacingOccurrences(of: "\r\n", with: " ")
-            .replacingOccurrences(of: "\r", with: " ")
-            .replacingOccurrences(of: "\n", with: " ")
-            .replacingOccurrences(of: "#", with: "")
-            .components(separatedBy: .whitespacesAndNewlines)
-            .filter { !$0.isEmpty }
-            .joined(separator: " ")
-
-        let displayDesc = normalizedDesc.isEmpty ? "Ứng dụng từ nguồn \(app.sourceName)" : normalizedDesc
-        let paragraphStyle = NSMutableParagraphStyle()
-        paragraphStyle.lineSpacing = 1.5
-        paragraphStyle.lineBreakMode = .byTruncatingTail
-
         descLabel.attributedText = NSAttributedString(
-            string: displayDesc,
-            attributes: [
-                .font: UIFont.systemFont(ofSize: 12, weight: .regular),
-                .foregroundColor: FeaturedCSSTheme.darkGray,
-                .paragraphStyle: paragraphStyle
-            ]
+            string: app.cleanSummary,
+            attributes: Self.summaryAttributes
         )
 
-        iconImageView.image = UIImage(systemName: "app.badge.fill")?.withTintColor(FeaturedCSSTheme.blue.withAlphaComponent(0.35), renderingMode: .alwaysOriginal)
+        iconImageView.image = Self.placeholderIconImage
         if let iconURL = app.iconURL {
-            imageLoadTask = Task { @MainActor [weak self] in
-                guard let self, !Task.isCancelled else { return }
-                if let image = try? await ImagePipeline.shared.image(for: iconURL) {
-                    if !Task.isCancelled && self.currentDownloadKey == targetKey {
-                        self.iconImageView.image = image
+            let request = ImageRequest(
+                url: iconURL,
+                processors: [.resize(size: CGSize(width: 52, height: 52), contentMode: .aspectFill)]
+            )
+            if let cachedContainer = ImagePipeline.shared.cache[request] {
+                iconImageView.image = cachedContainer.image
+            } else {
+                imageLoadTask = Task { @MainActor [weak self] in
+                    guard let self, !Task.isCancelled else { return }
+                    if let image = try? await ImagePipeline.shared.image(for: request) {
+                        if !Task.isCancelled && self.currentDownloadKey == targetKey {
+                            self.iconImageView.image = image
+                        }
                     }
                 }
             }
@@ -1961,7 +2267,7 @@ private final class FeaturedSmartHubDataSource: NSObject, UICollectionViewDataSo
         ) as! FeaturedHubAppCollectionViewCell
 
         let app = items[indexPath.item]
-        let isDownloaded = (FeaturedIPADownloadCenter.shared.localFileURL(for: app) != nil)
+        let isDownloaded = FeaturedIPADownloadCenter.shared.isDownloadedFast(for: app)
         let progress = FeaturedIPADownloadCenter.shared.activeProgress(for: app)
 
         cell.configure(with: app, isDownloaded: isDownloaded, activeProgress: progress)
@@ -2191,7 +2497,7 @@ private final class FeaturedAppFullInfoPopupViewController: UIViewController {
             }
         }
 
-        let isDownloaded = (FeaturedIPADownloadCenter.shared.localFileURL(for: app) != nil)
+        let isDownloaded = FeaturedIPADownloadCenter.shared.isDownloadedFast(for: app)
         if isDownloaded {
             actionButton.setTitle("✍️ KÝ APP NGAY", for: .normal)
             actionButton.backgroundColor = FeaturedCSSTheme.green
@@ -2917,7 +3223,14 @@ class FeaturedViewController: UICollectionViewController, UICollectionViewDelega
     private var currentDisplayLimit: Int = 60
     private var currentSearchText: String = ""
     private var isFetchingSources: Bool = false
+    private var isPaginatingMore: Bool = false
+
     private var backgroundSyncTask: Task<Void, Never>?
+    private var searchDebounceTask: Task<Void, Never>?
+    private var searchGeneration: UInt64 = 0
+
+    // Maximum simultaneous large JSON downloads/parses to prevent RAM OOM spikes
+    private let maxConcurrentSourceSyncs: Int = 3
 
     private let hubBackgroundView = FeaturedGradientBackgroundView(frame: .zero)
 
@@ -2931,6 +3244,7 @@ class FeaturedViewController: UICollectionViewController, UICollectionViewDelega
     deinit
     {
         self.backgroundSyncTask?.cancel()
+        self.searchDebounceTask?.cancel()
         NotificationCenter.default.removeObserver(self)
     }
 
@@ -2948,7 +3262,7 @@ class FeaturedViewController: UICollectionViewController, UICollectionViewDelega
         self.navigationController?.setNavigationBarHidden(true, animated: false)
         self.configureCompactNavigationTitle()
         self.refreshVisibleHeaderState()
-        self.collectionView.reloadData()
+        self.refreshVisibleCellsDownloadStateOnly()
 
         self.resumeSyncIfAnySourceUncached()
     }
@@ -3061,6 +3375,20 @@ private extension FeaturedViewController
         loadAppsForCurrentFilter(forceRefresh: false)
     }
 
+    func refreshVisibleCellsDownloadStateOnly()
+    {
+        for indexPath in collectionView.indexPathsForVisibleItems {
+            guard indexPath.item < displayedHubApps.count,
+                  let cell = collectionView.cellForItem(at: indexPath) as? FeaturedHubAppCollectionViewCell else {
+                continue
+            }
+            let app = displayedHubApps[indexPath.item]
+            let isDownloaded = FeaturedIPADownloadCenter.shared.isDownloadedFast(for: app)
+            let progress = FeaturedIPADownloadCenter.shared.activeProgress(for: app)
+            cell.updateDownloadState(isDownloaded: isDownloaded, activeProgress: progress)
+        }
+    }
+
     @objc func handleAppDidEnterBackground()
     {
         pauseBackgroundSyncIfNeeded()
@@ -3130,9 +3458,7 @@ private extension FeaturedViewController
             if self.persistentHeaderView.searchTextField.text != newText {
                 self.persistentHeaderView.searchTextField.text = newText
             }
-            self.currentSearchText = newText
-            self.currentDisplayLimit = self.pageSize
-            self.applySearchAndPagination()
+            self.scheduleDebouncedSearch(with: newText)
         }
     }
 
@@ -3141,9 +3467,7 @@ private extension FeaturedViewController
         self.persistentHeaderView.onSearchTextChanged = { [weak self] newText in
             guard let self else { return }
             self.compactFloatingBar.syncTextSilently(newText)
-            self.currentSearchText = newText
-            self.currentDisplayLimit = self.pageSize
-            self.applySearchAndPagination()
+            self.scheduleDebouncedSearch(with: newText)
         }
 
         self.persistentHeaderView.onOpenDownloadsTapped = { [weak self] in
@@ -3160,6 +3484,25 @@ private extension FeaturedViewController
         }
 
         refreshVisibleHeaderState()
+    }
+
+    func scheduleDebouncedSearch(with newText: String)
+    {
+        self.currentSearchText = newText
+        self.currentDisplayLimit = self.pageSize
+        self.searchDebounceTask?.cancel()
+
+        let trimmed = newText.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty {
+            applySearchAndPagination(immediate: true)
+            return
+        }
+
+        self.searchDebounceTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 180_000_000)
+            guard let self, !Task.isCancelled else { return }
+            self.applySearchAndPagination(immediate: false)
+        }
     }
 
     func dismissActiveKeyboards()
@@ -3250,6 +3593,7 @@ private extension FeaturedViewController
         sheet.addAction(UIAlertAction(title: "🌐 Tất cả nguồn đang bật (Gộp chung)", style: .default) { [weak self] _ in
             guard let self else { return }
             self.currentFilter = .allEnabled
+            self.currentDisplayLimit = self.pageSize
             self.loadAppsForCurrentFilter(forceRefresh: false)
         })
 
@@ -3258,6 +3602,7 @@ private extension FeaturedViewController
             sheet.addAction(UIAlertAction(title: "\(prefix)\(src.displayName)", style: .default) { [weak self] _ in
                 guard let self else { return }
                 self.currentFilter = .specificSource(src)
+                self.currentDisplayLimit = self.pageSize
                 self.loadAppsForCurrentFilter(forceRefresh: false)
             })
         }
@@ -3289,7 +3634,7 @@ private extension FeaturedViewController
             let instantApps = FeaturedSmartRepoStoreManager.shared.instantCachedAppsForEnabledSources()
             if !instantApps.isEmpty {
                 self.allLoadedHubApps = instantApps
-                self.applySearchAndPagination()
+                self.applySearchAndPagination(immediate: true)
             }
 
             let enabledSources = FeaturedSmartRepoStoreManager.shared.sources.filter { $0.isEnabledInAllTab }
@@ -3302,23 +3647,37 @@ private extension FeaturedViewController
                 return
             }
 
-            let needsNetworkSync = forceRefresh || enabledSources.contains {
-                FeaturedSmartRepoStoreManager.shared.cachedApps(for: $0)?.isEmpty ?? true
-            }
-            guard needsNetworkSync else {
-                self.isFetchingSources = false
-                #if !os(tvOS)
-                self.collectionView.refreshControl?.endRefreshing()
-                #endif
-                self.refreshVisibleHeaderState()
-                return
-            }
-
             self.isFetchingSources = true
             self.refreshVisibleHeaderState()
 
+            let concurrencyLimit = self.maxConcurrentSourceSyncs
+
             backgroundSyncTask = Task { @MainActor [weak self] in
                 guard let self, !Task.isCancelled else { return }
+
+                // Wait for async disk cache preload first so we don't hit network needlessly
+                if !FeaturedSmartRepoStoreManager.shared.didFinishDiskPreload {
+                    await FeaturedSmartRepoStoreManager.shared.ensureDiskCachePreloaded()
+                    if Task.isCancelled { return }
+                    let preloadedApps = FeaturedSmartRepoStoreManager.shared.instantCachedAppsForEnabledSources()
+                    if !preloadedApps.isEmpty {
+                        self.allLoadedHubApps = preloadedApps
+                        self.applySearchAndPagination(immediate: false)
+                    }
+                }
+
+                let needsNetworkSync = forceRefresh || enabledSources.contains {
+                    FeaturedSmartRepoStoreManager.shared.cachedApps(for: $0)?.isEmpty ?? true
+                }
+                guard needsNetworkSync else {
+                    self.isFetchingSources = false
+                    self.backgroundSyncTask = nil
+                    #if !os(tvOS)
+                    self.collectionView.refreshControl?.endRefreshing()
+                    #endif
+                    self.refreshVisibleHeaderState()
+                    return
+                }
 
                 var sourceBuckets: [String: [FeaturedAppItem]] = [:]
                 for src in enabledSources {
@@ -3327,9 +3686,14 @@ private extension FeaturedViewController
                     }
                 }
 
+                // Sliding-window TaskGroup: max 3 sources downloaded/parsed simultaneously
                 await withTaskGroup(of: (String, [FeaturedAppItem]).self) { group in
-                    for src in enabledSources {
-                        if Task.isCancelled { break }
+                    var nextIndex = 0
+                    let initialBatch = min(concurrencyLimit, enabledSources.count)
+
+                    while nextIndex < initialBatch {
+                        let src = enabledSources[nextIndex]
+                        nextIndex += 1
                         let shouldRefreshNetwork = forceRefresh || (FeaturedSmartRepoStoreManager.shared.cachedApps(for: src)?.isEmpty ?? true)
                         group.addTask {
                             if Task.isCancelled { return (src.normalizedID, []) }
@@ -3338,21 +3702,34 @@ private extension FeaturedViewController
                         }
                     }
 
-                    var lastUIRefreshTime = Date.distantPast
+                    var lastUIRefreshTime = CACurrentMediaTime()
                     for await (normalizedID, fetchedApps) in group {
                         if Task.isCancelled {
                             group.cancelAll()
                             return
                         }
-                        guard !fetchedApps.isEmpty else { continue }
 
+                        if nextIndex < enabledSources.count {
+                            let src = enabledSources[nextIndex]
+                            nextIndex += 1
+                            let shouldRefreshNetwork = forceRefresh || (FeaturedSmartRepoStoreManager.shared.cachedApps(for: src)?.isEmpty ?? true)
+                            group.addTask {
+                                if Task.isCancelled { return (src.normalizedID, []) }
+                                let fetched = await FeaturedSmartRepoStoreManager.shared.fetchApps(for: src, forceRefresh: shouldRefreshNetwork)
+                                return (src.normalizedID, fetched)
+                            }
+                        }
+
+                        guard !fetchedApps.isEmpty else { continue }
                         let previousCount = sourceBuckets[normalizedID]?.count ?? 0
                         sourceBuckets[normalizedID] = fetchedApps
 
-                        let now = Date()
-                        if previousCount != fetchedApps.count || now.timeIntervalSince(lastUIRefreshTime) > 0.35 {
+                        let now = CACurrentMediaTime()
+                        if previousCount != fetchedApps.count && (now - lastUIRefreshTime) > 0.45 {
                             lastUIRefreshTime = now
                             var combined: [FeaturedAppItem] = []
+                            let totalCap = sourceBuckets.values.reduce(0) { $0 + $1.count }
+                            combined.reserveCapacity(totalCap)
                             for src in enabledSources {
                                 if let list = sourceBuckets[src.normalizedID] {
                                     combined.append(contentsOf: list)
@@ -3360,7 +3737,7 @@ private extension FeaturedViewController
                             }
                             if !combined.isEmpty {
                                 self.allLoadedHubApps = combined
-                                self.applySearchAndPagination()
+                                self.applySearchAndPagination(immediate: false)
                             }
                         }
                     }
@@ -3369,6 +3746,8 @@ private extension FeaturedViewController
                 if Task.isCancelled { return }
 
                 var finalCombined: [FeaturedAppItem] = []
+                let totalCap = sourceBuckets.values.reduce(0) { $0 + $1.count }
+                finalCombined.reserveCapacity(totalCap)
                 for src in enabledSources {
                     if let list = sourceBuckets[src.normalizedID] {
                         finalCombined.append(contentsOf: list)
@@ -3383,29 +3762,37 @@ private extension FeaturedViewController
                 #if !os(tvOS)
                 self.collectionView.refreshControl?.endRefreshing()
                 #endif
-                self.applySearchAndPagination()
+                self.applySearchAndPagination(immediate: false)
             }
 
         case .specificSource(let source):
             let instantApps = FeaturedSmartRepoStoreManager.shared.instantCachedApps(for: source)
             self.allLoadedHubApps = instantApps
-            self.applySearchAndPagination()
-
-            let shouldRefreshNetwork = forceRefresh || (FeaturedSmartRepoStoreManager.shared.cachedApps(for: source)?.isEmpty ?? true)
-            guard shouldRefreshNetwork else {
-                self.isFetchingSources = false
-                #if !os(tvOS)
-                self.collectionView.refreshControl?.endRefreshing()
-                #endif
-                self.refreshVisibleHeaderState()
-                return
-            }
+            self.applySearchAndPagination(immediate: true)
 
             self.isFetchingSources = true
             self.refreshVisibleHeaderState()
 
             backgroundSyncTask = Task { @MainActor [weak self] in
                 guard let self, !Task.isCancelled else { return }
+
+                if !FeaturedSmartRepoStoreManager.shared.didFinishDiskPreload {
+                    await FeaturedSmartRepoStoreManager.shared.ensureDiskCachePreloaded()
+                    if Task.isCancelled { return }
+                }
+
+                let shouldRefreshNetwork = forceRefresh || (FeaturedSmartRepoStoreManager.shared.cachedApps(for: source)?.isEmpty ?? true)
+                if !shouldRefreshNetwork, let cached = FeaturedSmartRepoStoreManager.shared.cachedApps(for: source), !cached.isEmpty {
+                    self.allLoadedHubApps = cached
+                    self.isFetchingSources = false
+                    self.backgroundSyncTask = nil
+                    #if !os(tvOS)
+                    self.collectionView.refreshControl?.endRefreshing()
+                    #endif
+                    self.applySearchAndPagination(immediate: false)
+                    return
+                }
+
                 let apps = await FeaturedSmartRepoStoreManager.shared.fetchApps(for: source, forceRefresh: shouldRefreshNetwork)
                 if Task.isCancelled { return }
 
@@ -3417,30 +3804,48 @@ private extension FeaturedViewController
                 #if !os(tvOS)
                 self.collectionView.refreshControl?.endRefreshing()
                 #endif
-                self.applySearchAndPagination()
+                self.applySearchAndPagination(immediate: false)
             }
         }
     }
 
-    func applySearchAndPagination()
+    func applySearchAndPagination(immediate: Bool = false)
     {
+        searchGeneration &+= 1
+        let currentGen = searchGeneration
         let query = currentSearchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        if query.isEmpty {
-            filteredHubApps = allLoadedHubApps
-        } else {
-            filteredHubApps = allLoadedHubApps.filter { app in
-                app.name.lowercased().contains(query) ||
-                app.bundleIdentifier.lowercased().contains(query) ||
-                app.developerName.lowercased().contains(query) ||
-                app.sourceName.lowercased().contains(query) ||
-                app.localizedDescription.lowercased().contains(query)
+        let snapshot = allLoadedHubApps
+
+        if query.isEmpty || immediate || snapshot.count < 400 {
+            let matched: [FeaturedAppItem]
+            if query.isEmpty {
+                matched = snapshot
+            } else {
+                matched = snapshot.filter { $0.searchableText.contains(query) }
             }
+            commitFilteredResults(matched)
+            return
         }
 
-        let count = min(currentDisplayLimit, filteredHubApps.count)
-        displayedHubApps = Array(filteredHubApps.prefix(count))
-        smartHubDataSource.items = displayedHubApps
-        refreshVisibleHeaderState()
+        Task.detached(priority: .userInitiated) { [weak self] in
+            let matched = snapshot.filter { item in
+                item.searchableText.contains(query)
+            }
+            await MainActor.run {
+                guard let self, self.searchGeneration == currentGen else { return }
+                self.commitFilteredResults(matched)
+            }
+        }
+    }
+
+    func commitFilteredResults(_ matched: [FeaturedAppItem])
+    {
+        self.isPaginatingMore = false
+        self.filteredHubApps = matched
+        let count = min(self.currentDisplayLimit, matched.count)
+        self.displayedHubApps = Array(matched.prefix(count))
+        self.smartHubDataSource.items = self.displayedHubApps
+        self.refreshVisibleHeaderState()
 
         UIView.performWithoutAnimation {
             self.collectionView.reloadData()
@@ -3457,7 +3862,7 @@ private extension FeaturedViewController
         }
         refreshVisibleHeaderState()
         if self.isViewLoaded && self.view.window != nil {
-            collectionView.reloadData()
+            refreshVisibleCellsDownloadStateOnly()
         }
     }
 
@@ -3500,6 +3905,7 @@ private extension FeaturedViewController
             } else {
                 self.currentFilter = .allEnabled
             }
+            self.currentDisplayLimit = self.pageSize
             self.loadAppsForCurrentFilter(forceRefresh: false)
         }
         let nav = UINavigationController(rootViewController: vc)
@@ -3534,10 +3940,11 @@ private extension FeaturedViewController
     func switchToMyAppsAndSignIPA(fileURL: URL, appName: String)
     {
         guard FileManager.default.fileExists(atPath: fileURL.path) else {
+            FeaturedIPADownloadCenter.shared.reloadDownloadedFiles()
             let alert = UIAlertController(title: "Không tìm thấy file IPA", message: "File IPA đã bị xóa. Vui lòng tải lại.", preferredStyle: .alert)
             alert.addAction(UIAlertAction(title: "Đóng", style: .cancel))
             present(alert, animated: true)
-            collectionView.reloadData()
+            refreshVisibleCellsDownloadStateOnly()
             return
         }
 
@@ -3586,15 +3993,41 @@ extension FeaturedViewController
 
     override func collectionView(_ collectionView: UICollectionView, willDisplay cell: UICollectionViewCell, forItemAt indexPath: IndexPath)
     {
-        if indexPath.item >= self.displayedHubApps.count - 6 && self.displayedHubApps.count < self.filteredHubApps.count {
-            self.currentDisplayLimit += self.pageSize
-            let newCount = min(self.currentDisplayLimit, self.filteredHubApps.count)
-            self.displayedHubApps = Array(self.filteredHubApps.prefix(newCount))
+        guard !self.isPaginatingMore,
+              indexPath.item >= self.displayedHubApps.count - 8,
+              self.displayedHubApps.count < self.filteredHubApps.count else {
+            return
+        }
+
+        self.isPaginatingMore = true
+        let oldCount = self.displayedHubApps.count
+        self.currentDisplayLimit += self.pageSize
+        let newCount = min(self.currentDisplayLimit, self.filteredHubApps.count)
+
+        guard newCount > oldCount else {
+            self.isPaginatingMore = false
+            return
+        }
+
+        let appendedSlice = self.filteredHubApps[oldCount..<newCount]
+        let newIndexPaths = (oldCount..<newCount).map { IndexPath(item: $0, section: 0) }
+
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            defer { self.isPaginatingMore = false }
+
+            guard self.displayedHubApps.count == oldCount,
+                  newCount <= self.filteredHubApps.count else {
+                return
+            }
+
+            self.displayedHubApps.append(contentsOf: appendedSlice)
             self.smartHubDataSource.items = self.displayedHubApps
-            DispatchQueue.main.async {
-                UIView.performWithoutAnimation {
-                    self.collectionView.reloadData()
-                }
+
+            UIView.performWithoutAnimation {
+                self.collectionView.performBatchUpdates({
+                    self.collectionView.insertItems(at: newIndexPaths)
+                }, completion: nil)
             }
         }
     }

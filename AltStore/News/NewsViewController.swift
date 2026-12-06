@@ -548,7 +548,6 @@ struct SystemCheckDashboardView: SwiftUI.View {
             ShortcutLinkRow(
                 title: "Phím tắt Tắt 4G",
                 buttonTitle: "Nhận",
-                icon: "antenna.radiowaves.left.and.right.slash",
                 color: CSSTheme.secondary,
                 urlString: "https://www.icloud.com/shortcuts/ee47f3710b02435883faa746c7355236"
             )
@@ -556,7 +555,6 @@ struct SystemCheckDashboardView: SwiftUI.View {
             ShortcutLinkRow(
                 title: "Phím tắt Bật 4G",
                 buttonTitle: "Nhận",
-                icon: "antenna.radiowaves.left.and.right",
                 color: CSSTheme.primary,
                 urlString: "https://www.icloud.com/shortcuts/10bd8bb0aa1540c4b1221182b835fc43"
             )
@@ -564,7 +562,6 @@ struct SystemCheckDashboardView: SwiftUI.View {
             ShortcutLinkRow(
                 title: "Auto Refresh 4g 6AM",
                 buttonTitle: "Nhận",
-                icon: "clock.arrow.2.circlepath",
                 color: CSSTheme.green,
                 urlString: "https://www.icloud.com/shortcuts/56b0ab8cb0984d0b9a98543ac879eeec"
             )
@@ -572,7 +569,6 @@ struct SystemCheckDashboardView: SwiftUI.View {
             ShortcutLinkRow(
                 title: "Auto Refresh 4g 3PM",
                 buttonTitle: "Nhận",
-                icon: "sun.max.circle.fill",
                 color: CSSTheme.primary,
                 urlString: "https://www.icloud.com/shortcuts/9f93051e8bf142258ffc93e08f3c0849"
             )

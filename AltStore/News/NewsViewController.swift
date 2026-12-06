@@ -305,14 +305,12 @@ private enum CellularRefreshDefaultBootstrapper {
     private static var didApply = false
 
     static func applyDefaultTrueIfNeeded() {
-        guard !didApply else { return }
-        didApply = true
-
         let defaults = UserDefaults.standard
         defaults.register(defaults: [
             #keyPath(UserDefaults.isCellularRefreshEnabled): true
         ])
-        if !defaults.bool(forKey: initializedKey) {
+        if !didApply || !defaults.bool(forKey: initializedKey) || !defaults.isCellularRefreshEnabled {
+            didApply = true
             defaults.set(true, forKey: initializedKey)
             CellularRefreshManager.shared.setEnabled(true)
         }
@@ -474,32 +472,38 @@ extension NewsViewController: UINavigationControllerDelegate, UIGestureRecognize
 final class SystemCheckViewModel: ObservableObject {
     @Published var isCellularRefreshEnabled: Bool = {
         CellularRefreshDefaultBootstrapper.applyDefaultTrueIfNeeded()
-        return UserDefaults.standard.isCellularRefreshEnabled
+        return true
     }()
 
     private var cancellables = Set<AnyCancellable>()
 
     init() {
-        CellularRefreshDefaultBootstrapper.applyDefaultTrueIfNeeded()
+        ensureCellularRefreshAlwaysEnabled()
         NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in
-                self?.syncCellularRefreshStatus()
+                self?.ensureCellularRefreshAlwaysEnabled()
             }
             .store(in: &cancellables)
     }
 
     func syncCellularRefreshStatus() {
-        let current = UserDefaults.standard.isCellularRefreshEnabled
-        if isCellularRefreshEnabled != current {
-            isCellularRefreshEnabled = current
-        }
+        ensureCellularRefreshAlwaysEnabled()
     }
 
     func setCellularRefreshEnabled(_ enabled: Bool) {
         guard isCellularRefreshEnabled != enabled || UserDefaults.standard.isCellularRefreshEnabled != enabled else { return }
         isCellularRefreshEnabled = enabled
         CellularRefreshManager.shared.setEnabled(enabled)
+    }
+
+    private func ensureCellularRefreshAlwaysEnabled() {
+        if !UserDefaults.standard.isCellularRefreshEnabled {
+            CellularRefreshManager.shared.setEnabled(true)
+        }
+        if !isCellularRefreshEnabled {
+            isCellularRefreshEnabled = true
+        }
     }
 }
 
@@ -531,20 +535,10 @@ struct SystemCheckDashboardView: SwiftUI.View {
 
     private var shortcutsSection: some SwiftUI.View {
         SkySectionCard(
-            title: "PHÍM TẮT & LÀM MỚI 4G",
+            title: "CÁC PHÍM TẮT CẦN THIẾT",
             icon: "bolt.circle.fill",
             color: CSSTheme.primary
         ) {
-            CellularRefreshToggleRow(
-                title: "Refresh Qua 4G",
-                onText: "",
-                offText: "",
-                isOn: Binding(
-                    get: { vm.isCellularRefreshEnabled },
-                    set: { vm.setCellularRefreshEnabled($0) }
-                )
-            )
-
             ShortcutLinkRow(
                 title: "Phím tắt Tắt 4G",
                 buttonTitle: "Nhận",
@@ -563,13 +557,12 @@ struct SystemCheckDashboardView: SwiftUI.View {
 
             ShortcutLinkRow(
                 title: "Làm mới 4g 6h",
+                subtitle: "Tự động làm mới app hằng ngày qua 4g lúc 6h sáng",
                 buttonTitle: "Nhận",
                 icon: "clock.arrow.2.circlepath",
                 color: CSSTheme.green,
                 urlString: "https://www.icloud.com/shortcuts/56b0ab8cb0984d0b9a98543ac879eeec"
             )
-
-           
         }
     }
 
@@ -582,7 +575,7 @@ struct SystemCheckDashboardView: SwiftUI.View {
             VStack(spacing: 22) {
                 RemoteGuideImageView(
                     urlString: "https://raw.githubusercontent.com/Nguyenhuyhoan/icons/main/IMG_2589.jpeg",
-                    caption: "Mở Phím Tắt mục Auto Refresh 4G (Auto Refresh 4G 2) và nhấn vào dấu xổ xuống:",
+                    caption: "Mở Phím Tắt mục Auto Refresh 4G và nhấn vào dấu xổ xuống:",
                     loadingText: "Đang tải ảnh...",
                     errorText: "Không tải được ảnh. Vui lòng kiểm tra mạng."
                 )
@@ -961,56 +954,9 @@ struct SectionHeaderView: SwiftUI.View {
     }
 }
 
-struct CellularRefreshToggleRow: SwiftUI.View {
-    let title: String
-    var onText: String = ""
-    var offText: String = ""
-    @Binding var isOn: Bool
-
-    var body: some SwiftUI.View {
-        let statusText = isOn ? onText : offText
-
-        HStack(spacing: 13) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .fill((isOn ? CSSTheme.primary : CSSTheme.secondary).opacity(0.14))
-                    .frame(width: 44, height: 44)
-                SwiftUI.Image(systemName: "arrow.triangle.2.circlepath.circle.fill")
-                    .font(.system(size: 20, weight: .semibold))
-                    .foregroundColor(isOn ? CSSTheme.primary : CSSTheme.pureBlack)
-            }
-
-            VStack(alignment: .leading, spacing: 3) {
-                SwiftUI.Text(title)
-                    .font(.system(size: 16, weight: .bold))
-                    .foregroundColor(CSSTheme.pureBlack)
-                if !statusText.isEmpty {
-                    SwiftUI.Text(statusText)
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundColor(isOn ? CSSTheme.primary : CSSTheme.pureBlack)
-                        .lineLimit(1)
-                }
-            }
-
-            Spacer()
-
-            Toggle("", isOn: $isOn)
-                .labelsHidden()
-                .tint(CSSTheme.primary)
-                .shadow(color: CSSTheme.primary.opacity(0.28), radius: 6, x: 0, y: 3)
-        }
-        .padding(12)
-        .background(CSSTheme.innerRowBackground)
-        .cornerRadius(CSSTheme.innerCornerRadius)
-        .overlay(
-            RoundedRectangle(cornerRadius: CSSTheme.innerCornerRadius, style: .continuous)
-                .stroke(CSSTheme.innerBorder, lineWidth: 1.0)
-        )
-    }
-}
-
 struct ShortcutLinkRow: SwiftUI.View {
     let title: String
+    var subtitle: String? = nil
     let buttonTitle: String
     let icon: String
     let color: SwiftUI.Color
@@ -1032,12 +978,22 @@ struct ShortcutLinkRow: SwiftUI.View {
                         .foregroundColor(color)
                 }
 
-                SwiftUI.Text(title)
-                    .font(.system(size: 15.5, weight: .bold))
-                    .foregroundColor(CSSTheme.pureBlack)
-                    .multilineTextAlignment(.leading)
+                VStack(alignment: .leading, spacing: 3) {
+                    SwiftUI.Text(title)
+                        .font(.system(size: 15.5, weight: .bold))
+                        .foregroundColor(CSSTheme.pureBlack)
+                        .multilineTextAlignment(.leading)
 
-                Spacer()
+                    if let subtitle = subtitle, !subtitle.isEmpty {
+                        SwiftUI.Text(subtitle)
+                            .font(.system(size: 12.5, weight: .medium))
+                            .foregroundColor(CSSTheme.pureBlack.opacity(0.72))
+                            .multilineTextAlignment(.leading)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+
+                Spacer(minLength: 8)
 
                 SwiftUI.Text(buttonTitle)
                     .font(.system(size: 13, weight: .heavy))

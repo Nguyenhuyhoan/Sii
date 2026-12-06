@@ -13,10 +13,12 @@ import Combine
 import CoreData
 import UniformTypeIdentifiers
 import SemanticVersion
+import ObjectiveC
 
 import Nuke
 
 private let maximumCollapsedUpdatesCount = 2
+private var hasAppliedStaticWhiteCardThemeKey: UInt8 = 0
 
 private struct CSSTheme {
     static let white = UIColor.white
@@ -127,7 +129,36 @@ class MyAppsViewController: UICollectionViewController
     private var isFetchingAppIDs = false
     private let appIDsFetchCooldown: TimeInterval = 15 * 60
     
-    private var activeTeam: ALTTeam?
+    private var cachedTeamIdentifiers: [String] = []
+    private var cachedCleanBundleIDs: [String: String] = [:]
+    
+    private var activeTeam: ALTTeam? {
+        didSet {
+            if oldValue?.identifier != activeTeam?.identifier {
+                self.refreshCachedTeamIdentifiers()
+            }
+        }
+    }
+    
+    private func refreshCachedTeamIdentifiers()
+    {
+        let context = DatabaseManager.shared.viewContext
+        var identifiers = [String]()
+        
+        if let activeID = self.activeTeam?.identifier, !activeID.isEmpty {
+            identifiers.append(activeID)
+        }
+        
+        let allTeams = Team.all(in: context)
+        for team in allTeams where !team.identifier.isEmpty {
+            if !identifiers.contains(where: { $0.caseInsensitiveCompare(team.identifier) == .orderedSame }) {
+                identifiers.append(team.identifier)
+            }
+        }
+        
+        self.cachedTeamIdentifiers = identifiers
+        self.cachedCleanBundleIDs.removeAll(keepingCapacity: true)
+    }
     
     private func resolveCurrentManagedTeam() -> Team?
     {
@@ -165,6 +196,8 @@ class MyAppsViewController: UICollectionViewController
     override func viewDidLoad()
     {
         super.viewDidLoad()
+        
+        self.refreshCachedTeamIdentifiers()
         
         if self.navigationItem.leftBarButtonItems == nil {
             self.navigationItem.leftBarButtonItems = []
@@ -257,6 +290,7 @@ class MyAppsViewController: UICollectionViewController
         super.viewIsAppearing(animated)
         
         self.navigationController?.setNavigationBarHidden(true, animated: false)
+        self.refreshCachedTeamIdentifiers()
         
         let shouldVerifyTeam: Bool = {
             guard self.activeTeam != nil else { return true }
@@ -789,29 +823,30 @@ private extension MyAppsViewController {
         }
     }
     
+    private static let staticTranslationMap: [String: String] = [
+        "Expires in": "Hết hạn sau",
+        "Expired": "Đã hết hạn",
+        "EXPIRED": "ĐÃ HẾT HẠN",
+        "Revoked": "Đã thu hồi",
+        "REVOKED": "ĐÃ THU HỒI",
+        "ACTIVATE": "KÍCH HOẠT",
+        "Activate": "Kích hoạt",
+        "UPDATE": "CẬP NHẬT",
+        "Update": "Cập nhật",
+        "OPEN": "MỞ",
+        "Open": "Mở",
+        "MORE": "THÊM",
+        "More": "Xem thêm",
+        "LESS": "THU GỌN",
+        "Less": "Thu gọn",
+        "View App IDs": "Xem danh sách App ID"
+    ]
+    
     func translateDynamicAppText(_ text: String) -> String {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.isEmpty { return text }
         
-        let staticMap: [String: String] = [
-            "Expires in": "Hết hạn sau",
-            "Expired": "Đã hết hạn",
-            "EXPIRED": "ĐÃ HẾT HẠN",
-            "Revoked": "Đã thu hồi",
-            "REVOKED": "ĐÃ THU HỒI",
-            "ACTIVATE": "KÍCH HOẠT",
-            "Activate": "Kích hoạt",
-            "UPDATE": "CẬP NHẬT",
-            "Update": "Cập nhật",
-            "OPEN": "MỞ",
-            "Open": "Mở",
-            "MORE": "THÊM",
-            "More": "Xem thêm",
-            "LESS": "THU GỌN",
-            "Less": "Thu gọn",
-            "View App IDs": "Xem danh sách App ID"
-        ]
-        if let mapped = staticMap[trimmed] {
+        if let mapped = Self.staticTranslationMap[trimmed] {
             return mapped
         }
         
@@ -859,36 +894,40 @@ private extension MyAppsViewController {
         }
     }
     
+    private static let upperAlphanumericSet = CharacterSet.uppercaseLetters.union(.decimalDigits)
+    
     func cleanSignedBundleID(from rawSignedBundleID: String) -> String {
         let trimmed = rawSignedBundleID.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return trimmed }
         
-        let currentTeamID = self.activeTeam?.identifier ?? self.resolveCurrentManagedTeam()?.identifier
-        if let teamID = currentTeamID, !teamID.isEmpty {
-            let suffix = "." + teamID
-            if trimmed.lowercased().hasSuffix(suffix.lowercased()) {
-                return String(trimmed.dropLast(suffix.count))
-            }
+        if let cached = self.cachedCleanBundleIDs[trimmed] {
+            return cached
         }
         
-        let allTeams = Team.all(in: DatabaseManager.shared.viewContext)
-        for team in allTeams {
-            let suffix = "." + team.identifier
-            if !team.identifier.isEmpty && trimmed.lowercased().hasSuffix(suffix.lowercased()) {
-                return String(trimmed.dropLast(suffix.count))
+        let lowerTrimmed = trimmed.lowercased()
+        
+        // Sử dụng danh sách teamIdentifiers đã được cache trên bộ nhớ, KHÔNG gọi CoreData ở đây
+        for teamID in self.cachedTeamIdentifiers where !teamID.isEmpty {
+            let suffix = "." + teamID.lowercased()
+            if lowerTrimmed.hasSuffix(suffix) {
+                let cleaned = String(trimmed.dropLast(suffix.count))
+                self.cachedCleanBundleIDs[trimmed] = cleaned
+                return cleaned
             }
         }
         
         let parts = trimmed.components(separatedBy: ".")
         if parts.count > 2, let lastComponent = parts.last, lastComponent.count == 10 {
-            let upperAlphanumeric = CharacterSet.uppercaseLetters.union(.decimalDigits)
-            let isUpperAlphanumeric = lastComponent.unicodeScalars.allSatisfy { upperAlphanumeric.contains($0) }
+            let isUpperAlphanumeric = lastComponent.unicodeScalars.allSatisfy { Self.upperAlphanumericSet.contains($0) }
             let hasDigit = lastComponent.unicodeScalars.contains { CharacterSet.decimalDigits.contains($0) }
             if isUpperAlphanumeric && hasDigit {
-                return parts.dropLast().joined(separator: ".")
+                let cleaned = parts.dropLast().joined(separator: ".")
+                self.cachedCleanBundleIDs[trimmed] = cleaned
+                return cleaned
             }
         }
         
+        self.cachedCleanBundleIDs[trimmed] = trimmed
         return trimmed
     }
     
@@ -952,6 +991,14 @@ private extension MyAppsViewController {
         banner.subtitleLabel.attributedText = attributed
     }
     
+    func applyWhiteCardAndBlackTextOnce(in rootView: UIView, preservingSubtitleLabel: UILabel? = nil) {
+        if (objc_getAssociatedObject(rootView, &hasAppliedStaticWhiteCardThemeKey) as? Bool) == true {
+            return
+        }
+        applyWhiteCardAndBlackText(in: rootView, preservingSubtitleLabel: preservingSubtitleLabel)
+        objc_setAssociatedObject(rootView, &hasAppliedStaticWhiteCardThemeKey, true, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+    }
+    
     func applyWhiteCardAndBlackText(in rootView: UIView, preservingSubtitleLabel: UILabel? = nil) {
         rootView.overrideUserInterfaceStyle = .light
         for subview in rootView.subviews {
@@ -1001,107 +1048,124 @@ private extension MyAppsViewController {
     }
     
     func styleAppCardCell(_ cell: UICollectionViewCell) {
-        cell.overrideUserInterfaceStyle = .light
-        cell.contentView.overrideUserInterfaceStyle = .light
-        cell.backgroundColor = .clear
-        cell.contentView.backgroundColor = .clear
-        cell.backgroundView = nil
-        cell.selectedBackgroundView = nil
+        let isAlreadyStaticStyled = (objc_getAssociatedObject(cell, &hasAppliedStaticWhiteCardThemeKey) as? Bool) == true
         
-        cell.layer.masksToBounds = false
-        cell.layer.shadowColor = CSSTheme.blue.cgColor
-        cell.layer.shadowOffset = CGSize(width: 0, height: 5)
-        cell.layer.shadowRadius = 12
-        cell.layer.shadowOpacity = 0.08
+        if !isAlreadyStaticStyled {
+            cell.overrideUserInterfaceStyle = .light
+            cell.contentView.overrideUserInterfaceStyle = .light
+            cell.backgroundColor = .clear
+            cell.contentView.backgroundColor = .clear
+            cell.backgroundView = nil
+            cell.selectedBackgroundView = nil
+            
+            cell.layer.masksToBounds = false
+            cell.layer.shadowColor = CSSTheme.blue.cgColor
+            cell.layer.shadowOffset = CGSize(width: 0, height: 5)
+            cell.layer.shadowRadius = 12
+            cell.layer.shadowOpacity = 0.08
+        }
         
         if let appCell = cell as? InstalledAppCollectionViewCell {
             let banner = appCell.bannerView!
-            banner.overrideUserInterfaceStyle = .light
-            banner.backgroundColor = CSSTheme.white
-            banner.tintColor = CSSTheme.blue
-            banner.layer.cornerRadius = CSSTheme.cornerRadius
-            banner.layer.cornerCurve = .continuous
-            banner.layer.masksToBounds = true
-            banner.layer.borderWidth = 1.0
-            banner.layer.borderColor = CSSTheme.border.cgColor
+            if !isAlreadyStaticStyled {
+                banner.overrideUserInterfaceStyle = .light
+                banner.backgroundColor = CSSTheme.white
+                banner.tintColor = CSSTheme.blue
+                banner.layer.cornerRadius = CSSTheme.cornerRadius
+                banner.layer.cornerCurve = .continuous
+                banner.layer.masksToBounds = true
+                banner.layer.borderWidth = 1.0
+                banner.layer.borderColor = CSSTheme.border.cgColor
+                
+                applyWhiteCardAndBlackTextOnce(in: banner, preservingSubtitleLabel: banner.subtitleLabel)
+                
+                banner.titleLabel.textColor = CSSTheme.textPrimary
+                banner.titleLabel.font = UIFont.systemFont(ofSize: 15.5, weight: .bold)
+                banner.buttonLabel.textColor = CSSTheme.textSecondary
+                banner.buttonLabel.font = UIFont.systemFont(ofSize: 10.5, weight: .semibold)
+                
+                banner.iconImageView.backgroundColor = CSSTheme.light
+                banner.iconImageView.layer.cornerRadius = 13.5
+                banner.iconImageView.layer.cornerCurve = .continuous
+                banner.iconImageView.layer.masksToBounds = true
+                banner.iconImageView.layer.borderWidth = 0.8
+                banner.iconImageView.layer.borderColor = CSSTheme.border.cgColor
+                
+                objc_setAssociatedObject(cell, &hasAppliedStaticWhiteCardThemeKey, true, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+            }
             
             if let btnTitle = banner.button.title(for: .normal) {
-                banner.button.setTitle(translateDynamicAppText(btnTitle), for: .normal)
-            }
-            
-            applyWhiteCardAndBlackText(in: banner, preservingSubtitleLabel: banner.subtitleLabel)
-            stylePillButton(banner.button)
-            
-            banner.titleLabel.textColor = CSSTheme.textPrimary
-            banner.titleLabel.font = UIFont.systemFont(ofSize: 15.5, weight: .bold)
-            banner.buttonLabel.textColor = CSSTheme.textSecondary
-            banner.buttonLabel.font = UIFont.systemFont(ofSize: 10.5, weight: .semibold)
-            
-            if let bundleID = appCell.bundleIdentifier, !bundleID.isEmpty {
-                applyAppSubtitleWithBundleID(on: banner, bundleID: bundleID)
-            } else {
-                banner.subtitleLabel.textColor = CSSTheme.textSecondary
-                banner.subtitleLabel.font = UIFont.systemFont(ofSize: 12.5, weight: .medium)
-            }
-            
-            banner.iconImageView.backgroundColor = CSSTheme.light
-            banner.iconImageView.layer.cornerRadius = 13.5
-            banner.iconImageView.layer.cornerCurve = .continuous
-            banner.iconImageView.layer.masksToBounds = true
-            banner.iconImageView.layer.borderWidth = 0.8
-            banner.iconImageView.layer.borderColor = CSSTheme.border.cgColor
-            
-        } else if let updateCell = cell as? UpdateCollectionViewCell {
-            updateCell.contentView.backgroundColor = CSSTheme.white
-            updateCell.contentView.layer.cornerRadius = CSSTheme.cornerRadius
-            updateCell.contentView.layer.cornerCurve = .continuous
-            updateCell.contentView.layer.masksToBounds = true
-            updateCell.contentView.layer.borderWidth = 1.0
-            updateCell.contentView.layer.borderColor = CSSTheme.border.cgColor
-            
-            let banner = updateCell.bannerView!
-            banner.overrideUserInterfaceStyle = .light
-            banner.backgroundColor = CSSTheme.white
-            banner.tintColor = CSSTheme.blue
-            banner.layer.cornerRadius = CSSTheme.cornerRadius
-            banner.layer.cornerCurve = .continuous
-            banner.layer.masksToBounds = true
-            banner.layer.borderWidth = 0.0
-            
-            if let btnTitle = banner.button.title(for: .normal) {
-                banner.button.setTitle(translateDynamicAppText(btnTitle), for: .normal)
-            }
-            if let toggleTitle = updateCell.versionDescriptionTextView.toggleButton.title(for: .normal) {
-                updateCell.versionDescriptionTextView.toggleButton.setTitle(translateDynamicAppText(toggleTitle), for: .normal)
-            }
-            
-            applyWhiteCardAndBlackText(in: updateCell.contentView, preservingSubtitleLabel: banner.subtitleLabel)
-            stylePillButton(banner.button)
-            
-            banner.titleLabel.textColor = CSSTheme.textPrimary
-            banner.titleLabel.font = UIFont.systemFont(ofSize: 15.5, weight: .bold)
-            
-            if let bundleID = updateCell.bundleIdentifier, !bundleID.isEmpty {
-                applyAppSubtitleWithBundleID(on: banner, bundleID: bundleID)
-            } else {
-                banner.subtitleLabel.textColor = CSSTheme.textSecondary
-                banner.subtitleLabel.font = UIFont.systemFont(ofSize: 12.5, weight: .medium)
-            }
-            
-            banner.iconImageView.backgroundColor = CSSTheme.light
-            banner.iconImageView.layer.cornerRadius = 13.5
-            banner.iconImageView.layer.cornerCurve = .continuous
-            banner.iconImageView.layer.masksToBounds = true
-            banner.iconImageView.layer.borderWidth = 0.8
-            banner.iconImageView.layer.borderColor = CSSTheme.border.cgColor
-            
-            for subview in updateCell.versionDescriptionTextView.subviews {
-                if let innerTextView = subview as? UITextView {
-                    innerTextView.textColor = CSSTheme.textSecondary
-                    innerTextView.backgroundColor = .clear
+                let translated = translateDynamicAppText(btnTitle)
+                if translated != btnTitle {
+                    banner.button.setTitle(translated, for: .normal)
                 }
             }
-            updateCell.versionDescriptionTextView.toggleButton.setTitleColor(CSSTheme.blue, for: .normal)
+            stylePillButton(banner.button)
+            
+            if (appCell.bundleIdentifier ?? "").isEmpty {
+                banner.subtitleLabel.textColor = CSSTheme.textSecondary
+                banner.subtitleLabel.font = UIFont.systemFont(ofSize: 12.5, weight: .medium)
+            }
+            
+        } else if let updateCell = cell as? UpdateCollectionViewCell {
+            let banner = updateCell.bannerView!
+            if !isAlreadyStaticStyled {
+                updateCell.contentView.backgroundColor = CSSTheme.white
+                updateCell.contentView.layer.cornerRadius = CSSTheme.cornerRadius
+                updateCell.contentView.layer.cornerCurve = .continuous
+                updateCell.contentView.layer.masksToBounds = true
+                updateCell.contentView.layer.borderWidth = 1.0
+                updateCell.contentView.layer.borderColor = CSSTheme.border.cgColor
+                
+                banner.overrideUserInterfaceStyle = .light
+                banner.backgroundColor = CSSTheme.white
+                banner.tintColor = CSSTheme.blue
+                banner.layer.cornerRadius = CSSTheme.cornerRadius
+                banner.layer.cornerCurve = .continuous
+                banner.layer.masksToBounds = true
+                banner.layer.borderWidth = 0.0
+                
+                applyWhiteCardAndBlackTextOnce(in: updateCell.contentView, preservingSubtitleLabel: banner.subtitleLabel)
+                
+                banner.titleLabel.textColor = CSSTheme.textPrimary
+                banner.titleLabel.font = UIFont.systemFont(ofSize: 15.5, weight: .bold)
+                
+                banner.iconImageView.backgroundColor = CSSTheme.light
+                banner.iconImageView.layer.cornerRadius = 13.5
+                banner.iconImageView.layer.cornerCurve = .continuous
+                banner.iconImageView.layer.masksToBounds = true
+                banner.iconImageView.layer.borderWidth = 0.8
+                banner.iconImageView.layer.borderColor = CSSTheme.border.cgColor
+                
+                for subview in updateCell.versionDescriptionTextView.subviews {
+                    if let innerTextView = subview as? UITextView {
+                        innerTextView.textColor = CSSTheme.textSecondary
+                        innerTextView.backgroundColor = .clear
+                    }
+                }
+                updateCell.versionDescriptionTextView.toggleButton.setTitleColor(CSSTheme.blue, for: .normal)
+                
+                objc_setAssociatedObject(cell, &hasAppliedStaticWhiteCardThemeKey, true, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+            }
+            
+            if let btnTitle = banner.button.title(for: .normal) {
+                let translated = translateDynamicAppText(btnTitle)
+                if translated != btnTitle {
+                    banner.button.setTitle(translated, for: .normal)
+                }
+            }
+            if let toggleTitle = updateCell.versionDescriptionTextView.toggleButton.title(for: .normal) {
+                let translated = translateDynamicAppText(toggleTitle)
+                if translated != toggleTitle {
+                    updateCell.versionDescriptionTextView.toggleButton.setTitle(translated, for: .normal)
+                }
+            }
+            stylePillButton(banner.button)
+            
+            if (updateCell.bundleIdentifier ?? "").isEmpty {
+                banner.subtitleLabel.textColor = CSSTheme.textSecondary
+                banner.subtitleLabel.font = UIFont.systemFont(ofSize: 12.5, weight: .medium)
+            }
         }
     }
     
@@ -1111,45 +1175,47 @@ private extension MyAppsViewController {
         headerView.textLabel.font = UIFont.systemFont(ofSize: 16, weight: .heavy)
         
         let underlineTag = 9991
-        headerView.viewWithTag(underlineTag)?.removeFromSuperview()
-        
-        let underline = UIView()
-        underline.tag = underlineTag
-        underline.backgroundColor = CSSTheme.blue
-        underline.layer.cornerRadius = 1.5
-        underline.translatesAutoresizingMaskIntoConstraints = false
-        headerView.addSubview(underline)
-        
-        NSLayoutConstraint.activate([
-            underline.leadingAnchor.constraint(equalTo: headerView.textLabel.leadingAnchor),
-            underline.topAnchor.constraint(equalTo: headerView.textLabel.bottomAnchor, constant: 2),
-            underline.widthAnchor.constraint(equalToConstant: 38),
-            underline.heightAnchor.constraint(equalToConstant: 3)
-        ])
-        
-        let doctorHeaderTag = 9995
-        headerView.viewWithTag(doctorHeaderTag)?.removeFromSuperview()
-        
-        if showDoctorShortcut {
-            let docBtn = UIButton(type: .system)
-            docBtn.tag = doctorHeaderTag
-            docBtn.translatesAutoresizingMaskIntoConstraints = false
-            docBtn.setTitle("  🩺 Bác Sĩ  ", for: .normal)
-            docBtn.setTitleColor(CSSTheme.purple, for: .normal)
-            docBtn.titleLabel?.font = UIFont.systemFont(ofSize: 12.0, weight: .bold)
-            docBtn.backgroundColor = CSSTheme.purplePillBg
-            docBtn.layer.cornerRadius = 12
-            docBtn.layer.borderWidth = 1.0
-            docBtn.layer.borderColor = CSSTheme.purplePillBorder.cgColor
-            docBtn.addTarget(self, action: #selector(openSystemDiagnostic(_:)), for: .touchUpInside)
-            headerView.addSubview(docBtn)
+        if headerView.viewWithTag(underlineTag) == nil {
+            let underline = UIView()
+            underline.tag = underlineTag
+            underline.backgroundColor = CSSTheme.blue
+            underline.layer.cornerRadius = 1.5
+            underline.translatesAutoresizingMaskIntoConstraints = false
+            headerView.addSubview(underline)
             
             NSLayoutConstraint.activate([
-                docBtn.trailingAnchor.constraint(equalTo: headerView.button.leadingAnchor, constant: -6),
-                docBtn.centerYAnchor.constraint(equalTo: headerView.button.centerYAnchor),
-                docBtn.heightAnchor.constraint(equalTo: headerView.button.heightAnchor),
-                docBtn.leadingAnchor.constraint(greaterThanOrEqualTo: headerView.textLabel.trailingAnchor, constant: 8)
+                underline.leadingAnchor.constraint(equalTo: headerView.textLabel.leadingAnchor),
+                underline.topAnchor.constraint(equalTo: headerView.textLabel.bottomAnchor, constant: 2),
+                underline.widthAnchor.constraint(equalToConstant: 38),
+                underline.heightAnchor.constraint(equalToConstant: 3)
             ])
+        }
+        
+        let doctorHeaderTag = 9995
+        if showDoctorShortcut {
+            if headerView.viewWithTag(doctorHeaderTag) == nil {
+                let docBtn = UIButton(type: .system)
+                docBtn.tag = doctorHeaderTag
+                docBtn.translatesAutoresizingMaskIntoConstraints = false
+                docBtn.setTitle("  🩺 Bác Sĩ  ", for: .normal)
+                docBtn.setTitleColor(CSSTheme.purple, for: .normal)
+                docBtn.titleLabel?.font = UIFont.systemFont(ofSize: 12.0, weight: .bold)
+                docBtn.backgroundColor = CSSTheme.purplePillBg
+                docBtn.layer.cornerRadius = 12
+                docBtn.layer.borderWidth = 1.0
+                docBtn.layer.borderColor = CSSTheme.purplePillBorder.cgColor
+                docBtn.addTarget(self, action: #selector(openSystemDiagnostic(_:)), for: .touchUpInside)
+                headerView.addSubview(docBtn)
+                
+                NSLayoutConstraint.activate([
+                    docBtn.trailingAnchor.constraint(equalTo: headerView.button.leadingAnchor, constant: -6),
+                    docBtn.centerYAnchor.constraint(equalTo: headerView.button.centerYAnchor),
+                    docBtn.heightAnchor.constraint(equalTo: headerView.button.heightAnchor),
+                    docBtn.leadingAnchor.constraint(greaterThanOrEqualTo: headerView.textLabel.trailingAnchor, constant: 8)
+                ])
+            }
+        } else {
+            headerView.viewWithTag(doctorHeaderTag)?.removeFromSuperview()
         }
     }
     
@@ -1164,31 +1230,31 @@ private extension MyAppsViewController {
         btn.isHidden = false
         btn.tintColor = CSSTheme.blue
         
-        let vietnameseTitle = "Xem danh sách App ID"
-        if #available(iOS 15.0, *), var config = btn.configuration {
-            var attrTitle = AttributedString(vietnameseTitle)
-            attrTitle.font = UIFont.systemFont(ofSize: 11.5, weight: .bold)
-            attrTitle.foregroundColor = CSSTheme.blue
-            config.attributedTitle = attrTitle
-            config.contentInsets = NSDirectionalEdgeInsets(top: 4, leading: 12, bottom: 4, trailing: 12)
-            config.background.backgroundColor = CSSTheme.white.withAlphaComponent(0.9)
-            config.background.strokeColor = CSSTheme.pillBorder
-            config.background.strokeWidth = 1.0
-            config.background.cornerRadius = 13
-            btn.configuration = config
-        } else {
-            btn.setTitle(vietnameseTitle, for: .normal)
-            btn.setTitleColor(CSSTheme.blue, for: .normal)
-            btn.titleLabel?.font = UIFont.systemFont(ofSize: 11.5, weight: .bold)
-            btn.contentEdgeInsets = UIEdgeInsets(top: 4, left: 12, bottom: 4, right: 12)
-            btn.backgroundColor = CSSTheme.white.withAlphaComponent(0.9)
-            btn.layer.cornerRadius = 13
-            btn.layer.borderWidth = 1.0
-            btn.layer.borderColor = CSSTheme.pillBorder.cgColor
-        }
-        
         let compactTag = 9992
         if btn.viewWithTag(compactTag) == nil {
+            let vietnameseTitle = "Xem danh sách App ID"
+            if #available(iOS 15.0, *), var config = btn.configuration {
+                var attrTitle = AttributedString(vietnameseTitle)
+                attrTitle.font = UIFont.systemFont(ofSize: 11.5, weight: .bold)
+                attrTitle.foregroundColor = CSSTheme.blue
+                config.attributedTitle = attrTitle
+                config.contentInsets = NSDirectionalEdgeInsets(top: 4, leading: 12, bottom: 4, trailing: 12)
+                config.background.backgroundColor = CSSTheme.white.withAlphaComponent(0.9)
+                config.background.strokeColor = CSSTheme.pillBorder
+                config.background.strokeWidth = 1.0
+                config.background.cornerRadius = 13
+                btn.configuration = config
+            } else {
+                btn.setTitle(vietnameseTitle, for: .normal)
+                btn.setTitleColor(CSSTheme.blue, for: .normal)
+                btn.titleLabel?.font = UIFont.systemFont(ofSize: 11.5, weight: .bold)
+                btn.contentEdgeInsets = UIEdgeInsets(top: 4, left: 12, bottom: 4, right: 12)
+                btn.backgroundColor = CSSTheme.white.withAlphaComponent(0.9)
+                btn.layer.cornerRadius = 13
+                btn.layer.borderWidth = 1.0
+                btn.layer.borderColor = CSSTheme.pillBorder.cgColor
+            }
+            
             let marker = UIView(frame: .zero)
             marker.tag = compactTag
             marker.isHidden = true
@@ -1293,6 +1359,7 @@ private extension MyAppsViewController
             let versionDate = Date().relativeDateString(since: latestSupportedVersion.date)
             cell.bannerView.accessibilityLabel = String(format: "Bản cập nhật %@ %@. Phát hành vào %@.", appName, latestSupportedVersion.localizedVersion, versionDate)
             
+            cell.bannerView.button.removeTarget(self, action: nil, for: .primaryActionTriggered)
             cell.bannerView.button.addTarget(self, action: #selector(MyAppsViewController.updateApp(_:)), for: .primaryActionTriggered)
             cell.bannerView.button.accessibilityLabel = String(format: "Cập nhật %@", installedApp.name)
             
@@ -1305,22 +1372,19 @@ private extension MyAppsViewController
                 cell.mode = .collapsed
             }
             
+            cell.versionDescriptionTextView.toggleButton.removeTarget(self, action: nil, for: .primaryActionTriggered)
             cell.versionDescriptionTextView.toggleButton.addTarget(self, action: #selector(MyAppsViewController.toggleUpdateCellMode(_:)), for: .primaryActionTriggered)
 
             self.styleAppCardCell(cell)
-            cell.setNeedsLayout()
-            cell.layoutIfNeeded()
         }
         dataSource.prefetchHandler = { (installedApp, indexPath) in
             guard let iconURL = installedApp.storeApp?.iconURL else { return nil }
             return try await ImagePipeline.shared.image(for: iconURL)
         }
-        dataSource.prefetchCompletionHandler = { [weak self] (cell, image, indexPath, error) in
+        dataSource.prefetchCompletionHandler = { (cell, image, indexPath, error) in
             let cell = cell as! UpdateCollectionViewCell
             cell.bannerView.iconImageView.isIndicatingActivity = false
             cell.bannerView.iconImageView.image = image
-            
-            self?.styleAppCardCell(cell)
             
             if let error = error
             {
@@ -1405,9 +1469,6 @@ private extension MyAppsViewController
                 cell.bannerView.button.alpha = 1.0
             }
             
-            self.styleAppCardCell(cell)
-            cell.layoutIfNeeded()
-            
             if let progress = AppManager.shared.refreshProgress(for: installedApp), progress.fractionCompleted < 1.0
             {
                 cell.bannerView.button.progress = progress
@@ -1417,17 +1478,15 @@ private extension MyAppsViewController
                 cell.bannerView.button.progress = nil
             }
             
-            self.stylePillButton(cell.bannerView.button)
+            self.styleAppCardCell(cell)
         }
         dataSource.prefetchHandler = { (item, indexPath) in
             return try await item.loadIcon()
         }
-        dataSource.prefetchCompletionHandler = { [weak self] (cell, image, indexPath, error) in
+        dataSource.prefetchCompletionHandler = { (cell, image, indexPath, error) in
             let cell = cell as! InstalledAppCollectionViewCell
             cell.bannerView.iconImageView.image = image
             cell.bannerView.iconImageView.isIndicatingActivity = false
-            
-            self?.styleAppCardCell(cell)
         }
         
         return dataSource
@@ -1489,11 +1548,6 @@ private extension MyAppsViewController
                 cell.bannerView.button.alpha = 1.0
             }
             
-            self.styleAppCardCell(cell)
-            cell.layoutIfNeeded()
-            
-            cell.bannerView.button.progress = nil
-            
             if let progress = AppManager.shared.refreshProgress(for: installedApp), progress.fractionCompleted < 1.0
             {
                 cell.bannerView.button.progress = progress
@@ -1503,17 +1557,15 @@ private extension MyAppsViewController
                 cell.bannerView.button.progress = nil
             }
             
-            self.stylePillButton(cell.bannerView.button)
+            self.styleAppCardCell(cell)
         }
         dataSource.prefetchHandler = { (item, indexPath) in
             return try await item.loadIcon()
         }
-        dataSource.prefetchCompletionHandler = { [weak self] (cell, image, indexPath, error) in
+        dataSource.prefetchCompletionHandler = { (cell, image, indexPath, error) in
             let cell = cell as! InstalledAppCollectionViewCell
             cell.bannerView.iconImageView.image = image
             cell.bannerView.iconImageView.isIndicatingActivity = false
-            
-            self?.styleAppCardCell(cell)
         }
         
         return dataSource
@@ -1590,6 +1642,7 @@ private extension MyAppsViewController
                     {
                         self.activeTeam = try? await AuthManager.shared.getAuthenticatedTeam()
                     }
+                    self.refreshCachedTeamIdentifiers()
                     self.collectionView.collectionViewLayout.invalidateLayout()
                     self.collectionView.reloadData()
                 }
@@ -1607,6 +1660,7 @@ private extension MyAppsViewController
     @objc private func appIDsViewControllerDidDismiss(_ notification: Notification)
     {
         DispatchQueue.main.async {
+            self.refreshCachedTeamIdentifiers()
             self.collectionView.collectionViewLayout.invalidateLayout()
             self.collectionView.reloadData()
             self.fetchAppIDs(force: true)
@@ -1967,7 +2021,6 @@ private extension MyAppsViewController
         self.dataSource.cellConfigurationHandler(cell, installedApp, indexPath)
         
         cell.bannerView.iconImageView.isIndicatingActivity = false
-        self.styleAppCardCell(cell)
     }
     
     func reconfigureVisibleCells()
@@ -2796,11 +2849,6 @@ private extension MyAppsViewController
 
 extension MyAppsViewController
 {
-    override func collectionView(_ collectionView: UICollectionView, willDisplay cell: UICollectionViewCell, forItemAt indexPath: IndexPath)
-    {
-        self.styleAppCardCell(cell)
-    }
-    
     override func collectionView(_ collectionView: UICollectionView, viewForSupplementaryElementOfKind kind: String, at indexPath: IndexPath) -> UICollectionReusableView
     {
         let section = Section(rawValue: indexPath.section)!
@@ -2819,6 +2867,7 @@ extension MyAppsViewController
                 headerView.button.setTitle("▾", for: .normal)
                 headerView.button.titleLabel?.font = UIFont.boldSystemFont(ofSize: 28)
                 headerView.button.setTitleColor(CSSTheme.blue, for: .normal)
+                headerView.button.removeTarget(self, action: nil, for: .primaryActionTriggered)
                 headerView.button.addTarget(self, action: #selector(MyAppsViewController.toggleAppUpdates), for: .primaryActionTriggered)
                 
                 if self.isUpdateSectionCollapsed
@@ -2862,6 +2911,7 @@ extension MyAppsViewController
                 headerView.button.layer.cornerRadius = 12
                 headerView.button.layer.borderWidth = 1.0
                 headerView.button.layer.borderColor = CSSTheme.pillBorder.cgColor
+                headerView.button.removeTarget(self, action: nil, for: .primaryActionTriggered)
                 headerView.button.addTarget(self, action: #selector(MyAppsViewController.refreshAllApps(_:)), for: .primaryActionTriggered)
                 
                 self.styleSectionHeader(headerView, showDoctorShortcut: true)
@@ -2898,6 +2948,7 @@ extension MyAppsViewController
                 headerView.button.tintColor = CSSTheme.purple
                 headerView.button.backgroundColor = .clear
                 headerView.button.layer.borderWidth = 0
+                headerView.button.removeTarget(self, action: nil, for: .primaryActionTriggered)
                 headerView.button.addTarget(self, action: #selector(MyAppsViewController.presentInactiveAppsAlert), for: .primaryActionTriggered)
                 
                 headerView.isHidden = (self.inactiveAppsDataSource.itemCount == 0)
@@ -3357,7 +3408,7 @@ extension MyAppsViewController: UICollectionViewDelegateFlowLayout
         
         func appIDsFooterSize() -> CGSize
         {
-            guard self.activeTeam != nil || self.resolveCurrentManagedTeam() != nil else { return .zero }
+            guard self.activeTeam != nil || !self.cachedTeamIdentifiers.isEmpty else { return .zero }
             return CGSize(width: collectionView.bounds.width, height: 48.0)
         }
         

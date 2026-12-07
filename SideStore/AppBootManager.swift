@@ -94,6 +94,8 @@ public final class AppBootManager {
     }
     
     public nonisolated func performBootSequence() async {
+        PairingFileManager.shared.migratePairingFilesIfNeeded()
+        
         guard let pf = PairingFileManager.shared.fetchPairingFile() else {
             #if !targetEnvironment(simulator)
             self.needsPairingPrompt = true

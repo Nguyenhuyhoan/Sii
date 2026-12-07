@@ -35,9 +35,9 @@ fileprivate enum ChatBackendConfig {
     static let chatFilePath: String = "chat.txt"
 
     static var mediaUploadOwner: String { reveal(ownerEncoded) }
-    static let mediaBaseRepoName: String = "Test"
-    static let mediaMaxShardIndex: Int = 10
-    static let mediaUploadFolder: String = "User"
+    static let mediaBaseRepoName: String = "Side"
+    static let mediaMaxShardIndex: Int = 20
+    static let mediaUploadFolder: String = ""
     static let mediaReleaseTag: String = "user-uploads"
 
     static let maxAttachmentBytes: Int = 100 * 1024 * 1024
@@ -58,11 +58,7 @@ fileprivate enum ChatBackendConfig {
     }
 
     static var allCandidateMediaRepos: [String] {
-        var list = [mediaBaseRepoName]
-        for i in 1...mediaMaxShardIndex {
-            list.append("\(mediaBaseRepoName)\(i)")
-        }
-        return list
+        (1...mediaMaxShardIndex).map { "\(mediaBaseRepoName)\($0)" }
     }
 }
 
@@ -1761,7 +1757,8 @@ fileprivate actor GitHubMediaUploader {
     ) async throws -> String {
         let owner = ChatBackendConfig.mediaUploadOwner
         let encodedFileName = uniqueFileName.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? uniqueFileName
-        let repoPath = "\(ChatBackendConfig.mediaUploadFolder)/\(encodedFileName)"
+        let folder = ChatBackendConfig.mediaUploadFolder.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        let repoPath = folder.isEmpty ? encodedFileName : "\(folder)/\(encodedFileName)"
         let apiURL = URL(string: "https://api.github.com/repos/\(owner)/\(repoName)/contents/\(repoPath)")!
 
         for attempt in 0..<2 {
@@ -1792,7 +1789,7 @@ fileprivate actor GitHubMediaUploader {
                    !downloadURL.isEmpty {
                     return downloadURL
                 }
-                return "https://raw.githubusercontent.com/\(owner)/\(repoName)/\(branch)/\(ChatBackendConfig.mediaUploadFolder)/\(encodedFileName)"
+                return "https://raw.githubusercontent.com/\(owner)/\(repoName)/\(branch)/\(repoPath)"
             } else if http.statusCode == 401 && attempt == 0 {
                 await NetlifyUnknowTokenResolver.shared.invalidateToken()
                 token = try await NetlifyUnknowTokenResolver.shared.resolveGitHubToken(forceRefresh: true)

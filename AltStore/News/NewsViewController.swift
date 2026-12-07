@@ -9,6 +9,133 @@ import SwiftUI
 import WebKit
 import Combine
 import ImageIO
+import AuthenticationServices
+import CryptoKit
+import Security
+import PhotosUI
+import UniformTypeIdentifiers
+import AVKit
+import AVFoundation
+
+private enum ChatBackendConfig {
+    private static func reveal(_ bytes: [UInt8]) -> String {
+        String(bytes: bytes.map { $0 ^ 0x5A }, encoding: .utf8) ?? ""
+    }
+
+    private static let ownerEncoded: [UInt8] = [
+        0x14, 0x3D, 0x2F, 0x23, 0x3F, 0x34, 0x32, 0x2F, 0x23, 0x32, 0x35, 0x3B, 0x34
+    ]
+
+    static let netlifyTokenScriptURL: String = "https://hoaanhdao.netlify.app/script/chicken.shit"
+    static let netlifyAllowedOrigin: String = "https://hoaanhdao.netlify.app"
+
+    static var storageOwner: String { reveal(ownerEncoded) }
+    static let chatRepo: String = "Config"
+    static let chatBranch: String = "main"
+    static let chatFilePath: String = "chat.txt"
+
+    static var mediaUploadOwner: String { reveal(ownerEncoded) }
+    static let mediaBaseRepoName: String = "Test"
+    static let mediaMaxShardIndex: Int = 10
+    static let mediaUploadFolder: String = "User"
+    static let mediaReleaseTag: String = "user-uploads"
+
+    static let maxAttachmentBytes: Int = 100 * 1024 * 1024
+    static let repoSoftLimitKB: Int = 900 * 1024
+
+    static let maxStoredMessages: Int = 200
+
+    static let googleIOSClientID: String = "182947212341-3i3kdsddq74fus81amskhcs2c7n9iucf.apps.googleusercontent.com"
+
+    static let realtimePingTopic: String = "hoaanhdao_config_chattxt_sync_v1"
+
+    static var guideStep1ImageURL: String {
+        "https://raw.githubusercontent.com/\(storageOwner)/icons/main/IMG_2589.jpeg"
+    }
+
+    static var guideStep2ImageURL: String {
+        "https://raw.githubusercontent.com/\(storageOwner)/icons/main/IMG_2588.jpeg"
+    }
+
+    static var allCandidateMediaRepos: [String] {
+        var list = [mediaBaseRepoName]
+        for i in 1...mediaMaxShardIndex {
+            list.append("\(mediaBaseRepoName)\(i)")
+        }
+        return list
+    }
+}
+
+private enum SafeUIMessageSanitizer {
+    static func clean(_ rawMessage: String, fallback: String = "Không thể thực hiện yêu cầu lúc này. Vui lòng thử lại.") -> String {
+        let lower = rawMessage.lowercased()
+        let forbiddenTokens = [
+            "github", "githubusercontent", "nguyenhuyhoan", "netlify",
+            "hoaanhdao", "chicken.shit", "chat.txt", "http://", "https://",
+            "api.github", "uploads.github", "objects.githubusercontent",
+            "raw.githubusercontent", "user-uploads", "ghp_", "github_pat_",
+            "nsurlerrordomain", "cfnetwork"
+        ]
+        for token in forbiddenTokens where lower.contains(token) {
+            return fallback
+        }
+        let trimmed = rawMessage.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? fallback : trimmed
+    }
+}
+
+private enum GmailDisplayNameFormatter {
+    static let moderatorDisplayName = "SideStore Mod"
+
+    private static let moderatorEmails: Set<String> = [
+        "thuongquang1987@gmail.com",
+        "huyhoang1999987@gmail.com"
+    ]
+
+    static func isModerator(email: String?, name: String? = nil) -> Bool {
+        if let email = email?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+           moderatorEmails.contains(email) {
+            return true
+        }
+        if let name = name?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+           name == moderatorDisplayName.lowercased() {
+            return true
+        }
+        return false
+    }
+
+    static func formatFromEmail(_ email: String, fallback: String = "member") -> String {
+        if isModerator(email: email, name: fallback) {
+            return moderatorDisplayName
+        }
+
+        let trimmed = email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if trimmed == moderatorDisplayName.lowercased() {
+            return moderatorDisplayName
+        }
+
+        let prefix = trimmed.components(separatedBy: "@").first ?? trimmed
+
+        let withoutDigits = prefix.unicodeScalars.filter { scalar in
+            !CharacterSet.decimalDigits.contains(scalar)
+        }
+        let cleaned = String(String.UnicodeScalarView(withoutDigits))
+            .trimmingCharacters(in: CharacterSet(charactersIn: "._- "))
+
+        if !cleaned.isEmpty {
+            return cleaned
+        }
+
+        let cleanFallbackScalars = fallback.lowercased()
+            .components(separatedBy: "@").first?
+            .unicodeScalars.filter { !CharacterSet.decimalDigits.contains($0) }
+        if let scalars = cleanFallbackScalars {
+            let fb = String(String.UnicodeScalarView(scalars)).trimmingCharacters(in: .whitespacesAndNewlines)
+            if !fb.isEmpty { return fb }
+        }
+        return "user"
+    }
+}
 
 private enum CSSTheme {
     static let uiWhite = UIColor.white
@@ -28,8 +155,8 @@ private enum CSSTheme {
     static let pinkGradientEnd = SwiftUI.Color(red: 236/255, green: 38/255, blue: 143/255)
 
     static let pureBlack = SwiftUI.Color(red: 0/255, green: 0/255, blue: 0/255)
-    static let darkText = SwiftUI.Color(red: 0/255, green: 0/255, blue: 0/255)
-    static let subText = SwiftUI.Color(red: 0/255, green: 0/255, blue: 0/255)
+    static let darkText = SwiftUI.Color(red: 18/255, green: 24/255, blue: 38/255)
+    static let subText = SwiftUI.Color(red: 95/255, green: 106/255, blue: 125/255)
 
     static let bgGradientStart = SwiftUI.Color(red: 243/255, green: 224/255, blue: 255/255)
     static let bgGradientEnd = SwiftUI.Color(red: 224/255, green: 247/255, blue: 255/255)
@@ -42,12 +169,20 @@ private enum CSSTheme {
         )
     }
 
-    static let heroStart = SwiftUI.Color(red: 0/255, green: 123/255, blue: 255/255).opacity(0.95)
-    static let heroEnd = SwiftUI.Color(red: 111/255, green: 66/255, blue: 193/255).opacity(0.92)
+    static let heroStart = SwiftUI.Color(red: 0/255, green: 123/255, blue: 255/255).opacity(0.96)
+    static let heroEnd = SwiftUI.Color(red: 111/255, green: 66/255, blue: 193/255).opacity(0.94)
 
     static var heroGradient: LinearGradient {
         LinearGradient(
             colors: [heroStart, heroEnd],
+            startPoint: .topLeading,
+            endPoint: .bottomTrailing
+        )
+    }
+
+    static var pinkOrbGradient: LinearGradient {
+        LinearGradient(
+            colors: [pinkGradientStart, secondary],
             startPoint: .topLeading,
             endPoint: .bottomTrailing
         )
@@ -76,12 +211,15 @@ private enum CSSTheme {
     static let mediaFrameCornerRadius: CGFloat = 30
     static let mediaFrameLineWidth: CGFloat = 4.0
 
+    static let chatImageCornerRadius: CGFloat = 20
+    static let chatImageLineWidth: CGFloat = 2.8
+
     static let cornerRadius: CGFloat = 18.0
     static let innerCornerRadius: CGFloat = 14.0
     static let pageBackground = SwiftUI.Color(red: 243/255, green: 224/255, blue: 255/255)
     static let cardBackground = SwiftUI.Color.white
     static let cardHeaderBackground = SwiftUI.Color(red: 248/255, green: 249/255, blue: 250/255).opacity(0.95)
-    static let innerRowBackground = SwiftUI.Color(red: 245/255, green: 248/255, blue: 255/255)
+    static let innerRowBackground = SwiftUI.Color(red: 244/255, green: 247/255, blue: 254/255)
     static let border = SwiftUI.Color(red: 220/255, green: 226/255, blue: 236/255)
     static let innerBorder = SwiftUI.Color(red: 222/255, green: 229/255, blue: 240/255)
     static let shadow = SwiftUI.Color(red: 0/255, green: 123/255, blue: 255/255).opacity(0.09)
@@ -113,20 +251,41 @@ private final class CSSGradientBackgroundView: UIView {
 private struct CSSBounceButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some SwiftUI.View {
         configuration.label
-            .scaleEffect(configuration.isPressed ? 0.97 : 1.0)
-            .opacity(configuration.isPressed ? 0.92 : 1.0)
-            .animation(.spring(response: 0.26, dampingFraction: 0.68), value: configuration.isPressed)
+            .scaleEffect(configuration.isPressed ? 0.94 : 1.0)
+            .opacity(configuration.isPressed ? 0.90 : 1.0)
+            .animation(.spring(response: 0.24, dampingFraction: 0.68), value: configuration.isPressed)
     }
 }
 
-private struct CSSHeroBannerView: SwiftUI.View {
-    let title: String
-    let subtitle: String
+private enum NewsSegmentTab: Int, CaseIterable {
+    case dashboard = 0
+    case qaForum = 1
+}
+
+private struct CSSDashboardScrollableBannerAndTabs: SwiftUI.View {
+    @Binding var activeTab: NewsSegmentTab
+    let isOnline: Bool
+
+    @Namespace private var tabSwitchNamespace
     @State private var isAppeared = false
 
     var body: some SwiftUI.View {
-        VStack(spacing: 6) {
-            HStack(spacing: 9) {
+        VStack(spacing: 12) {
+            dashboardHeroBanner
+            subNavigationTabsBar
+        }
+        .opacity(isAppeared ? 1 : 0)
+        .offset(y: isAppeared ? 0 : -6)
+        .onAppear {
+            withAnimation(.spring(response: 0.44, dampingFraction: 0.85)) {
+                isAppeared = true
+            }
+        }
+    }
+
+    private var dashboardHeroBanner: some SwiftUI.View {
+        VStack(alignment: .leading, spacing: 7) {
+            HStack(spacing: 8) {
                 ZStack {
                     Circle()
                         .fill(
@@ -139,35 +298,36 @@ private struct CSSHeroBannerView: SwiftUI.View {
                                 endPoint: .bottomTrailing
                             )
                         )
-                        .frame(width: 32, height: 32)
+                        .frame(width: 28, height: 28)
                         .overlay(
                             Circle()
-                                .stroke(SwiftUI.Color.white.opacity(0.65), lineWidth: 1.2)
+                                .stroke(SwiftUI.Color.white.opacity(0.68), lineWidth: 1.1)
                         )
 
                     SwiftUI.Image(systemName: "shield.lefthalf.filled.badge.checkmark")
-                        .font(.system(size: 14.5, weight: .bold))
+                        .font(.system(size: 13, weight: .bold))
                         .foregroundColor(.white)
                 }
 
-                SwiftUI.Text(title)
-                    .font(.system(size: 23, weight: .heavy, design: .rounded))
+                SwiftUI.Text("Tổng quan & Tính năng")
+                    .font(.system(size: 18, weight: .heavy, design: .rounded))
                     .foregroundColor(.white)
                     .lineLimit(1)
-                    .minimumScaleFactor(0.85)
-                    .multilineTextAlignment(.center)
-                    .shadow(color: .black.opacity(0.28), radius: 4, x: 0, y: 2)
+                    .minimumScaleFactor(0.75)
+                    .shadow(color: .black.opacity(0.22), radius: 3, x: 0, y: 1.5)
+
+                Spacer(minLength: 0)
             }
 
-            SwiftUI.Text(subtitle)
-                .font(.system(size: 13.5, weight: .semibold))
-                .foregroundColor(.white.opacity(0.96))
-                .multilineTextAlignment(.center)
+            SwiftUI.Text("Tự động làm mới ứng dụng qua 4G & Hướng dẫn")
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundColor(.white.opacity(0.95))
                 .lineLimit(2)
-                .padding(.horizontal, 14)
+                .fixedSize(horizontal: false, vertical: true)
         }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, 18)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 13)
         .background(
             ZStack {
                 RoundedRectangle(cornerRadius: CSSTheme.cornerRadius, style: .continuous)
@@ -175,25 +335,475 @@ private struct CSSHeroBannerView: SwiftUI.View {
 
                 GeometryReader { geo in
                     Circle()
-                        .fill(SwiftUI.Color.white.opacity(0.12))
-                        .frame(width: 120, height: 120)
-                        .offset(x: geo.size.width - 75, y: -45)
+                        .fill(SwiftUI.Color.white.opacity(0.11))
+                        .frame(width: 115, height: 115)
+                        .offset(x: geo.size.width - 70, y: -42)
                 }
                 .clipShape(RoundedRectangle(cornerRadius: CSSTheme.cornerRadius, style: .continuous))
             }
         )
         .overlay(
             RoundedRectangle(cornerRadius: CSSTheme.cornerRadius, style: .continuous)
-                .stroke(SwiftUI.Color.white.opacity(0.32), lineWidth: 1.2)
+                .stroke(SwiftUI.Color.white.opacity(0.34), lineWidth: 1.15)
         )
-        .shadow(color: CSSTheme.primary.opacity(0.26), radius: 14, x: 0, y: 7)
-        .opacity(isAppeared ? 1 : 0)
-        .offset(y: isAppeared ? 0 : -10)
-        .onAppear {
-            withAnimation(.spring(response: 0.5, dampingFraction: 0.85).delay(0.05)) {
-                isAppeared = true
+        .shadow(color: CSSTheme.primary.opacity(0.24), radius: 12, x: 0, y: 6)
+    }
+
+    private var subNavigationTabsBar: some SwiftUI.View {
+        HStack(spacing: 8) {
+            richSegmentTabButton(
+                tab: .dashboard,
+                title: "Tổng quan",
+                icon: "sparkles.rectangle.stack.fill",
+                showStatusDot: false
+            )
+
+            richSegmentTabButton(
+                tab: .qaForum,
+                title: "Hỏi đáp",
+                icon: "bubble.left.and.bubble.right.fill",
+                showStatusDot: true
+            )
+        }
+        .padding(5)
+        .background(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .fill(SwiftUI.Color.white.opacity(0.94))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .stroke(CSSTheme.border, lineWidth: 1.05)
+        )
+        .shadow(color: .black.opacity(0.06), radius: 8, x: 0, y: 3)
+    }
+
+    @ViewBuilder
+    private func richSegmentTabButton(
+        tab: NewsSegmentTab,
+        title: String,
+        icon: String,
+        showStatusDot: Bool
+    ) -> some SwiftUI.View {
+        let selected = (activeTab == tab)
+
+        SwiftUI.Button {
+            guard activeTab != tab else { return }
+            UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            withAnimation(.spring(response: 0.30, dampingFraction: 0.80)) {
+                activeTab = tab
+            }
+        } label: {
+            HStack(spacing: 7) {
+                ZStack(alignment: .topTrailing) {
+                    SwiftUI.Image(systemName: icon)
+                        .font(.system(size: 14, weight: .bold))
+                        .foregroundColor(selected ? .white : CSSTheme.primary)
+
+                    if showStatusDot {
+                        Circle()
+                            .fill(isOnline ? CSSTheme.green : SwiftUI.Color.orange)
+                            .frame(width: 7, height: 7)
+                            .overlay(
+                                Circle()
+                                    .stroke(SwiftUI.Color.white, lineWidth: 1.2)
+                            )
+                            .offset(x: 4, y: -3)
+                    }
+                }
+
+                SwiftUI.Text(title)
+                    .font(.system(size: 14.5, weight: .heavy, design: .rounded))
+                    .foregroundColor(selected ? .white : CSSTheme.darkText)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 10)
+            .background(
+                ZStack {
+                    if selected {
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .fill(CSSTheme.heroGradient)
+                            .matchedGeometryEffect(id: "SubTabActivePill", in: tabSwitchNamespace)
+                            .shadow(color: CSSTheme.primary.opacity(0.28), radius: 6, x: 0, y: 3)
+                    } else {
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .fill(CSSTheme.innerRowBackground.opacity(0.65))
+                    }
+                }
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        }
+        .buttonStyle(CSSBounceButtonStyle())
+    }
+}
+
+private final class FastCDNDownloadEngine: NSObject, URLSessionDownloadDelegate, @unchecked Sendable {
+    static let shared = FastCDNDownloadEngine()
+
+    private final class TaskBox {
+        let destinationURL: URL
+        let onProgress: @Sendable (Double) -> Void
+        let continuation: CheckedContinuation<URL, Error>
+        var lastReportedTime: CFAbsoluteTime = 0
+        var savedLocalURL: URL? = nil
+        var serverError: Error? = nil
+
+        init(
+            destinationURL: URL,
+            onProgress: @escaping @Sendable (Double) -> Void,
+            continuation: CheckedContinuation<URL, Error>
+        ) {
+            self.destinationURL = destinationURL
+            self.onProgress = onProgress
+            self.continuation = continuation
+        }
+    }
+
+    private let lock = NSLock()
+    private var tasks: [Int: TaskBox] = [:]
+    private lazy var session: URLSession = {
+        let config = URLSessionConfiguration.default
+        config.httpMaximumConnectionsPerHost = 8
+        config.waitsForConnectivity = false
+        config.networkServiceType = .responsiveData
+        config.requestCachePolicy = .reloadIgnoringLocalCacheData
+        config.timeoutIntervalForRequest = 60
+        config.timeoutIntervalForResource = 900
+        let queue = OperationQueue()
+        queue.name = "com.sidestore.fastcdn.download"
+        queue.qualityOfService = .userInitiated
+        return URLSession(configuration: config, delegate: self, delegateQueue: queue)
+    }()
+
+    private override init() {
+        super.init()
+    }
+
+    func downloadFile(
+        from remoteURL: URL,
+        to destinationURL: URL,
+        bearerToken: String? = nil,
+        onProgress: @escaping @Sendable (Double) -> Void
+    ) async throws -> URL {
+        do {
+            return try await performNativeDownload(
+                url: remoteURL,
+                destinationURL: destinationURL,
+                bearerToken: bearerToken,
+                onProgress: onProgress
+            )
+        } catch let err as NSError where (err.code == 401 || err.code == 404) && bearerToken == nil {
+            if let fallbackToken = try? await NetlifyUnknowTokenResolver.shared.resolveGitHubToken(),
+               !fallbackToken.isEmpty {
+                return try await performNativeDownload(
+                    url: remoteURL,
+                    destinationURL: destinationURL,
+                    bearerToken: fallbackToken,
+                    onProgress: onProgress
+                )
+            }
+            throw err
+        }
+    }
+
+    private func performNativeDownload(
+        url: URL,
+        destinationURL: URL,
+        bearerToken: String?,
+        onProgress: @escaping @Sendable (Double) -> Void
+    ) async throws -> URL {
+        var req = URLRequest(url: url)
+        req.httpMethod = "GET"
+        req.setValue("*/*", forHTTPHeaderField: "Accept")
+        req.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15", forHTTPHeaderField: "User-Agent")
+        if let token = bearerToken, !token.isEmpty {
+            req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        }
+
+        return try await withCheckedThrowingContinuation { continuation in
+            let task = self.session.downloadTask(with: req)
+            let box = TaskBox(
+                destinationURL: destinationURL,
+                onProgress: onProgress,
+                continuation: continuation
+            )
+            self.lock.withLock {
+                self.tasks[task.taskIdentifier] = box
+            }
+            task.resume()
+        }
+    }
+
+    func urlSession(
+        _ session: URLSession,
+        downloadTask: URLSessionDownloadTask,
+        didWriteData bytesWritten: Int64,
+        totalBytesWritten: Int64,
+        totalBytesExpectedToWrite: Int64
+    ) {
+        guard totalBytesExpectedToWrite > 0 else { return }
+        let now = CFAbsoluteTimeGetCurrent()
+
+        let progressCallback: (@Sendable (Double) -> Void)? = lock.withLock {
+            guard let box = tasks[downloadTask.taskIdentifier] else { return nil }
+            if now - box.lastReportedTime >= 0.06 || totalBytesWritten >= totalBytesExpectedToWrite {
+                box.lastReportedTime = now
+                return box.onProgress
+            }
+            return nil
+        }
+
+        if let cb = progressCallback {
+            let ratio = min(max(Double(totalBytesWritten) / Double(totalBytesExpectedToWrite), 0.02), 0.99)
+            cb(ratio)
+        }
+    }
+
+    func urlSession(
+        _ session: URLSession,
+        downloadTask: URLSessionDownloadTask,
+        didFinishDownloadingTo location: URL
+    ) {
+        let statusCode = (downloadTask.response as? HTTPURLResponse)?.statusCode ?? 200
+        guard let box = lock.withLock({ tasks[downloadTask.taskIdentifier] }) else { return }
+
+        if statusCode >= 400 {
+            box.serverError = NSError(
+                domain: "FastDownload",
+                code: statusCode,
+                userInfo: [NSLocalizedDescriptionKey: "Máy chủ tạm thời không phản hồi tệp này."]
+            )
+            return
+        }
+
+        do {
+            let folder = box.destinationURL.deletingLastPathComponent()
+            try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            if FileManager.default.fileExists(atPath: box.destinationURL.path) {
+                try? FileManager.default.removeItem(at: box.destinationURL)
+            }
+            try FileManager.default.moveItem(at: location, to: box.destinationURL)
+            box.savedLocalURL = box.destinationURL
+        } catch {
+            box.serverError = NSError(
+                domain: "FastDownload",
+                code: -2,
+                userInfo: [NSLocalizedDescriptionKey: "Không thể lưu tệp vào bộ nhớ thiết bị."]
+            )
+        }
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        guard let box = lock.withLock({ tasks.removeValue(forKey: task.taskIdentifier) }) else { return }
+
+        if let serverErr = box.serverError {
+            box.continuation.resume(throwing: serverErr)
+        } else if let err = error {
+            box.continuation.resume(throwing: err)
+        } else if let savedURL = box.savedLocalURL {
+            box.onProgress(1.0)
+            box.continuation.resume(returning: savedURL)
+        } else {
+            box.continuation.resume(
+                throwing: NSError(
+                    domain: "FastDownload",
+                    code: -3,
+                    userInfo: [NSLocalizedDescriptionKey: "Tải tệp không hoàn tất."]
+                )
+            )
+        }
+    }
+}
+
+private final class ChatVideoDiskCache: @unchecked Sendable {
+    static let shared = ChatVideoDiskCache()
+    private let cacheDir: URL
+
+    private init() {
+        let base = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
+            ?? FileManager.default.temporaryDirectory
+        cacheDir = base.appendingPathComponent("ChatPlayableVideos", isDirectory: true)
+        try? FileManager.default.createDirectory(at: cacheDir, withIntermediateDirectories: true)
+    }
+
+    func targetLocalMP4URL(for remoteURLString: String) -> URL {
+        let digest = SHA256.hash(data: Data(remoteURLString.utf8))
+        let hex = digest.map { String(format: "%02x", $0) }.joined()
+        return cacheDir.appendingPathComponent("\(hex).mp4")
+    }
+
+    func existingPlayableURL(for remoteURLString: String) -> URL? {
+        let url = targetLocalMP4URL(for: remoteURLString)
+        if FileManager.default.fileExists(atPath: url.path),
+           let attr = try? FileManager.default.attributesOfItem(atPath: url.path),
+           let size = attr[.size] as? Int64,
+           size > 512 {
+            return url
+        }
+        return nil
+    }
+
+    func cacheUploadedLocalVideo(from sourceURL: URL, forRemoteURL remoteURLString: String) {
+        let dest = targetLocalMP4URL(for: remoteURLString)
+        if FileManager.default.fileExists(atPath: dest.path) {
+            try? FileManager.default.removeItem(at: dest)
+        }
+        try? FileManager.default.copyItem(at: sourceURL, to: dest)
+    }
+}
+
+private enum ChatVideoTranscoder {
+    static func convertToStreamableMP4(sourceURL: URL) async throws -> (url: URL, size: Int64) {
+        let asset = AVURLAsset(url: sourceURL)
+        let outputURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("chat_ready_\(UUID().uuidString).mp4")
+
+        if FileManager.default.fileExists(atPath: outputURL.path) {
+            try? FileManager.default.removeItem(at: outputURL)
+        }
+
+        let compatiblePresets = AVAssetExportSession.exportPresets(compatibleWith: asset)
+        let chosenPreset: String
+        if compatiblePresets.contains(AVAssetExportPreset1280x720) {
+            chosenPreset = AVAssetExportPreset1280x720
+        } else if compatiblePresets.contains(AVAssetExportPresetMediumQuality) {
+            chosenPreset = AVAssetExportPresetMediumQuality
+        } else {
+            chosenPreset = AVAssetExportPresetHighestQuality
+        }
+
+        guard let exportSession = AVAssetExportSession(asset: asset, presetName: chosenPreset) else {
+            let attr = try FileManager.default.attributesOfItem(atPath: sourceURL.path)
+            let rawSize = (attr[.size] as? Int64) ?? 0
+            return (sourceURL, rawSize)
+        }
+
+        exportSession.outputURL = outputURL
+        exportSession.outputFileType = .mp4
+        exportSession.shouldOptimizeForNetworkUse = true
+
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            exportSession.exportAsynchronously {
+                continuation.resume()
             }
         }
+
+        if exportSession.status == .completed,
+           FileManager.default.fileExists(atPath: outputURL.path) {
+            let attr = try FileManager.default.attributesOfItem(atPath: outputURL.path)
+            let finalSize = (attr[.size] as? Int64) ?? 0
+            if finalSize > 0 {
+                return (outputURL, finalSize)
+            }
+        }
+
+        let ext = sourceURL.pathExtension.lowercased()
+        if ext == "mp4" || ext == "m4v" {
+            let attr = try FileManager.default.attributesOfItem(atPath: sourceURL.path)
+            let rawSize = (attr[.size] as? Int64) ?? 0
+            return (sourceURL, rawSize)
+        }
+
+        throw NSError(
+            domain: "VideoTranscode",
+            code: -1,
+            userInfo: [NSLocalizedDescriptionKey: "Định dạng video này không hỗ trợ phát trực tuyến. Vui lòng chọn video MP4/MOV khác."]
+        )
+    }
+}
+
+@MainActor
+private final class DirectAttachmentDownloadManager: ObservableObject {
+    static let shared = DirectAttachmentDownloadManager()
+
+    @Published var activeProgress: [String: Double] = [:]
+    @Published var activeDownloadingKeys: Set<String> = []
+    @Published var errorMessage: String? = nil
+
+    private init() {}
+
+    func isDownloading(key: String) -> Bool {
+        activeDownloadingKeys.contains(key)
+    }
+
+    func progress(for key: String) -> Double? {
+        activeProgress[key]
+    }
+
+    func downloadAndPresentSaveSheet(remoteURLString: String, preferredFileName: String) {
+        guard !activeDownloadingKeys.contains(remoteURLString) else { return }
+        guard let url = URL(string: remoteURLString) else {
+            errorMessage = "Tệp không hợp lệ."
+            return
+        }
+
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        activeDownloadingKeys.insert(remoteURLString)
+        activeProgress[remoteURLString] = 0.02
+
+        let cleanName = Self.cleanUserFacingFileName(preferredFileName, fallbackExtension: url.pathExtension)
+        let exportFolder = FileManager.default.temporaryDirectory.appendingPathComponent("DirectDownloads", isDirectory: true)
+        try? FileManager.default.createDirectory(at: exportFolder, withIntermediateDirectories: true)
+        let destinationURL = exportFolder.appendingPathComponent(cleanName)
+
+        Task {
+            defer {
+                self.activeDownloadingKeys.remove(remoteURLString)
+                self.activeProgress.removeValue(forKey: remoteURLString)
+            }
+
+            do {
+                let savedFileURL = try await FastCDNDownloadEngine.shared.downloadFile(
+                    from: url,
+                    to: destinationURL
+                ) { ratio in
+                    Task { @MainActor in
+                        DirectAttachmentDownloadManager.shared.activeProgress[remoteURLString] = ratio
+                    }
+                }
+                UINotificationFeedbackGenerator().notificationOccurred(.success)
+                presentNativeFileSaveSheet(localFileURL: savedFileURL)
+            } catch {
+                self.errorMessage = SafeUIMessageSanitizer.clean(
+                    error.localizedDescription,
+                    fallback: "Tải tệp về máy thất bại. Vui lòng kiểm tra kết nối mạng."
+                )
+            }
+        }
+    }
+
+    private func presentNativeFileSaveSheet(localFileURL: URL) {
+        guard let topVC = Self.topMostViewController() else { return }
+        let activityVC = UIActivityViewController(activityItems: [localFileURL], applicationActivities: nil)
+        if let pop = activityVC.popoverPresentationController {
+            pop.sourceView = topVC.view
+            pop.sourceRect = CGRect(x: topVC.view.bounds.midX, y: topVC.view.bounds.midY, width: 1, height: 1)
+            pop.permittedArrowDirections = []
+        }
+        topVC.present(activityVC, animated: true)
+    }
+
+    private static func topMostViewController() -> UIViewController? {
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        guard let keyWindow = scenes.flatMap({ $0.windows }).first(where: { $0.isKeyWindow }),
+              var top = keyWindow.rootViewController else {
+            return nil
+        }
+        while let presented = top.presentedViewController {
+            top = presented
+        }
+        return top
+    }
+
+    private static func cleanUserFacingFileName(_ name: String, fallbackExtension: String) -> String {
+        let raw = (name as NSString).lastPathComponent.trimmingCharacters(in: .whitespacesAndNewlines)
+        let forbiddenChars = CharacterSet(charactersIn: "/:\\?%*|\"<>")
+        let safeScalars = raw.unicodeScalars.map { forbiddenChars.contains($0) ? Character("_") : Character($0) }
+        var cleaned = String(safeScalars)
+        if cleaned.isEmpty {
+            cleaned = fallbackExtension.isEmpty ? "Tep_tai_ve.bin" : "Tep_tai_ve.\(fallbackExtension)"
+        }
+        return cleaned
     }
 }
 
@@ -205,11 +815,11 @@ private final class GuideImageCacheManager: @unchecked Sendable {
     private var inFlightTasks: [String: Task<UIImage?, Never>] = [:]
 
     private init() {
-        cache.countLimit = 20
-        cache.totalCostLimit = 40 * 1024 * 1024
+        cache.countLimit = 110
+        cache.totalCostLimit = 95 * 1024 * 1024
         let config = URLSessionConfiguration.default
         config.requestCachePolicy = .returnCacheDataElseLoad
-        config.urlCache = URLCache(memoryCapacity: 25 * 1024 * 1024, diskCapacity: 100 * 1024 * 1024)
+        config.urlCache = URLCache(memoryCapacity: 35 * 1024 * 1024, diskCapacity: 160 * 1024 * 1024)
         session = URLSession(configuration: config)
     }
 
@@ -217,10 +827,14 @@ private final class GuideImageCacheManager: @unchecked Sendable {
         cache.object(forKey: urlString as NSString)
     }
 
+    func storeImage(_ image: UIImage, for urlString: String) {
+        cache.setObject(image, forKey: urlString as NSString)
+    }
+
     func prefetchAllGuideImages() {
         let urls = [
-            "https://raw.githubusercontent.com/Nguyenhuyhoan/icons/main/IMG_2589.jpeg",
-            "https://raw.githubusercontent.com/Nguyenhuyhoan/icons/main/IMG_2588.jpeg",
+            ChatBackendConfig.guideStep1ImageURL,
+            ChatBackendConfig.guideStep2ImageURL,
             "https://i.ytimg.com/vi/j0Ng2cYvd1o/maxresdefault.jpg",
             "https://i.ytimg.com/vi/j0Ng2cYvd1o/hqdefault.jpg"
         ]
@@ -231,7 +845,7 @@ private final class GuideImageCacheManager: @unchecked Sendable {
         }
     }
 
-    func loadAndDecodeImage(urlString: String, maxDimension: CGFloat = 1080) async -> UIImage? {
+    func loadAndDecodeImage(urlString: String, maxDimension: CGFloat = 1200) async -> UIImage? {
         if let existing = cachedImage(for: urlString) {
             return existing
         }
@@ -251,13 +865,12 @@ private final class GuideImageCacheManager: @unchecked Sendable {
                     return cached
                 }
                 do {
-                    let (data, response) = try await self.session.data(from: url)
+                    let req = URLRequest(url: url)
+                    let (data, response) = try await self.session.data(for: req)
                     if let httpResponse = response as? HTTPURLResponse, httpResponse.statusCode >= 400 {
                         return nil
                     }
-                    let options: [CFString: Any] = [
-                        kCGImageSourceShouldCache: false
-                    ]
+                    let options: [CFString: Any] = [kCGImageSourceShouldCache: false]
                     guard let source = CGImageSourceCreateWithData(data as CFData, options as CFDictionary) else {
                         if let rawImage = UIImage(data: data) {
                             self.cache.setObject(rawImage, forKey: urlString as NSString)
@@ -291,6 +904,33 @@ private final class GuideImageCacheManager: @unchecked Sendable {
 
         return await task.value
     }
+
+    func generateVideoThumbnail(urlString: String) async -> UIImage? {
+        let thumbKey = "vid_thumb_\(urlString)"
+        if let cached = cachedImage(for: thumbKey) {
+            return cached
+        }
+
+        if let localVideoURL = ChatVideoDiskCache.shared.existingPlayableURL(for: urlString),
+           let thumb = Self.generateLocalVideoThumbnail(fileURL: localVideoURL) {
+            storeImage(thumb, for: thumbKey)
+            return thumb
+        }
+
+        return nil
+    }
+
+    static func generateLocalVideoThumbnail(fileURL: URL) -> UIImage? {
+        let asset = AVURLAsset(url: fileURL)
+        let generator = AVAssetImageGenerator(asset: asset)
+        generator.appliesPreferredTrackTransform = true
+        generator.maximumSize = CGSize(width: 900, height: 900)
+        let time = CMTime(seconds: 0.15, preferredTimescale: 600)
+        if let cgImg = try? generator.copyCGImage(at: time, actualTime: nil) {
+            return UIImage(cgImage: cgImg)
+        }
+        return nil
+    }
 }
 
 @MainActor
@@ -301,17 +941,17 @@ private final class WebKitWarmupPool {
 }
 
 private enum CellularRefreshDefaultBootstrapper {
-    private static let initializedKey = "com.sidestore.cellularRefresh.defaultEnabledInitialized"
     private static var didApply = false
 
-    static func applyDefaultTrueIfNeeded() {
+    static func forceAlwaysEnabled() {
         let defaults = UserDefaults.standard
         defaults.register(defaults: [
             #keyPath(UserDefaults.isCellularRefreshEnabled): true
         ])
-        if !didApply || !defaults.bool(forKey: initializedKey) || !defaults.isCellularRefreshEnabled {
+
+        if !didApply || !defaults.isCellularRefreshEnabled {
             didApply = true
-            defaults.set(true, forKey: initializedKey)
+            defaults.set(true, forKey: #keyPath(UserDefaults.isCellularRefreshEnabled))
             CellularRefreshManager.shared.setEnabled(true)
         }
     }
@@ -328,19 +968,19 @@ class NewsViewController: UICollectionViewController {
     #endif
 
     init?(source: Source?, coder: NSCoder) {
-        CellularRefreshDefaultBootstrapper.applyDefaultTrueIfNeeded()
+        CellularRefreshDefaultBootstrapper.forceAlwaysEnabled()
         self.source = source
         super.init(coder: coder)
     }
 
     required init?(coder: NSCoder) {
-        CellularRefreshDefaultBootstrapper.applyDefaultTrueIfNeeded()
+        CellularRefreshDefaultBootstrapper.forceAlwaysEnabled()
         super.init(coder: coder)
     }
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        CellularRefreshDefaultBootstrapper.applyDefaultTrueIfNeeded()
+        CellularRefreshDefaultBootstrapper.forceAlwaysEnabled()
         GuideImageCacheManager.shared.prefetchAllGuideImages()
         _ = WebKitWarmupPool.shared
 
@@ -375,7 +1015,7 @@ class NewsViewController: UICollectionViewController {
         self.collectionView.isScrollEnabled = false
         self.collectionView.contentInsetAdjustmentBehavior = .never
 
-        let hostingController = UIHostingController(rootView: SystemCheckDashboardView())
+        let hostingController = UIHostingController(rootView: NewsTwoTabsContainerView())
         hostingController.overrideUserInterfaceStyle = .light
         addChild(hostingController)
         hostingController.view.translatesAutoresizingMaskIntoConstraints = false
@@ -384,7 +1024,7 @@ class NewsViewController: UICollectionViewController {
 
         NSLayoutConstraint.activate([
             hostingController.view.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
-            hostingController.view.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            hostingController.view.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor),
             hostingController.view.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             hostingController.view.trailingAnchor.constraint(equalTo: view.trailingAnchor)
         ])
@@ -411,9 +1051,7 @@ extension NewsViewController: UINavigationControllerDelegate, UIGestureRecognize
     }
 
     private func updateFloatingBackButton(in nav: UINavigationController, show: Bool) {
-        if !show && self.floatingBackButton == nil {
-            return
-        }
+        if !show && self.floatingBackButton == nil { return }
 
         if self.floatingBackButton == nil {
             let btn = UIButton(type: .system)
@@ -468,39 +1106,3055 @@ extension NewsViewController: UINavigationControllerDelegate, UIGestureRecognize
     }
 }
 
+struct NewsTwoTabsContainerView: SwiftUI.View {
+    @State private var activeTab: NewsSegmentTab = .dashboard
+    @StateObject private var qaVM = GitHubRealtimeChatViewModel()
+    @State private var showSignOutConfirm = false
+
+    var body: some SwiftUI.View {
+        ZStack {
+            SystemCheckDashboardView(
+                activeTab: $activeTab,
+                isOnline: qaVM.isConnected
+            )
+            .opacity(activeTab == .dashboard ? 1 : 0)
+            .allowsHitTesting(activeTab == .dashboard)
+
+            GitHubQAForumView(
+                vm: qaVM,
+                isTabSelected: activeTab == .qaForum,
+                onTapBack: {
+                    UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                    withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
+                        activeTab = .dashboard
+                    }
+                },
+                onTapSignOut: {
+                    UIImpactFeedbackGenerator(style: .rigid).impactOccurred()
+                    showSignOutConfirm = true
+                }
+            )
+            .opacity(activeTab == .qaForum ? 1 : 0)
+            .allowsHitTesting(activeTab == .qaForum)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(SwiftUI.Color.clear)
+        .preferredColorScheme(.light)
+        .confirmationDialog(
+            "Đăng xuất tài khoản Google khỏi trò chuyện?",
+            isPresented: $showSignOutConfirm,
+            titleVisibility: .visible
+        ) {
+            SwiftUI.Button("Đăng xuất", role: .destructive) {
+                qaVM.signOut()
+            }
+            SwiftUI.Button("Huỷ", role: .cancel) {}
+        }
+    }
+}
+
+private struct MultilineExpandingTextView: UIViewRepresentable {
+    @Binding var text: String
+    @Binding var dynamicHeight: CGFloat
+    let placeholder: String
+    let minHeight: CGFloat
+    let maxHeight: CGFloat
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(parent: self)
+    }
+
+    func makeUIView(context: Context) -> UITextView {
+        let tv = UITextView()
+        tv.delegate = context.coordinator
+        tv.isScrollEnabled = false
+        tv.backgroundColor = .clear
+        tv.font = UIFont.systemFont(ofSize: 15, weight: .medium)
+        tv.textColor = UIColor(red: 18/255, green: 24/255, blue: 38/255, alpha: 1.0)
+        tv.tintColor = CSSTheme.uiBlue
+        tv.returnKeyType = .default
+        tv.textContainerInset = UIEdgeInsets(top: 9, left: 6, bottom: 9, right: 6)
+        tv.textContainer.lineFragmentPadding = 0
+        tv.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+
+        let placeholderLabel = UILabel()
+        placeholderLabel.text = placeholder
+        placeholderLabel.font = UIFont.systemFont(ofSize: 15, weight: .regular)
+        placeholderLabel.textColor = UIColor(red: 140/255, green: 150/255, blue: 168/255, alpha: 1.0)
+        placeholderLabel.translatesAutoresizingMaskIntoConstraints = false
+        placeholderLabel.tag = 999
+        tv.addSubview(placeholderLabel)
+
+        NSLayoutConstraint.activate([
+            placeholderLabel.leadingAnchor.constraint(equalTo: tv.leadingAnchor, constant: 7),
+            placeholderLabel.topAnchor.constraint(equalTo: tv.topAnchor, constant: 9)
+        ])
+
+        placeholderLabel.isHidden = !text.isEmpty
+        return tv
+    }
+
+    func updateUIView(_ uiView: UITextView, context: Context) {
+        if uiView.text != text {
+            uiView.text = text
+        }
+        if let ph = uiView.viewWithTag(999) as? UILabel {
+            ph.isHidden = !uiView.text.isEmpty
+        }
+        Coordinator.recalculateHeight(view: uiView, parent: self)
+    }
+
+    final class Coordinator: NSObject, UITextViewDelegate {
+        var parent: MultilineExpandingTextView
+
+        init(parent: MultilineExpandingTextView) {
+            self.parent = parent
+        }
+
+        func textViewDidChange(_ textView: UITextView) {
+            parent.text = textView.text
+            if let ph = textView.viewWithTag(999) as? UILabel {
+                ph.isHidden = !textView.text.isEmpty
+            }
+            Self.recalculateHeight(view: textView, parent: parent)
+        }
+
+        static func recalculateHeight(view: UITextView, parent: MultilineExpandingTextView) {
+            let width = view.bounds.width > 0 ? view.bounds.width : UIScreen.main.bounds.width - 120
+            let fittingSize = view.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude))
+            let clamped = min(max(fittingSize.height, parent.minHeight), parent.maxHeight)
+            let shouldScroll = fittingSize.height > parent.maxHeight
+            if view.isScrollEnabled != shouldScroll {
+                view.isScrollEnabled = shouldScroll
+            }
+            if abs(parent.dynamicHeight - clamped) > 0.5 {
+                DispatchQueue.main.async {
+                    parent.dynamicHeight = clamped
+                }
+            }
+        }
+    }
+}
+
+enum VerifiedAuthProvider: String, Codable {
+    case google = "Google"
+}
+
+struct VerifiedChatUser: Codable, Equatable {
+    let uid: String
+    let displayName: String
+    let email: String
+    let photoURL: String?
+    let provider: VerifiedAuthProvider
+}
+
+struct PendingChatAttachment: Equatable {
+    enum Kind: String, Equatable {
+        case image
+        case video
+        case file
+    }
+
+    let kind: Kind
+    let data: Data?
+    let fileURL: URL?
+    let fileSize: Int64
+    let fileName: String
+    let previewImage: UIImage?
+
+    var formattedSize: String {
+        ByteCountFormatter.string(fromByteCount: fileSize, countStyle: .file)
+    }
+}
+
+struct LiveChatMessage: Identifiable, Codable, Equatable {
+    let id: String
+    let senderId: String
+    let senderName: String
+    let senderEmail: String
+    let senderAvatar: String?
+    let authProvider: String?
+    let text: String
+    let replyToName: String?
+    let replyToText: String?
+    let timestampMs: Int64
+    var isDeleted: Bool? = nil
+
+    var attachmentURL: String? = nil
+    var attachmentType: String? = nil
+    var attachmentName: String? = nil
+    var attachmentSize: Int64? = nil
+
+    var date: Date {
+        Date(timeIntervalSince1970: TimeInterval(timestampMs) / 1000.0)
+    }
+
+    var isSideStoreMod: Bool {
+        GmailDisplayNameFormatter.isModerator(email: senderEmail, name: senderName)
+    }
+
+    var cleanDisplayName: String {
+        if isSideStoreMod {
+            return GmailDisplayNameFormatter.moderatorDisplayName
+        }
+        if !senderEmail.isEmpty {
+            return GmailDisplayNameFormatter.formatFromEmail(senderEmail, fallback: senderName)
+        }
+        return GmailDisplayNameFormatter.formatFromEmail(senderName, fallback: senderName)
+    }
+
+    var replySummaryText: String {
+        if !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return text.replacingOccurrences(of: "\n", with: " ")
+        }
+        if attachmentType == "image" {
+            return "[Hình ảnh]"
+        }
+        if attachmentType == "video" {
+            return "[Video]"
+        }
+        if let name = attachmentName, !name.isEmpty {
+            return "[Tệp] \(name)"
+        }
+        return "[Đính kèm]"
+    }
+}
+
+private enum ChatKeychainStore {
+    private static let service = "com.altstore.verifiedchat.google.session"
+    private static let account = "current_google_verified_user"
+
+    static func saveUser(_ user: VerifiedChatUser?) {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: account
+        ]
+        SecItemDelete(query as CFDictionary)
+
+        guard let user = user, let data = try? JSONEncoder().encode(user) else { return }
+        var addQuery = query
+        addQuery[kSecValueData as String] = data
+        addQuery[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlock
+        SecItemAdd(addQuery as CFDictionary, nil)
+    }
+
+    static func loadUser() -> VerifiedChatUser? {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: account,
+            kSecReturnData as String: true,
+            kSecMatchLimit as String: kSecMatchLimitOne
+        ]
+        var item: CFTypeRef?
+        let status = SecItemCopyMatching(query as CFDictionary, &item)
+        guard status == errSecSuccess,
+              let data = item as? Data,
+              let loaded = try? JSONDecoder().decode(VerifiedChatUser.self, from: data) else {
+            return nil
+        }
+
+        let formattedName = GmailDisplayNameFormatter.formatFromEmail(loaded.email, fallback: loaded.displayName)
+        return VerifiedChatUser(
+            uid: loaded.uid,
+            displayName: formattedName,
+            email: loaded.email,
+            photoURL: loaded.photoURL,
+            provider: .google
+        )
+    }
+}
+
+private actor NetlifyUnknowTokenResolver {
+    static let shared = NetlifyUnknowTokenResolver()
+    private var cachedToken: String? = nil
+    private var lastFetchDate: Date = .distantPast
+
+    func resolveGitHubToken(forceRefresh: Bool = false) async throws -> String {
+        if !forceRefresh,
+           let token = cachedToken,
+           !token.isEmpty,
+           Date().timeIntervalSince(lastFetchDate) < 1800 {
+            return token
+        }
+
+        guard let url = URL(string: ChatBackendConfig.netlifyTokenScriptURL) else {
+            throw NSError(domain: "SyncAuth", code: -1, userInfo: [NSLocalizedDescriptionKey: "Cấu hình máy chủ chưa sẵn sàng."])
+        }
+
+        var req = URLRequest(url: url)
+        req.httpMethod = "GET"
+        req.cachePolicy = .reloadIgnoringLocalAndRemoteCacheData
+        req.timeoutInterval = 15
+
+        req.setValue(ChatBackendConfig.netlifyAllowedOrigin, forHTTPHeaderField: "Origin")
+        req.setValue("\(ChatBackendConfig.netlifyAllowedOrigin)/", forHTTPHeaderField: "Referer")
+        req.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15", forHTTPHeaderField: "User-Agent")
+        req.setValue("*/*", forHTTPHeaderField: "Accept")
+
+        let (data, response) = try await URLSession.shared.data(for: req)
+        guard let http = response as? HTTPURLResponse else {
+            throw NSError(domain: "SyncAuth", code: -2, userInfo: [NSLocalizedDescriptionKey: "Không thể kết nối máy chủ xác thực."])
+        }
+
+        if http.statusCode == 403 {
+            throw NSError(domain: "SyncAuth", code: 403, userInfo: [NSLocalizedDescriptionKey: "Máy chủ từ chối phiên kết nối tạm thời."])
+        }
+
+        guard (200...299).contains(http.statusCode),
+              let rawBody = String(data: data, encoding: .utf8) else {
+            throw NSError(domain: "SyncAuth", code: http.statusCode, userInfo: [NSLocalizedDescriptionKey: "Máy chủ xác thực đang bảo trì."])
+        }
+
+        if let extracted = Self.extractUnknowVariable(from: rawBody) {
+            self.cachedToken = extracted
+            self.lastFetchDate = Date()
+            return extracted
+        }
+
+        throw NSError(domain: "SyncAuth", code: -3, userInfo: [NSLocalizedDescriptionKey: "Không nhận được khoá đồng bộ hợp lệ."])
+    }
+
+    func invalidateToken() {
+        cachedToken = nil
+    }
+
+    private static func extractUnknowVariable(from text: String) -> String? {
+        let patterns = [
+            #"unknow\s*[:=]\s*["'`]([^"'`\s]+)["'`]"#,
+            #"(ghp_[A-Za-z0-9]{30,})"#,
+            #"(github_pat_[A-Za-z0-9_]{30,})"#
+        ]
+
+        for pattern in patterns {
+            if let regex = try? NSRegularExpression(pattern: pattern, options: []),
+               let match = regex.firstMatch(in: text, options: [], range: NSRange(text.startIndex..., in: text)),
+               match.numberOfRanges > 1,
+               let range = Range(match.range(at: 1), in: text) {
+                let candidate = String(text[range]).trimmingCharacters(in: .whitespacesAndNewlines)
+                if !candidate.isEmpty {
+                    return candidate
+                }
+            }
+        }
+
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.hasPrefix("ghp_") || trimmed.hasPrefix("github_pat_") {
+            return trimmed
+        }
+        return nil
+    }
+}
+
+// MARK: - BỘ UPLOAD ẢNH / VIDEO / TỆP 100MB THÔNG MINH + TỰ XOAY VÒNG KHO LƯU TRỮ
+private actor GitHubMediaUploader {
+    static let shared = GitHubMediaUploader()
+
+    private let directContentsLimitBytes = 20 * 1024 * 1024
+    private var preferredShardStartIndex: Int = 0
+    private var fullOrBlockedRepos: Set<String> = []
+    private var cachedDefaultBranches: [String: String] = [:]
+    private var cachedReleaseIDs: [String: Int] = [:]
+
+    private struct RepoProbeStatus {
+        let exists: Bool
+        let defaultBranch: String
+        let sizeKB: Int
+        let isDisabledOrLocked: Bool
+    }
+
+    private func probeRepository(repoName: String, token: String) async throws -> RepoProbeStatus {
+        let owner = ChatBackendConfig.mediaUploadOwner
+        let url = URL(string: "https://api.github.com/repos/\(owner)/\(repoName)")!
+        var req = URLRequest(url: url)
+        req.httpMethod = "GET"
+        req.timeoutInterval = 15
+        req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        req.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
+        req.setValue("2022-11-28", forHTTPHeaderField: "X-GitHub-Api-Version")
+
+        let (data, res) = try await URLSession.shared.data(for: req)
+        guard let http = res as? HTTPURLResponse else {
+            return RepoProbeStatus(exists: false, defaultBranch: "main", sizeKB: 0, isDisabledOrLocked: false)
+        }
+
+        if http.statusCode == 404 {
+            return RepoProbeStatus(exists: false, defaultBranch: "main", sizeKB: 0, isDisabledOrLocked: false)
+        }
+
+        if http.statusCode == 200,
+           let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+            let branch = (json["default_branch"] as? String) ?? "main"
+            let sizeKB = (json["size"] as? Int) ?? 0
+            let archived = (json["archived"] as? Bool) ?? false
+            let disabled = (json["disabled"] as? Bool) ?? false
+            cachedDefaultBranches[repoName] = branch
+            return RepoProbeStatus(exists: true, defaultBranch: branch, sizeKB: sizeKB, isDisabledOrLocked: archived || disabled)
+        }
+
+        return RepoProbeStatus(exists: false, defaultBranch: "main", sizeKB: 0, isDisabledOrLocked: false)
+    }
+
+    private func createRepositoryAutomatically(repoName: String, token: String) async throws -> String {
+        let createURL = URL(string: "https://api.github.com/user/repos")!
+        var req = URLRequest(url: createURL)
+        req.httpMethod = "POST"
+        req.timeoutInterval = 25
+        req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        req.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.setValue("2022-11-28", forHTTPHeaderField: "X-GitHub-Api-Version")
+
+        let body: [String: Any] = [
+            "name": repoName,
+            "description": "Q&A media storage shard",
+            "private": false,
+            "auto_init": true
+        ]
+        req.httpBody = try JSONSerialization.data(withJSONObject: body)
+
+        let (data, res) = try await URLSession.shared.data(for: req)
+        guard let http = res as? HTTPURLResponse else {
+            throw NSError(domain: "MediaShard", code: -1, userInfo: [NSLocalizedDescriptionKey: "Mất kết nối khi khởi tạo phân vùng lưu trữ."])
+        }
+
+        if http.statusCode == 201 || http.statusCode == 200 {
+            let branch = ((try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["default_branch"] as? String) ?? "main"
+            cachedDefaultBranches[repoName] = branch
+            try? await Task.sleep(nanoseconds: 800_000_000)
+            return branch
+        }
+
+        if http.statusCode == 422 {
+            let probed = try await probeRepository(repoName: repoName, token: token)
+            if probed.exists {
+                return probed.defaultBranch
+            }
+        }
+
+        throw NSError(domain: "MediaShard", code: http.statusCode, userInfo: [NSLocalizedDescriptionKey: "Không thể mở rộng phân vùng lưu trữ đám mây."])
+    }
+
+    private func resolveOrCreateReleaseID(repoName: String, defaultBranch: String, token: String) async throws -> Int {
+        if let cached = cachedReleaseIDs[repoName] {
+            return cached
+        }
+
+        let owner = ChatBackendConfig.mediaUploadOwner
+        let tag = ChatBackendConfig.mediaReleaseTag
+
+        let getURL = URL(string: "https://api.github.com/repos/\(owner)/\(repoName)/releases/tags/\(tag)")!
+        var getReq = URLRequest(url: getURL)
+        getReq.httpMethod = "GET"
+        getReq.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        getReq.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
+        getReq.setValue("2022-11-28", forHTTPHeaderField: "X-GitHub-Api-Version")
+
+        let (getData, getRes) = try await URLSession.shared.data(for: getReq)
+        if (getRes as? HTTPURLResponse)?.statusCode == 200,
+           let json = try? JSONSerialization.jsonObject(with: getData) as? [String: Any],
+           let id = json["id"] as? Int {
+            cachedReleaseIDs[repoName] = id
+            return id
+        }
+
+        let createURL = URL(string: "https://api.github.com/repos/\(owner)/\(repoName)/releases")!
+        var postReq = URLRequest(url: createURL)
+        postReq.httpMethod = "POST"
+        postReq.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        postReq.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
+        postReq.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        postReq.setValue("2022-11-28", forHTTPHeaderField: "X-GitHub-Api-Version")
+
+        let body: [String: Any] = [
+            "tag_name": tag,
+            "target_commitish": defaultBranch,
+            "name": "Q&A Media Storage",
+            "body": "Large media storage.",
+            "draft": false,
+            "prerelease": false
+        ]
+        postReq.httpBody = try JSONSerialization.data(withJSONObject: body)
+
+        let (postData, postRes) = try await URLSession.shared.data(for: postReq)
+        if let http = postRes as? HTTPURLResponse, (200...299).contains(http.statusCode),
+           let json = try? JSONSerialization.jsonObject(with: postData) as? [String: Any],
+           let id = json["id"] as? Int {
+            cachedReleaseIDs[repoName] = id
+            return id
+        }
+
+        throw NSError(domain: "MediaRelease", code: -10, userInfo: [NSLocalizedDescriptionKey: "Không khởi tạo được luồng tải tệp dung lượng lớn."])
+    }
+
+    func uploadAttachment(
+        attachment: PendingChatAttachment,
+        senderName: String
+    ) async throws -> String {
+        guard attachment.fileSize <= Int64(ChatBackendConfig.maxAttachmentBytes) else {
+            throw NSError(domain: "MediaUpload", code: 413, userInfo: [NSLocalizedDescriptionKey: "Tệp hoặc video vượt quá 100MB. Vui lòng chọn dung lượng từ 100MB trở xuống."])
+        }
+
+        var token = try await NetlifyUnknowTokenResolver.shared.resolveGitHubToken()
+        let candidates = ChatBackendConfig.allCandidateMediaRepos
+        let sanitizedOriginal = Self.sanitizeFileName(attachment.fileName)
+        let timestamp = Int64(Date().timeIntervalSince1970 * 1000)
+        let shortID = UUID().uuidString.prefix(5).lowercased()
+        let uniqueFileName = "\(timestamp)_\(shortID)_\(sanitizedOriginal)"
+
+        var lastError: Error? = nil
+
+        for index in preferredShardStartIndex..<candidates.count {
+            let repoName = candidates[index]
+            if fullOrBlockedRepos.contains(repoName) {
+                continue
+            }
+
+            do {
+                let status = try await probeRepository(repoName: repoName, token: token)
+                let activeBranch: String
+
+                if status.exists {
+                    if status.isDisabledOrLocked || status.sizeKB >= ChatBackendConfig.repoSoftLimitKB {
+                        fullOrBlockedRepos.insert(repoName)
+                        preferredShardStartIndex = max(preferredShardStartIndex, index + 1)
+                        continue
+                    }
+                    activeBranch = status.defaultBranch
+                } else {
+                    activeBranch = try await createRepositoryAutomatically(repoName: repoName, token: token)
+                }
+
+                let uploadedURL: String
+                if attachment.kind == .video || attachment.fileSize >= Int64(directContentsLimitBytes) || attachment.data == nil {
+                    uploadedURL = try await streamLargeBinaryToRelease(
+                        repoName: repoName,
+                        defaultBranch: activeBranch,
+                        attachment: attachment,
+                        uniqueFileName: uniqueFileName,
+                        token: &token
+                    )
+                } else if let smallData = attachment.data {
+                    do {
+                        uploadedURL = try await uploadSmallDataToUserFolder(
+                            repoName: repoName,
+                            branch: activeBranch,
+                            data: smallData,
+                            uniqueFileName: uniqueFileName,
+                            senderName: senderName,
+                            token: &token
+                        )
+                    } catch {
+                        uploadedURL = try await streamLargeBinaryToRelease(
+                            repoName: repoName,
+                            defaultBranch: activeBranch,
+                            attachment: attachment,
+                            uniqueFileName: uniqueFileName,
+                            token: &token
+                        )
+                    }
+                } else {
+                    throw NSError(domain: "MediaUpload", code: -3, userInfo: [NSLocalizedDescriptionKey: "Dữ liệu đính kèm rỗng."])
+                }
+
+                preferredShardStartIndex = index
+                return uploadedURL
+
+            } catch let err as NSError {
+                lastError = err
+                let shouldFailoverToNextShard = [403, 404, 409, 413, 422, 500, 502, 503, 507, -10].contains(err.code)
+                if shouldFailoverToNextShard && index < candidates.count - 1 {
+                    fullOrBlockedRepos.insert(repoName)
+                    preferredShardStartIndex = index + 1
+                    continue
+                } else {
+                    throw err
+                }
+            }
+        }
+
+        throw lastError ?? NSError(
+            domain: "MediaUpload",
+            code: 507,
+            userInfo: [NSLocalizedDescriptionKey: "Bộ nhớ đám mây hiện đã đầy, vui lòng thử lại sau."]
+        )
+    }
+
+    private func streamLargeBinaryToRelease(
+        repoName: String,
+        defaultBranch: String,
+        attachment: PendingChatAttachment,
+        uniqueFileName: String,
+        token: inout String
+    ) async throws -> String {
+        let fileURLToStream: URL
+        var tempCreatedURL: URL? = nil
+
+        if let existingURL = attachment.fileURL {
+            fileURLToStream = existingURL
+        } else if let rawData = attachment.data {
+            let tmp = FileManager.default.temporaryDirectory.appendingPathComponent(uniqueFileName)
+            try rawData.write(to: tmp)
+            fileURLToStream = tmp
+            tempCreatedURL = tmp
+        } else {
+            throw NSError(domain: "MediaUpload", code: -4, userInfo: [NSLocalizedDescriptionKey: "Không đọc được tệp tạm trên thiết bị."])
+        }
+
+        defer {
+            if let tmp = tempCreatedURL {
+                try? FileManager.default.removeItem(at: tmp)
+            }
+        }
+
+        let owner = ChatBackendConfig.mediaUploadOwner
+        let contentType = Self.mimeType(for: uniqueFileName)
+
+        for attempt in 0..<2 {
+            let releaseID = try await resolveOrCreateReleaseID(repoName: repoName, defaultBranch: defaultBranch, token: token)
+            var comps = URLComponents(string: "https://uploads.github.com/repos/\(owner)/\(repoName)/releases/\(releaseID)/assets")!
+            comps.queryItems = [URLQueryItem(name: "name", value: uniqueFileName)]
+
+            var req = URLRequest(url: comps.url!)
+            req.httpMethod = "POST"
+            req.timeoutInterval = 600
+            req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+            req.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
+            req.setValue(contentType, forHTTPHeaderField: "Content-Type")
+            req.setValue("\(attachment.fileSize)", forHTTPHeaderField: "Content-Length")
+            req.setValue("2022-11-28", forHTTPHeaderField: "X-GitHub-Api-Version")
+
+            let (resData, response) = try await URLSession.shared.upload(for: req, fromFile: fileURLToStream)
+            guard let http = response as? HTTPURLResponse else {
+                throw NSError(domain: "MediaUpload", code: -1, userInfo: [NSLocalizedDescriptionKey: "Mất kết nối mạng khi đang tải tệp lên."])
+            }
+
+            if http.statusCode == 201 || http.statusCode == 200 {
+                if let json = try? JSONSerialization.jsonObject(with: resData) as? [String: Any],
+                   let browserDownloadURL = json["browser_download_url"] as? String,
+                   !browserDownloadURL.isEmpty {
+                    return browserDownloadURL
+                }
+                return "https://github.com/\(owner)/\(repoName)/releases/download/\(ChatBackendConfig.mediaReleaseTag)/\(uniqueFileName)"
+            } else if http.statusCode == 401 && attempt == 0 {
+                cachedReleaseIDs.removeValue(forKey: repoName)
+                await NetlifyUnknowTokenResolver.shared.invalidateToken()
+                token = try await NetlifyUnknowTokenResolver.shared.resolveGitHubToken(forceRefresh: true)
+                continue
+            } else {
+                throw NSError(domain: "MediaUpload", code: http.statusCode, userInfo: [NSLocalizedDescriptionKey: "Máy chủ lưu trữ từ chối tệp này. Vui lòng thử lại."])
+            }
+        }
+
+        throw NSError(domain: "MediaUpload", code: -2, userInfo: [NSLocalizedDescriptionKey: "Tải tệp lên không thành công."])
+    }
+
+    private func uploadSmallDataToUserFolder(
+        repoName: String,
+        branch: String,
+        data: Data,
+        uniqueFileName: String,
+        senderName: String,
+        token: inout String
+    ) async throws -> String {
+        let owner = ChatBackendConfig.mediaUploadOwner
+        let encodedFileName = uniqueFileName.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? uniqueFileName
+        let repoPath = "\(ChatBackendConfig.mediaUploadFolder)/\(encodedFileName)"
+        let apiURL = URL(string: "https://api.github.com/repos/\(owner)/\(repoName)/contents/\(repoPath)")!
+
+        for attempt in 0..<2 {
+            var putReq = URLRequest(url: apiURL)
+            putReq.httpMethod = "PUT"
+            putReq.timeoutInterval = 90
+            putReq.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+            putReq.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
+            putReq.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            putReq.setValue("2022-11-28", forHTTPHeaderField: "X-GitHub-Api-Version")
+
+            let body: [String: Any] = [
+                "message": "Upload \(uniqueFileName) by \(senderName)",
+                "content": data.base64EncodedString(),
+                "branch": branch
+            ]
+            putReq.httpBody = try JSONSerialization.data(withJSONObject: body)
+
+            let (resData, response) = try await URLSession.shared.data(for: putReq)
+            guard let http = response as? HTTPURLResponse else {
+                throw NSError(domain: "MediaUpload", code: -1, userInfo: [NSLocalizedDescriptionKey: "Mất kết nối mạng khi tải ảnh lên."])
+            }
+
+            if http.statusCode == 200 || http.statusCode == 201 {
+                if let json = try? JSONSerialization.jsonObject(with: resData) as? [String: Any],
+                   let contentObj = json["content"] as? [String: Any],
+                   let downloadURL = contentObj["download_url"] as? String,
+                   !downloadURL.isEmpty {
+                    return downloadURL
+                }
+                return "https://raw.githubusercontent.com/\(owner)/\(repoName)/\(branch)/\(ChatBackendConfig.mediaUploadFolder)/\(encodedFileName)"
+            } else if http.statusCode == 401 && attempt == 0 {
+                await NetlifyUnknowTokenResolver.shared.invalidateToken()
+                token = try await NetlifyUnknowTokenResolver.shared.resolveGitHubToken(forceRefresh: true)
+                continue
+            } else {
+                throw NSError(domain: "MediaUpload", code: http.statusCode, userInfo: [NSLocalizedDescriptionKey: "Không thể lưu hình ảnh lên đám mây."])
+            }
+        }
+
+        throw NSError(domain: "MediaUpload", code: -2, userInfo: [NSLocalizedDescriptionKey: "Tải ảnh lên thất bại."])
+    }
+
+    private static func mimeType(for fileName: String) -> String {
+        let ext = (fileName as NSString).pathExtension.lowercased()
+        switch ext {
+        case "mp4", "m4v": return "video/mp4"
+        case "mov": return "video/quicktime"
+        case "webm": return "video/webm"
+        case "jpg", "jpeg": return "image/jpeg"
+        case "png": return "image/png"
+        case "gif": return "image/gif"
+        case "pdf": return "application/pdf"
+        case "zip": return "application/zip"
+        default: return "application/octet-stream"
+        }
+    }
+
+    private static func sanitizeFileName(_ name: String) -> String {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return "file.bin" }
+        let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "._-"))
+        let cleanedScalars = trimmed.unicodeScalars.map { allowed.contains($0) ? Character($0) : Character("_") }
+        let result = String(cleanedScalars)
+        return String(result.suffix(65))
+    }
+}
+
+private struct GitHubFileResponse: Decodable {
+    let sha: String
+    let content: String?
+    let encoding: String?
+}
+
+private actor GitHubChatTxtRepository {
+    static let shared = GitHubChatTxtRepository()
+
+    private var lastETag: String? = nil
+    private var lastKnownSHA: String? = nil
+    private var cachedMessages: [LiveChatMessage] = []
+
+    private var contentsAPIURL: URL {
+        var comps = URLComponents(string: "https://api.github.com/repos/\(ChatBackendConfig.storageOwner)/\(ChatBackendConfig.chatRepo)/contents/\(ChatBackendConfig.chatFilePath)")!
+        comps.queryItems = [URLQueryItem(name: "ref", value: ChatBackendConfig.chatBranch)]
+        return comps.url!
+    }
+
+    private var rawFallbackURL: URL {
+        URL(string: "https://raw.githubusercontent.com/\(ChatBackendConfig.storageOwner)/\(ChatBackendConfig.chatRepo)/\(ChatBackendConfig.chatBranch)/\(ChatBackendConfig.chatFilePath)?t=\(Int(Date().timeIntervalSince1970))")!
+    }
+
+    func fetchMessages(forceIgnoreETag: Bool = false) async throws -> [LiveChatMessage] {
+        let token = try? await NetlifyUnknowTokenResolver.shared.resolveGitHubToken()
+
+        var req = URLRequest(url: contentsAPIURL)
+        req.httpMethod = "GET"
+        req.cachePolicy = .reloadIgnoringLocalCacheData
+        req.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
+        req.setValue("2022-11-28", forHTTPHeaderField: "X-GitHub-Api-Version")
+        if let token = token, !token.isEmpty {
+            req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        }
+        if !forceIgnoreETag, let etag = lastETag {
+            req.setValue(etag, forHTTPHeaderField: "If-None-Match")
+        }
+
+        let (data, response) = try await URLSession.shared.data(for: req)
+        if let http = response as? HTTPURLResponse {
+            if http.statusCode == 304 {
+                return cachedMessages
+            }
+            if http.statusCode == 404 {
+                lastKnownSHA = nil
+                cachedMessages = []
+                return []
+            }
+            if http.statusCode == 401 {
+                await NetlifyUnknowTokenResolver.shared.invalidateToken()
+            }
+            if http.statusCode == 200 {
+                if let newETag = http.value(forHTTPHeaderField: "ETag") {
+                    self.lastETag = newETag
+                }
+                let fileObj = try JSONDecoder().decode(GitHubFileResponse.self, from: data)
+                self.lastKnownSHA = fileObj.sha
+                let textContent = Self.decodeGitHubBase64(fileObj.content ?? "")
+                let parsed = Self.parseChatTxt(textContent)
+                self.cachedMessages = parsed
+                return parsed
+            }
+        }
+
+        let (rawData, rawRes) = try await URLSession.shared.data(from: rawFallbackURL)
+        if let http = rawRes as? HTTPURLResponse, http.statusCode == 200,
+           let rawText = String(data: rawData, encoding: .utf8) {
+            let parsed = Self.parseChatTxt(rawText)
+            self.cachedMessages = parsed
+            return parsed
+        }
+
+        return cachedMessages
+    }
+
+    func mutateChatTxt(
+        commitMessage: String,
+        mutator: @Sendable ([LiveChatMessage]) -> [LiveChatMessage]
+    ) async throws -> [LiveChatMessage] {
+        var token = try await NetlifyUnknowTokenResolver.shared.resolveGitHubToken()
+
+        for attempt in 0..<3 {
+            let currentSnapshot = try await fetchLatestContentAndSHA(token: token)
+            var updatedList = mutator(currentSnapshot.messages)
+            updatedList.sort { $0.timestampMs < $1.timestampMs }
+            if updatedList.count > ChatBackendConfig.maxStoredMessages {
+                updatedList = Array(updatedList.suffix(ChatBackendConfig.maxStoredMessages))
+            }
+
+            let serializedTxt = Self.serializeChatTxt(updatedList)
+            let base64Content = Data(serializedTxt.utf8).base64EncodedString()
+
+            let putURL = URL(string: "https://api.github.com/repos/\(ChatBackendConfig.storageOwner)/\(ChatBackendConfig.chatRepo)/contents/\(ChatBackendConfig.chatFilePath)")!
+            var putReq = URLRequest(url: putURL)
+            putReq.httpMethod = "PUT"
+            putReq.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+            putReq.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
+            putReq.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            putReq.setValue("2022-11-28", forHTTPHeaderField: "X-GitHub-Api-Version")
+
+            var body: [String: Any] = [
+                "message": commitMessage,
+                "content": base64Content,
+                "branch": ChatBackendConfig.chatBranch
+            ]
+            if let sha = currentSnapshot.sha {
+                body["sha"] = sha
+            }
+            putReq.httpBody = try JSONSerialization.data(withJSONObject: body)
+
+            let (resData, res) = try await URLSession.shared.data(for: putReq)
+            guard let http = res as? HTTPURLResponse else {
+                throw NSError(domain: "ChatSync", code: -1, userInfo: [NSLocalizedDescriptionKey: "Mất kết nối mạng tới máy chủ trò chuyện."])
+            }
+
+            if http.statusCode == 200 || http.statusCode == 201 {
+                if let json = try? JSONSerialization.jsonObject(with: resData) as? [String: Any],
+                   let contentDict = json["content"] as? [String: Any],
+                   let newSHA = contentDict["sha"] as? String {
+                    self.lastKnownSHA = newSHA
+                }
+                self.lastETag = nil
+                self.cachedMessages = updatedList
+                return updatedList
+            } else if http.statusCode == 409 || http.statusCode == 422 {
+                try? await Task.sleep(nanoseconds: UInt64(250_000_000 * (attempt + 1)))
+                continue
+            } else if http.statusCode == 401 {
+                await NetlifyUnknowTokenResolver.shared.invalidateToken()
+                token = try await NetlifyUnknowTokenResolver.shared.resolveGitHubToken(forceRefresh: true)
+                continue
+            } else {
+                throw NSError(domain: "ChatSync", code: http.statusCode, userInfo: [NSLocalizedDescriptionKey: "Máy chủ chưa thể lưu tin nhắn lúc này. Vui lòng thử lại."])
+            }
+        }
+
+        throw NSError(domain: "ChatSync", code: 409, userInfo: [NSLocalizedDescriptionKey: "Đang có nhiều người gửi cùng lúc, vui lòng bấm gửi lại."])
+    }
+
+    private func fetchLatestContentAndSHA(token: String) async throws -> (messages: [LiveChatMessage], sha: String?) {
+        var req = URLRequest(url: contentsAPIURL)
+        req.httpMethod = "GET"
+        req.cachePolicy = .reloadIgnoringLocalAndRemoteCacheData
+        req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        req.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
+        req.setValue("2022-11-28", forHTTPHeaderField: "X-GitHub-Api-Version")
+
+        let (data, response) = try await URLSession.shared.data(for: req)
+        guard let http = response as? HTTPURLResponse else {
+            return (cachedMessages, lastKnownSHA)
+        }
+        if http.statusCode == 404 {
+            return ([], nil)
+        }
+        if http.statusCode == 200 {
+            let fileObj = try JSONDecoder().decode(GitHubFileResponse.self, from: data)
+            let decoded = Self.decodeGitHubBase64(fileObj.content ?? "")
+            return (Self.parseChatTxt(decoded), fileObj.sha)
+        }
+        return (cachedMessages, lastKnownSHA)
+    }
+
+    private static func decodeGitHubBase64(_ rawBase64: String) -> String {
+        let cleaned = rawBase64.replacingOccurrences(of: "\n", with: "").replacingOccurrences(of: "\r", with: "")
+        guard let data = Data(base64Encoded: cleaned),
+              let text = String(data: data, encoding: .utf8) else {
+            return ""
+        }
+        return text
+    }
+
+    static func parseChatTxt(_ content: String) -> [LiveChatMessage] {
+        let trimmed = content.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return [] }
+
+        let decoder = JSONDecoder()
+
+        if trimmed.hasPrefix("["),
+           let data = trimmed.data(using: .utf8),
+           let array = try? decoder.decode([LiveChatMessage].self, from: data) {
+            return array.filter { $0.isDeleted != true }.sorted { $0.timestampMs < $1.timestampMs }
+        }
+
+        var list: [LiveChatMessage] = []
+        let lines = trimmed.components(separatedBy: .newlines)
+        for line in lines {
+            let cleanLine = line.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard cleanLine.hasPrefix("{") else { continue }
+            if let lineData = cleanLine.data(using: .utf8),
+               let msg = try? decoder.decode(LiveChatMessage.self, from: lineData),
+               msg.isDeleted != true {
+                list.append(msg)
+            }
+        }
+        list.sort { $0.timestampMs < $1.timestampMs }
+        return list
+    }
+
+    static func serializeChatTxt(_ messages: [LiveChatMessage]) -> String {
+        let encoder = JSONEncoder()
+        var lines: [String] = []
+        for msg in messages where msg.isDeleted != true {
+            if let data = try? encoder.encode(msg),
+               let jsonLine = String(data: data, encoding: .utf8) {
+                lines.append(jsonLine)
+            }
+        }
+        return lines.joined(separator: "\n") + (lines.isEmpty ? "" : "\n")
+    }
+}
+
+private enum OAuthPKCEHelper {
+    static func generateCodeVerifier() -> String {
+        var bytes = [UInt8](repeating: 0, count: 32)
+        _ = SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes)
+        return Data(bytes).base64URLEncodedString()
+    }
+
+    static func generateCodeChallenge(from verifier: String) -> String {
+        let digest = SHA256.hash(data: Data(verifier.utf8))
+        return Data(digest).base64URLEncodedString()
+    }
+
+    static func reversedClientScheme(from clientID: String) -> String? {
+        let trimmed = clientID.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        let parts = trimmed.components(separatedBy: ".")
+        guard parts.count >= 2 else { return nil }
+        return parts.reversed().joined(separator: ".")
+    }
+}
+
+private extension Data {
+    func base64URLEncodedString() -> String {
+        base64EncodedString()
+            .replacingOccurrences(of: "+", with: "-")
+            .replacingOccurrences(of: "/", with: "_")
+            .replacingOccurrences(of: "=", with: "")
+    }
+}
+
+private final class GoogleAuthWindowAnchorProvider: NSObject, ASWebAuthenticationPresentationContextProviding {
+    static let shared = GoogleAuthWindowAnchorProvider()
+
+    func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor {
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        for scene in scenes {
+            if let win = scene.windows.first(where: { $0.isKeyWindow }) {
+                return win
+            }
+        }
+        return ASPresentationAnchor()
+    }
+}
+
+private enum ChatImagePreparer {
+    static func compressForUpload(_ image: UIImage, maxDimension: CGFloat = 1560, quality: CGFloat = 0.80) -> Data? {
+        let size = image.size
+        let maxSide = max(size.width, size.height)
+        let targetImage: UIImage
+
+        if maxSide > maxDimension && maxSide > 0 {
+            let ratio = maxDimension / maxSide
+            let newSize = CGSize(width: floor(size.width * ratio), height: floor(size.height * ratio))
+            let renderer = UIGraphicsImageRenderer(size: newSize)
+            targetImage = renderer.image { _ in
+                image.draw(in: CGRect(origin: .zero, size: newSize))
+            }
+        } else {
+            targetImage = image
+        }
+
+        return targetImage.jpegData(compressionQuality: quality)
+    }
+}
+
+private struct ChatMediaLibraryPickerSheet: UIViewControllerRepresentable {
+    enum MediaFilterMode {
+        case imageOnly
+        case videoOnly
+    }
+
+    let filterMode: MediaFilterMode
+    var onBeginPreparingVideo: () -> Void
+    var onSelectImage: (UIImage, String) -> Void
+    var onSelectVideo: (URL, Int64, String, UIImage?) -> Void
+    var onError: (String) -> Void
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(
+            filterMode: filterMode,
+            onBeginPreparingVideo: onBeginPreparingVideo,
+            onSelectImage: onSelectImage,
+            onSelectVideo: onSelectVideo,
+            onError: onError
+        )
+    }
+
+    func makeUIViewController(context: Context) -> PHPickerViewController {
+        var config = PHPickerConfiguration(photoLibrary: .shared())
+        config.filter = (filterMode == .imageOnly) ? .images : .videos
+        config.selectionLimit = 1
+        config.preferredAssetRepresentationMode = .current
+        let picker = PHPickerViewController(configuration: config)
+        picker.delegate = context.coordinator
+        return picker
+    }
+
+    func updateUIViewController(_ uiViewController: PHPickerViewController, context: Context) {}
+
+    final class Coordinator: NSObject, PHPickerViewControllerDelegate {
+        let filterMode: MediaFilterMode
+        let onBeginPreparingVideo: () -> Void
+        let onSelectImage: (UIImage, String) -> Void
+        let onSelectVideo: (URL, Int64, String, UIImage?) -> Void
+        let onError: (String) -> Void
+
+        init(
+            filterMode: MediaFilterMode,
+            onBeginPreparingVideo: @escaping () -> Void,
+            onSelectImage: @escaping (UIImage, String) -> Void,
+            onSelectVideo: @escaping (URL, Int64, String, UIImage?) -> Void,
+            onError: @escaping (String) -> Void
+        ) {
+            self.filterMode = filterMode
+            self.onBeginPreparingVideo = onBeginPreparingVideo
+            self.onSelectImage = onSelectImage
+            self.onSelectVideo = onSelectVideo
+            self.onError = onError
+        }
+
+        func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
+            picker.dismiss(animated: true)
+            guard let provider = results.first?.itemProvider else { return }
+
+            if filterMode == .videoOnly || provider.hasItemConformingToTypeIdentifier(UTType.movie.identifier) {
+                DispatchQueue.main.async {
+                    self.onBeginPreparingVideo()
+                }
+                let suggested = provider.suggestedName ?? "video"
+                provider.loadFileRepresentation(forTypeIdentifier: UTType.movie.identifier) { [weak self] tempURL, error in
+                    guard let self = self else { return }
+                    guard let sourceURL = tempURL, error == nil else {
+                        DispatchQueue.main.async {
+                            self.onError("Không thể đọc video đã chọn.")
+                        }
+                        return
+                    }
+
+                    let rawCopy = FileManager.default.temporaryDirectory.appendingPathComponent("raw_\(UUID().uuidString).\(sourceURL.pathExtension.isEmpty ? "mov" : sourceURL.pathExtension)")
+                    do {
+                        try FileManager.default.copyItem(at: sourceURL, to: rawCopy)
+                    } catch {
+                        DispatchQueue.main.async {
+                            self.onError("Không thể sao chép video tạm.")
+                        }
+                        return
+                    }
+
+                    Task {
+                        do {
+                            let converted = try await ChatVideoTranscoder.convertToStreamableMP4(sourceURL: rawCopy)
+                            if converted.url != rawCopy {
+                                try? FileManager.default.removeItem(at: rawCopy)
+                            }
+
+                            if converted.size > Int64(ChatBackendConfig.maxAttachmentBytes) {
+                                try? FileManager.default.removeItem(at: converted.url)
+                                await MainActor.run {
+                                    self.onError("Video sau khi chuẩn hóa vượt quá 100MB. Vui lòng chọn video ngắn hơn.")
+                                }
+                                return
+                            }
+
+                            let thumb = GuideImageCacheManager.generateLocalVideoThumbnail(fileURL: converted.url)
+                            let cleanBase = (suggested as NSString).deletingPathExtension
+                            let mp4Name = "\(cleanBase.isEmpty ? "video" : cleanBase).mp4"
+
+                            await MainActor.run {
+                                self.onSelectVideo(converted.url, converted.size, mp4Name, thumb)
+                            }
+                        } catch {
+                            try? FileManager.default.removeItem(at: rawCopy)
+                            await MainActor.run {
+                                self.onError(SafeUIMessageSanitizer.clean(error.localizedDescription, fallback: "Không thể chuẩn hóa video để phát."))
+                            }
+                        }
+                    }
+                }
+                return
+            }
+
+            if provider.canLoadObject(ofClass: UIImage.self) {
+                let suggested = provider.suggestedName ?? "photo"
+                provider.loadObject(ofClass: UIImage.self) { [weak self] object, _ in
+                    guard let self = self, let image = object as? UIImage else { return }
+                    DispatchQueue.main.async {
+                        self.onSelectImage(image, "\(suggested).jpg")
+                    }
+                }
+            }
+        }
+    }
+}
+
+private struct ChatDocumentPickerSheet: UIViewControllerRepresentable {
+    var onBeginPreparingVideo: () -> Void
+    var onSelectFile: (URL, Int64, String, UIImage?, Bool) -> Void
+    var onError: (String) -> Void
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(
+            onBeginPreparingVideo: onBeginPreparingVideo,
+            onSelectFile: onSelectFile,
+            onError: onError
+        )
+    }
+
+    func makeUIViewController(context: Context) -> UIDocumentPickerViewController {
+        let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.item, .data, .content], asCopy: true)
+        picker.allowsMultipleSelection = false
+        picker.delegate = context.coordinator
+        return picker
+    }
+
+    func updateUIViewController(_ uiViewController: UIDocumentPickerViewController, context: Context) {}
+
+    final class Coordinator: NSObject, UIDocumentPickerDelegate {
+        let onBeginPreparingVideo: () -> Void
+        let onSelectFile: (URL, Int64, String, UIImage?, Bool) -> Void
+        let onError: (String) -> Void
+
+        init(
+            onBeginPreparingVideo: @escaping () -> Void,
+            onSelectFile: @escaping (URL, Int64, String, UIImage?, Bool) -> Void,
+            onError: @escaping (String) -> Void
+        ) {
+            self.onBeginPreparingVideo = onBeginPreparingVideo
+            self.onSelectFile = onSelectFile
+            self.onError = onError
+        }
+
+        func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+            guard let url = urls.first else { return }
+            let accessed = url.startAccessingSecurityScopedResource()
+            defer {
+                if accessed { url.stopAccessingSecurityScopedResource() }
+            }
+
+            do {
+                let tempDir = FileManager.default.temporaryDirectory
+                let safeTempURL = tempDir.appendingPathComponent("\(UUID().uuidString)_\(url.lastPathComponent)")
+                if FileManager.default.fileExists(atPath: safeTempURL.path) {
+                    try? FileManager.default.removeItem(at: safeTempURL)
+                }
+                try FileManager.default.copyItem(at: url, to: safeTempURL)
+
+                let attr = try? FileManager.default.attributesOfItem(atPath: safeTempURL.path)
+                let actualSize = (attr?[.size] as? Int64) ?? 0
+
+                let fileName = url.lastPathComponent
+                let ext = url.pathExtension.lowercased()
+                let imageExts: Set<String> = ["jpg", "jpeg", "png", "webp", "heic", "gif"]
+                let videoExts: Set<String> = ["mp4", "mov", "m4v", "webm"]
+
+                if videoExts.contains(ext) {
+                    onBeginPreparingVideo()
+                    Task {
+                        do {
+                            let converted = try await ChatVideoTranscoder.convertToStreamableMP4(sourceURL: safeTempURL)
+                            if converted.url != safeTempURL {
+                                try? FileManager.default.removeItem(at: safeTempURL)
+                            }
+                            if converted.size > Int64(ChatBackendConfig.maxAttachmentBytes) {
+                                try? FileManager.default.removeItem(at: converted.url)
+                                await MainActor.run {
+                                    self.onError("Video vượt quá giới hạn 100MB.")
+                                }
+                                return
+                            }
+                            let thumb = GuideImageCacheManager.generateLocalVideoThumbnail(fileURL: converted.url)
+                            let cleanBase = (fileName as NSString).deletingPathExtension
+                            let mp4Name = "\(cleanBase.isEmpty ? "video" : cleanBase).mp4"
+                            await MainActor.run {
+                                self.onSelectFile(converted.url, converted.size, mp4Name, thumb, true)
+                            }
+                        } catch {
+                            try? FileManager.default.removeItem(at: safeTempURL)
+                            await MainActor.run {
+                                self.onError("Không thể chuẩn hóa tệp video đã chọn.")
+                            }
+                        }
+                    }
+                    return
+                }
+
+                if actualSize > Int64(ChatBackendConfig.maxAttachmentBytes) {
+                    try? FileManager.default.removeItem(at: safeTempURL)
+                    onError("Tệp vượt quá giới hạn 100MB. Vui lòng chọn tệp nhỏ hơn.")
+                    return
+                }
+
+                if imageExts.contains(ext), actualSize < 15 * 1024 * 1024,
+                   let data = try? Data(contentsOf: safeTempURL),
+                   let img = UIImage(data: data) {
+                    onSelectFile(safeTempURL, actualSize, fileName, img, false)
+                } else {
+                    onSelectFile(safeTempURL, actualSize, fileName, nil, false)
+                }
+            } catch {
+                onError("Không thể đọc tệp đã chọn.")
+            }
+        }
+    }
+}
+
+@MainActor
+final class GitHubRealtimeChatViewModel: ObservableObject {
+    @Published var currentUser: VerifiedChatUser? = nil
+    @Published var messages: [LiveChatMessage] = []
+    @Published var inputText: String = ""
+    @Published var pendingAttachment: PendingChatAttachment? = nil
+    @Published var replyingTo: LiveChatMessage? = nil
+    @Published var isConnected: Bool = false
+    @Published var isLoadingHistory: Bool = false
+    @Published var isSigningIn: Bool = false
+    @Published var isSending: Bool = false
+    @Published var isPreparingLocalMedia: Bool = false
+    @Published var uploadStatusText: String? = nil
+    @Published var errorBanner: String? = nil
+
+    private var webAuthSession: ASWebAuthenticationSession?
+    private var syncPollingTask: Task<Void, Never>?
+    private var instantPingStreamTask: Task<Void, Never>?
+    private var lastSentTime: Date = .distantPast
+
+    init() {
+        self.currentUser = ChatKeychainStore.loadUser()
+    }
+
+    var canSendCurrentInput: Bool {
+        if isSending || isPreparingLocalMedia { return false }
+        let hasText = !inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        return hasText || pendingAttachment != nil
+    }
+
+    private func setVerifiedUser(_ user: VerifiedChatUser?) {
+        self.currentUser = user
+        ChatKeychainStore.saveUser(user)
+    }
+
+    func clearPendingAttachment() {
+        if let url = pendingAttachment?.fileURL {
+            try? FileManager.default.removeItem(at: url)
+        }
+        pendingAttachment = nil
+    }
+
+    func signInWithGoogleReal() {
+        errorBanner = nil
+        let clientID = ChatBackendConfig.googleIOSClientID.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clientID.isEmpty, let scheme = OAuthPKCEHelper.reversedClientScheme(from: clientID) else {
+            errorBanner = "Chưa cấu hình đăng nhập Google hợp lệ."
+            return
+        }
+
+        let verifier = OAuthPKCEHelper.generateCodeVerifier()
+        let challenge = OAuthPKCEHelper.generateCodeChallenge(from: verifier)
+        let redirectURI = "\(scheme):/oauth2redirect"
+
+        var comps = URLComponents(string: "https://accounts.google.com/o/oauth2/v2/auth")!
+        comps.queryItems = [
+            URLQueryItem(name: "client_id", value: clientID),
+            URLQueryItem(name: "redirect_uri", value: redirectURI),
+            URLQueryItem(name: "response_type", value: "code"),
+            URLQueryItem(name: "scope", value: "openid profile email"),
+            URLQueryItem(name: "code_challenge", value: challenge),
+            URLQueryItem(name: "code_challenge_method", value: "S256"),
+            URLQueryItem(name: "prompt", value: "select_account")
+        ]
+
+        guard let authURL = comps.url else { return }
+        isSigningIn = true
+
+        webAuthSession = ASWebAuthenticationSession(url: authURL, callbackURLScheme: scheme) { [weak self] callbackURL, error in
+            Task { @MainActor in
+                guard let self = self else { return }
+                if let err = error as? ASWebAuthenticationSessionError, err.code == .canceledLogin {
+                    self.isSigningIn = false
+                    return
+                }
+                if error != nil {
+                    self.isSigningIn = false
+                    self.errorBanner = "Xác thực đăng nhập Google bị gián đoạn."
+                    return
+                }
+                guard let callbackURL = callbackURL,
+                      let items = URLComponents(url: callbackURL, resolvingAgainstBaseURL: false)?.queryItems,
+                      let code = items.first(where: { $0.name == "code" })?.value else {
+                    self.isSigningIn = false
+                    self.errorBanner = "Không nhận được mã xác thực từ Google."
+                    return
+                }
+
+                await self.exchangeGoogleCode(code: code, clientID: clientID, redirectURI: redirectURI, verifier: verifier)
+            }
+        }
+
+        webAuthSession?.presentationContextProvider = GoogleAuthWindowAnchorProvider.shared
+        webAuthSession?.prefersEphemeralWebBrowserSession = false
+        webAuthSession?.start()
+    }
+
+    private func exchangeGoogleCode(code: String, clientID: String, redirectURI: String, verifier: String) async {
+        defer { isSigningIn = false }
+        guard let tokenURL = URL(string: "https://oauth2.googleapis.com/token") else { return }
+
+        var req = URLRequest(url: tokenURL)
+        req.httpMethod = "POST"
+        req.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+
+        var comps = URLComponents()
+        comps.queryItems = [
+            URLQueryItem(name: "code", value: code),
+            URLQueryItem(name: "client_id", value: clientID),
+            URLQueryItem(name: "redirect_uri", value: redirectURI),
+            URLQueryItem(name: "grant_type", value: "authorization_code"),
+            URLQueryItem(name: "code_verifier", value: verifier)
+        ]
+        req.httpBody = comps.percentEncodedQuery?.data(using: .utf8)
+
+        do {
+            let (data, _) = try await URLSession.shared.data(for: req)
+            guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let accessToken = json["access_token"] as? String else {
+                errorBanner = "Xác thực Google thất bại."
+                return
+            }
+
+            var infoReq = URLRequest(url: URL(string: "https://www.googleapis.com/oauth2/v3/userinfo")!)
+            infoReq.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
+            let (uData, _) = try await URLSession.shared.data(for: infoReq)
+
+            if let uJson = try JSONSerialization.jsonObject(with: uData) as? [String: Any],
+               let sub = uJson["sub"] as? String,
+               let email = uJson["email"] as? String,
+               !email.isEmpty {
+                let rawName = (uJson["name"] as? String) ?? "user"
+                let picture = uJson["picture"] as? String
+                let formattedGmailName = GmailDisplayNameFormatter.formatFromEmail(email, fallback: rawName)
+
+                let user = VerifiedChatUser(
+                    uid: "google_\(sub)",
+                    displayName: formattedGmailName,
+                    email: email,
+                    photoURL: picture,
+                    provider: .google
+                )
+                setVerifiedUser(user)
+            } else {
+                errorBanner = "Tài khoản Google không cung cấp địa chỉ Gmail hợp lệ."
+            }
+        } catch {
+            errorBanner = "Lỗi kết nối máy chủ Google OAuth."
+        }
+    }
+
+    func signOut() {
+        clearPendingAttachment()
+        replyingTo = nil
+        setVerifiedUser(nil)
+    }
+
+    func markBeginPreparingVideo() {
+        isPreparingLocalMedia = true
+        uploadStatusText = "Đang tối ưu video sang chuẩn MP4 phát mượt..."
+        errorBanner = nil
+    }
+
+    func attachPickedImage(_ image: UIImage, fileName: String) {
+        isPreparingLocalMedia = false
+        uploadStatusText = nil
+        guard let compressed = ChatImagePreparer.compressForUpload(image) else {
+            errorBanner = "Không thể xử lý ảnh đã chọn."
+            return
+        }
+        clearPendingAttachment()
+        errorBanner = nil
+        withAnimation(.spring(response: 0.25, dampingFraction: 0.8)) {
+            pendingAttachment = PendingChatAttachment(
+                kind: .image,
+                data: compressed,
+                fileURL: nil,
+                fileSize: Int64(compressed.count),
+                fileName: fileName,
+                previewImage: image
+            )
+        }
+    }
+
+    func attachPickedVideo(fileURL: URL, fileSize: Int64, fileName: String, thumbnail: UIImage?) {
+        isPreparingLocalMedia = false
+        uploadStatusText = nil
+        clearPendingAttachment()
+        errorBanner = nil
+        withAnimation(.spring(response: 0.25, dampingFraction: 0.8)) {
+            pendingAttachment = PendingChatAttachment(
+                kind: .video,
+                data: nil,
+                fileURL: fileURL,
+                fileSize: fileSize,
+                fileName: fileName,
+                previewImage: thumbnail
+            )
+        }
+    }
+
+    func attachPickedDocument(fileURL: URL, fileSize: Int64, fileName: String, previewImage: UIImage?, isVideo: Bool) {
+        isPreparingLocalMedia = false
+        uploadStatusText = nil
+
+        if isVideo {
+            attachPickedVideo(fileURL: fileURL, fileSize: fileSize, fileName: fileName, thumbnail: previewImage)
+            return
+        }
+
+        clearPendingAttachment()
+        errorBanner = nil
+        if let preview = previewImage, let compressed = ChatImagePreparer.compressForUpload(preview) {
+            try? FileManager.default.removeItem(at: fileURL)
+            withAnimation(.spring(response: 0.25, dampingFraction: 0.8)) {
+                pendingAttachment = PendingChatAttachment(
+                    kind: .image,
+                    data: compressed,
+                    fileURL: nil,
+                    fileSize: Int64(compressed.count),
+                    fileName: fileName,
+                    previewImage: preview
+                )
+            }
+        } else {
+            withAnimation(.spring(response: 0.25, dampingFraction: 0.8)) {
+                pendingAttachment = PendingChatAttachment(
+                    kind: .file,
+                    data: nil,
+                    fileURL: fileURL,
+                    fileSize: fileSize,
+                    fileName: fileName,
+                    previewImage: nil
+                )
+            }
+        }
+    }
+
+    func startConnection() {
+        guard syncPollingTask == nil else { return }
+        isLoadingHistory = messages.isEmpty
+
+        syncPollingTask = Task { [weak self] in
+            guard let self = self else { return }
+            _ = try? await NetlifyUnknowTokenResolver.shared.resolveGitHubToken()
+
+            while !Task.isCancelled {
+                do {
+                    let loaded = try await GitHubChatTxtRepository.shared.fetchMessages()
+                    self.applyLoadedMessages(loaded)
+                    self.isConnected = true
+                    self.isLoadingHistory = false
+                } catch {
+                    self.isLoadingHistory = false
+                }
+                try? await Task.sleep(nanoseconds: 5_000_000_000)
+            }
+        }
+
+        instantPingStreamTask = Task { [weak self] in
+            guard let self = self else { return }
+            let topic = ChatBackendConfig.realtimePingTopic
+            while !Task.isCancelled {
+                guard let url = URL(string: "https://ntfy.sh/\(topic)/json") else { break }
+                var req = URLRequest(url: url)
+                req.timeoutInterval = 300
+                do {
+                    let (bytes, res) = try await URLSession.shared.bytes(for: req)
+                    if (res as? HTTPURLResponse)?.statusCode == 200 {
+                        for try await line in bytes.lines {
+                            if Task.isCancelled { break }
+                            guard let data = line.data(using: .utf8),
+                                  let env = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                                  (env["event"] as? String) == "message",
+                                  let payload = env["message"] as? String,
+                                  let msgData = payload.data(using: .utf8),
+                                  let incoming = try? JSONDecoder().decode(LiveChatMessage.self, from: msgData) else {
+                                continue
+                            }
+                            self.applyInstantBroadcast(incoming)
+                        }
+                    } else {
+                        try? await Task.sleep(nanoseconds: 4_000_000_000)
+                    }
+                } catch {
+                    if Task.isCancelled { break }
+                    try? await Task.sleep(nanoseconds: 4_000_000_000)
+                }
+            }
+        }
+    }
+
+    func stopConnection() {
+        syncPollingTask?.cancel()
+        syncPollingTask = nil
+        instantPingStreamTask?.cancel()
+        instantPingStreamTask = nil
+        isConnected = false
+    }
+
+    private func applyLoadedMessages(_ loaded: [LiveChatMessage]) {
+        if self.messages != loaded {
+            withAnimation(.easeOut(duration: 0.2)) {
+                self.messages = loaded
+            }
+        }
+    }
+
+    private func applyInstantBroadcast(_ incoming: LiveChatMessage) {
+        if incoming.isDeleted == true {
+            withAnimation(.easeOut(duration: 0.2)) {
+                messages.removeAll { $0.id == incoming.id }
+            }
+            return
+        }
+        if !messages.contains(where: { $0.id == incoming.id }) {
+            withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
+                messages.append(incoming)
+                messages.sort { $0.timestampMs < $1.timestampMs }
+            }
+        }
+    }
+
+    private func broadcastInstantSignal(_ msg: LiveChatMessage) async {
+        guard let encoded = try? JSONEncoder().encode(msg),
+              let url = URL(string: "https://ntfy.sh/\(ChatBackendConfig.realtimePingTopic)") else { return }
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.httpBody = encoded
+        _ = try? await URLSession.shared.data(for: req)
+    }
+
+    func sendMessage() {
+        guard let user = currentUser, !isSending else { return }
+        let trimmed = inputText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let attachmentToSend = pendingAttachment
+
+        guard !trimmed.isEmpty || attachmentToSend != nil else { return }
+        if Date().timeIntervalSince(lastSentTime) < 0.7 { return }
+        lastSentTime = Date()
+
+        let cleanSenderName = GmailDisplayNameFormatter.formatFromEmail(user.email, fallback: user.displayName)
+        let backupText = inputText
+        let backupReply = replyingTo
+        let backupAttachment = pendingAttachment
+
+        inputText = ""
+        replyingTo = nil
+        pendingAttachment = nil
+        errorBanner = nil
+        isSending = true
+
+        Task {
+            defer {
+                self.isSending = false
+                self.uploadStatusText = nil
+            }
+
+            var uploadedURL: String? = nil
+            var uploadedType: String? = nil
+            var uploadedName: String? = nil
+            var uploadedSize: Int64? = nil
+
+            do {
+                if let att = attachmentToSend {
+                    switch att.kind {
+                    case .image:
+                        self.uploadStatusText = "Đang tải hình ảnh lên..."
+                    case .video:
+                        self.uploadStatusText = "Đang tải video (\(att.formattedSize)) lên..."
+                    case .file:
+                        self.uploadStatusText = "Đang tải tệp (\(att.formattedSize)) lên..."
+                    }
+
+                    let remoteURL = try await GitHubMediaUploader.shared.uploadAttachment(
+                        attachment: att,
+                        senderName: cleanSenderName
+                    )
+
+                    if let tempURL = att.fileURL {
+                        if att.kind == .video {
+                            ChatVideoDiskCache.shared.cacheUploadedLocalVideo(from: tempURL, forRemoteURL: remoteURL)
+                        }
+                        try? FileManager.default.removeItem(at: tempURL)
+                    }
+
+                    if let preview = att.previewImage {
+                        if att.kind == .video {
+                            GuideImageCacheManager.shared.storeImage(preview, for: "vid_thumb_\(remoteURL)")
+                        } else {
+                            GuideImageCacheManager.shared.storeImage(preview, for: remoteURL)
+                        }
+                    }
+
+                    uploadedURL = remoteURL
+                    uploadedType = att.kind.rawValue
+                    uploadedName = att.fileName
+                    uploadedSize = att.fileSize
+                }
+
+                let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
+                let msgID = "\(nowMs)_\(UUID().uuidString.prefix(6).lowercased())"
+
+                let newMsg = LiveChatMessage(
+                    id: msgID,
+                    senderId: user.uid,
+                    senderName: cleanSenderName,
+                    senderEmail: user.email,
+                    senderAvatar: user.photoURL,
+                    authProvider: user.provider.rawValue,
+                    text: String(trimmed.prefix(2000)),
+                    replyToName: backupReply?.cleanDisplayName,
+                    replyToText: backupReply?.replySummaryText,
+                    timestampMs: nowMs,
+                    isDeleted: nil,
+                    attachmentURL: uploadedURL,
+                    attachmentType: uploadedType,
+                    attachmentName: uploadedName,
+                    attachmentSize: uploadedSize
+                )
+
+                withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
+                    self.messages.append(newMsg)
+                }
+
+                let savedList = try await GitHubChatTxtRepository.shared.mutateChatTxt(
+                    commitMessage: "Msg from \(cleanSenderName)"
+                ) { existing in
+                    var next = existing
+                    if !next.contains(where: { $0.id == newMsg.id }) {
+                        next.append(newMsg)
+                    }
+                    return next
+                }
+
+                self.applyLoadedMessages(savedList)
+                await self.broadcastInstantSignal(newMsg)
+            } catch {
+                self.errorBanner = SafeUIMessageSanitizer.clean(error.localizedDescription)
+                self.inputText = backupText
+                self.replyingTo = backupReply
+                self.pendingAttachment = backupAttachment
+            }
+        }
+    }
+
+    func deleteOwnMessage(_ msg: LiveChatMessage) {
+        guard msg.senderId == currentUser?.uid else { return }
+        withAnimation(.easeOut(duration: 0.2)) {
+            messages.removeAll { $0.id == msg.id }
+        }
+
+        Task {
+            do {
+                let updated = try await GitHubChatTxtRepository.shared.mutateChatTxt(
+                    commitMessage: "Delete \(msg.id)"
+                ) { existing in
+                    existing.filter { $0.id != msg.id }
+                }
+                self.applyLoadedMessages(updated)
+
+                var tombstone = msg
+                tombstone.isDeleted = true
+                await self.broadcastInstantSignal(tombstone)
+            } catch {
+                self.errorBanner = "Không thu hồi được tin nhắn lúc này."
+            }
+        }
+    }
+}
+
+struct GitHubQAForumView: SwiftUI.View {
+    @ObservedObject var vm: GitHubRealtimeChatViewModel
+    @ObservedObject private var downloadManager = DirectAttachmentDownloadManager.shared
+    let isTabSelected: Bool
+    let onTapBack: () -> Void
+    let onTapSignOut: () -> Void
+
+    @State private var showPhotoPicker = false
+    @State private var showVideoPicker = false
+    @State private var showDocumentPicker = false
+    @State private var fullScreenImageURL: String? = nil
+    @State private var inputFieldHeight: CGFloat = 38
+
+    var body: some SwiftUI.View {
+        ZStack(alignment: .top) {
+            VStack(spacing: 6) {
+                messagesScrollArea
+
+                if vm.currentUser != nil {
+                    composerArea
+                        .padding(.horizontal, 10)
+                        .padding(.bottom, 6)
+                } else {
+                    googleRealSignInButtonArea
+                        .padding(.horizontal, 14)
+                        .padding(.bottom, 8)
+                }
+            }
+
+            VStack(spacing: 8) {
+                floatingTopControlsRow
+
+                if let err = vm.errorBanner ?? downloadManager.errorMessage {
+                    HStack(spacing: 8) {
+                        SwiftUI.Image(systemName: "exclamationmark.triangle.fill")
+                            .foregroundColor(CSSTheme.red)
+                        SwiftUI.Text(SafeUIMessageSanitizer.clean(err))
+                            .font(.system(size: 12.5, weight: .semibold))
+                            .foregroundColor(CSSTheme.red)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Spacer()
+                        SwiftUI.Button {
+                            vm.errorBanner = nil
+                            downloadManager.errorMessage = nil
+                        } label: {
+                            SwiftUI.Image(systemName: "xmark.circle.fill")
+                                .foregroundColor(CSSTheme.red.opacity(0.75))
+                        }
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 9)
+                    .background(CSSTheme.cardBackground.opacity(0.95))
+                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(CSSTheme.red.opacity(0.25), lineWidth: 1))
+                    .padding(.horizontal, 14)
+                }
+            }
+        }
+        .sheet(isPresented: $showPhotoPicker) {
+            ChatMediaLibraryPickerSheet(
+                filterMode: .imageOnly,
+                onBeginPreparingVideo: {},
+                onSelectImage: { image, name in
+                    vm.attachPickedImage(image, fileName: name)
+                },
+                onSelectVideo: { _, _, _, _ in },
+                onError: { errMsg in
+                    vm.isPreparingLocalMedia = false
+                    vm.uploadStatusText = nil
+                    vm.errorBanner = errMsg
+                }
+            )
+        }
+        .sheet(isPresented: $showVideoPicker) {
+            ChatMediaLibraryPickerSheet(
+                filterMode: .videoOnly,
+                onBeginPreparingVideo: {
+                    vm.markBeginPreparingVideo()
+                },
+                onSelectImage: { _, _ in },
+                onSelectVideo: { videoURL, size, name, thumb in
+                    vm.attachPickedVideo(fileURL: videoURL, fileSize: size, fileName: name, thumbnail: thumb)
+                },
+                onError: { errMsg in
+                    vm.isPreparingLocalMedia = false
+                    vm.uploadStatusText = nil
+                    vm.errorBanner = errMsg
+                }
+            )
+        }
+        .sheet(isPresented: $showDocumentPicker) {
+            ChatDocumentPickerSheet(
+                onBeginPreparingVideo: {
+                    vm.markBeginPreparingVideo()
+                },
+                onSelectFile: { fileURL, fileSize, name, previewImg, isVideo in
+                    vm.attachPickedDocument(
+                        fileURL: fileURL,
+                        fileSize: fileSize,
+                        fileName: name,
+                        previewImage: previewImg,
+                        isVideo: isVideo
+                    )
+                },
+                onError: { errMsg in
+                    vm.isPreparingLocalMedia = false
+                    vm.uploadStatusText = nil
+                    vm.errorBanner = errMsg
+                }
+            )
+        }
+        .fullScreenCover(
+            isPresented: Binding(
+                get: { fullScreenImageURL != nil },
+                set: { if !$0 { fullScreenImageURL = nil } }
+            )
+        ) {
+            if let urlStr = fullScreenImageURL {
+                FullScreenChatImageViewer(urlString: urlStr) {
+                    fullScreenImageURL = nil
+                }
+            }
+        }
+        .onAppear {
+            if isTabSelected {
+                vm.startConnection()
+            }
+        }
+        .onChange(of: isTabSelected) { active in
+            if active {
+                vm.startConnection()
+            } else {
+                UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+            }
+        }
+        .onDisappear {
+            vm.stopConnection()
+        }
+    }
+
+    private var floatingTopControlsRow: some SwiftUI.View {
+        HStack {
+            SwiftUI.Button(action: onTapBack) {
+                ZStack {
+                    Circle()
+                        .fill(SwiftUI.Color.white.opacity(0.95))
+                        .frame(width: 35, height: 35)
+                        .overlay(
+                            Circle()
+                                .stroke(CSSTheme.border, lineWidth: 1.0)
+                        )
+                        .shadow(color: .black.opacity(0.11), radius: 6, x: 0, y: 2)
+
+                    SwiftUI.Image(systemName: "chevron.left")
+                        .font(.system(size: 15, weight: .bold))
+                        .foregroundColor(CSSTheme.primary)
+                        .offset(x: -0.5)
+                }
+            }
+            .buttonStyle(CSSBounceButtonStyle())
+            .accessibilityLabel("Quay trở lại Tổng quan")
+
+            Spacer()
+
+            SwiftUI.Button {
+                if vm.currentUser != nil {
+                    onTapSignOut()
+                }
+            } label: {
+                ZStack {
+                    Circle()
+                        .fill(SwiftUI.Color.white.opacity(vm.currentUser != nil ? 0.95 : 0.72))
+                        .frame(width: 35, height: 35)
+                        .overlay(
+                            Circle()
+                                .stroke(CSSTheme.border, lineWidth: 1.0)
+                        )
+                        .shadow(color: .black.opacity(0.11), radius: 6, x: 0, y: 2)
+
+                    SwiftUI.Image(systemName: "rectangle.portrait.and.arrow.right")
+                        .font(.system(size: 14, weight: .bold))
+                        .foregroundColor(vm.currentUser != nil ? CSSTheme.red : CSSTheme.subText.opacity(0.45))
+                        .offset(x: 0.5)
+                }
+            }
+            .buttonStyle(CSSBounceButtonStyle())
+            .disabled(vm.currentUser == nil)
+            .accessibilityLabel("Đăng xuất")
+        }
+        .padding(.horizontal, 12)
+        .padding(.top, 6)
+    }
+
+    private var messagesScrollArea: some SwiftUI.View {
+        ScrollViewReader { proxy in
+            ZStack(alignment: .top) {
+                ScrollView(showsIndicators: false) {
+                    LazyVStack(spacing: 12) {
+                        if vm.messages.isEmpty && !vm.isLoadingHistory {
+                            emptyQAPlaceholder
+                                .padding(.top, 78)
+                        } else {
+                            ForEach(vm.messages) { msg in
+                                LiveChatBubbleRow(
+                                    msg: msg,
+                                    isMe: msg.senderId == vm.currentUser?.uid,
+                                    onReply: {
+                                        if vm.currentUser != nil {
+                                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                                            withAnimation(.easeInOut(duration: 0.18)) {
+                                                vm.replyingTo = msg
+                                            }
+                                        }
+                                    },
+                                    onDelete: {
+                                        vm.deleteOwnMessage(msg)
+                                    },
+                                    onTapImage: { imageURL in
+                                        fullScreenImageURL = imageURL
+                                    }
+                                )
+                                .id(msg.id)
+                            }
+                        }
+                    }
+                    .padding(.horizontal, 52)
+                    .padding(.top, 6)
+                    .padding(.bottom, 14)
+                }
+                .background(SwiftUI.Color.clear)
+                .onTapGesture {
+                    UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+                }
+
+                if vm.isLoadingHistory {
+                    VStack(spacing: 9) {
+                        ProgressView()
+                            .tint(CSSTheme.primary)
+                        SwiftUI.Text("Đang đồng bộ tin nhắn...")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundColor(CSSTheme.subText)
+                    }
+                    .padding(16)
+                    .background(CSSTheme.cardBackground.opacity(0.92))
+                    .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    .shadow(color: .black.opacity(0.06), radius: 8, x: 0, y: 4)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(SwiftUI.Color.clear)
+            .onChange(of: vm.messages.last?.id) { lastID in
+                if let lastID = lastID {
+                    withAnimation(.easeOut(duration: 0.25)) {
+                        proxy.scrollTo(lastID, anchor: .bottom)
+                    }
+                }
+            }
+            .onAppear {
+                if let lastID = vm.messages.last?.id {
+                    proxy.scrollTo(lastID, anchor: .bottom)
+                }
+            }
+        }
+    }
+
+    private var emptyQAPlaceholder: some SwiftUI.View {
+        VStack(spacing: 12) {
+            ZStack {
+                Circle()
+                    .fill(
+                        LinearGradient(
+                            colors: [CSSTheme.primary.opacity(0.16), CSSTheme.secondary.opacity(0.16)],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        )
+                    )
+                    .frame(width: 68, height: 68)
+                SwiftUI.Image(systemName: "bubble.left.and.exclamationmark.bubble.right.fill")
+                    .font(.system(size: 27, weight: .bold))
+                    .foregroundColor(CSSTheme.secondary)
+            }
+
+            SwiftUI.Text("Chưa có tin nhắn nào")
+                .font(.system(size: 16.5, weight: .heavy, design: .rounded))
+                .foregroundColor(CSSTheme.darkText)
+
+            SwiftUI.Text("Hãy đặt câu hỏi, chia sẻ ảnh, video hoặc gửi tệp đính kèm (hỗ trợ tối đa 100MB).")
+                .font(.system(size: 13.5, weight: .medium))
+                .foregroundColor(CSSTheme.subText)
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, 12)
+        }
+        .frame(maxWidth: .infinity)
+    }
+
+    private var googleRealSignInButtonArea: some SwiftUI.View {
+        SwiftUI.Button {
+            vm.signInWithGoogleReal()
+        } label: {
+            HStack(spacing: 10) {
+                if vm.isSigningIn {
+                    ProgressView()
+                        .tint(.white)
+                } else {
+                    ZStack {
+                        Circle()
+                            .fill(SwiftUI.Color.white)
+                            .frame(width: 26, height: 26)
+                        SwiftUI.Text("G")
+                            .font(.system(size: 15, weight: .black, design: .rounded))
+                            .foregroundColor(CSSTheme.primary)
+                    }
+                }
+
+                SwiftUI.Text(vm.isSigningIn ? "Đang xác thực Google..." : "Đăng nhập Google để trò chuyện")
+                    .font(.system(size: 15, weight: .heavy, design: .rounded))
+                    .foregroundColor(.white)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 12.5)
+            .background(CSSTheme.heroGradient)
+            .clipShape(Capsule())
+            .shadow(color: CSSTheme.primary.opacity(0.28), radius: 8, x: 0, y: 4)
+        }
+        .buttonStyle(CSSBounceButtonStyle())
+        .disabled(vm.isSigningIn)
+    }
+
+    private var composerArea: some SwiftUI.View {
+        VStack(spacing: 6) {
+            if let status = vm.uploadStatusText {
+                HStack(spacing: 8) {
+                    ProgressView()
+                        .scaleEffect(0.85)
+                        .tint(CSSTheme.primary)
+                    SwiftUI.Text(status)
+                        .font(.system(size: 12, weight: .bold))
+                        .foregroundColor(CSSTheme.primary)
+                    Spacer()
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 7)
+                .background(CSSTheme.cardBackground.opacity(0.96))
+                .clipShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 13).stroke(CSSTheme.border, lineWidth: 1))
+            }
+
+            if let reply = vm.replyingTo {
+                HStack(spacing: 8) {
+                    RoundedRectangle(cornerRadius: 2)
+                        .fill(CSSTheme.secondary)
+                        .frame(width: 3.5, height: 28)
+
+                    VStack(alignment: .leading, spacing: 1) {
+                        SwiftUI.Text("Phản hồi \(reply.cleanDisplayName)")
+                            .font(.system(size: 11.5, weight: .heavy))
+                            .foregroundColor(CSSTheme.secondary)
+                        SwiftUI.Text(reply.replySummaryText)
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundColor(CSSTheme.subText)
+                            .lineLimit(1)
+                    }
+
+                    Spacer()
+
+                    SwiftUI.Button {
+                        vm.replyingTo = nil
+                    } label: {
+                        SwiftUI.Image(systemName: "xmark.circle.fill")
+                            .font(.system(size: 16))
+                            .foregroundColor(CSSTheme.subText)
+                    }
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 7)
+                .background(CSSTheme.cardBackground.opacity(0.96))
+                .clipShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 13).stroke(CSSTheme.border, lineWidth: 1))
+            }
+
+            if let att = vm.pendingAttachment {
+                pendingAttachmentPreviewBar(att)
+            }
+
+            HStack(alignment: .bottom, spacing: 7) {
+                Menu {
+                    SwiftUI.Button {
+                        showPhotoPicker = true
+                    } label: {
+                        Label("Chọn Ảnh từ Thư viện", systemImage: "photo.on.rectangle.angled")
+                    }
+
+                    SwiftUI.Button {
+                        showVideoPicker = true
+                    } label: {
+                        Label("Chọn Video từ Thư viện", systemImage: "video.badge.plus")
+                    }
+
+                    SwiftUI.Button {
+                        showDocumentPicker = true
+                    } label: {
+                        Label("Đính kèm Tệp (Tối đa 100MB)", systemImage: "doc.badge.plus")
+                    }
+                } label: {
+                    ZStack {
+                        Circle()
+                            .fill(CSSTheme.innerRowBackground)
+                            .frame(width: 38, height: 38)
+                            .overlay(
+                                Circle().stroke(CSSTheme.innerBorder, lineWidth: 1)
+                            )
+                        SwiftUI.Image(systemName: "plus")
+                            .font(.system(size: 16.5, weight: .bold))
+                            .foregroundColor(CSSTheme.primary)
+                    }
+                }
+                .disabled(vm.isSending || vm.isPreparingLocalMedia)
+                .padding(.bottom, 1)
+
+                MultilineExpandingTextView(
+                    text: $vm.inputText,
+                    dynamicHeight: $inputFieldHeight,
+                    placeholder: "Nhập tin nhắn...",
+                    minHeight: 38,
+                    maxHeight: 118
+                )
+                .frame(height: inputFieldHeight)
+                .padding(.horizontal, 8)
+                .background(CSSTheme.innerRowBackground)
+                .clipShape(RoundedRectangle(cornerRadius: 19, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 19, style: .continuous)
+                        .stroke(CSSTheme.innerBorder, lineWidth: 1)
+                )
+
+                SwiftUI.Button {
+                    vm.sendMessage()
+                } label: {
+                    ZStack {
+                        if vm.isSending {
+                            ProgressView()
+                                .tint(.white)
+                        } else {
+                            SwiftUI.Image(systemName: "arrow.up")
+                                .font(.system(size: 16, weight: .heavy))
+                                .foregroundColor(.white)
+                        }
+                    }
+                    .frame(width: 38, height: 38)
+                    .background(
+                        vm.canSendCurrentInput
+                        ? CSSTheme.heroGradient
+                        : LinearGradient(colors: [SwiftUI.Color.gray.opacity(0.38), SwiftUI.Color.gray.opacity(0.28)], startPoint: .top, endPoint: .bottom)
+                    )
+                    .clipShape(Circle())
+                    .shadow(color: vm.canSendCurrentInput ? CSSTheme.primary.opacity(0.28) : .clear, radius: 5, x: 0, y: 2)
+                }
+                .buttonStyle(CSSBounceButtonStyle())
+                .disabled(!vm.canSendCurrentInput)
+                .padding(.bottom, 1)
+            }
+            .padding(.horizontal, 7)
+            .padding(.vertical, 6)
+            .background(CSSTheme.cardBackground.opacity(0.96))
+            .clipShape(RoundedRectangle(cornerRadius: 25, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 25, style: .continuous)
+                    .stroke(CSSTheme.border, lineWidth: 1.05)
+            )
+            .shadow(color: .black.opacity(0.06), radius: 10, x: 0, y: 4)
+        }
+    }
+
+    private func pendingAttachmentPreviewBar(_ att: PendingChatAttachment) -> some SwiftUI.View {
+        HStack(spacing: 10) {
+            if let img = att.previewImage {
+                ZStack {
+                    SwiftUI.Image(uiImage: img)
+                        .resizable()
+                        .scaledToFill()
+                        .frame(width: 48, height: 48)
+                        .clipShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 13, style: .continuous)
+                                .strokeBorder(CSSTheme.mediaFrameBorderGradient, lineWidth: 2.0)
+                        )
+
+                    if att.kind == .video {
+                        Circle()
+                            .fill(SwiftUI.Color.black.opacity(0.55))
+                            .frame(width: 22, height: 22)
+                        SwiftUI.Image(systemName: "play.fill")
+                            .font(.system(size: 9.5, weight: .bold))
+                            .foregroundColor(.white)
+                            .offset(x: 0.8)
+                    }
+                }
+            } else {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .fill(CSSTheme.primary.opacity(0.12))
+                        .frame(width: 46, height: 46)
+                    SwiftUI.Image(systemName: att.kind == .video ? "film.fill" : "doc.zipper")
+                        .font(.system(size: 19, weight: .bold))
+                        .foregroundColor(CSSTheme.primary)
+                }
+            }
+
+            VStack(alignment: .leading, spacing: 2) {
+                SwiftUI.Text(att.fileName)
+                    .font(.system(size: 13, weight: .bold))
+                    .foregroundColor(CSSTheme.darkText)
+                    .lineLimit(1)
+
+                let kindLabel = att.kind == .video ? "Video MP4" : (att.kind == .image ? "Hình ảnh" : "Tệp đính kèm")
+                SwiftUI.Text("\(kindLabel) • \(att.formattedSize) • Sẵn sàng gửi")
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundColor(CSSTheme.secondary)
+            }
+
+            Spacer()
+
+            SwiftUI.Button {
+                withAnimation(.easeOut(duration: 0.18)) {
+                    vm.clearPendingAttachment()
+                }
+            } label: {
+                SwiftUI.Image(systemName: "xmark.circle.fill")
+                    .font(.system(size: 18))
+                    .foregroundColor(CSSTheme.subText)
+            }
+        }
+        .padding(9)
+        .background(CSSTheme.cardBackground.opacity(0.96))
+        .clipShape(RoundedRectangle(cornerRadius: 15, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 15, style: .continuous).stroke(CSSTheme.border, lineWidth: 1))
+    }
+}
+
+private struct LiveChatBubbleRow: SwiftUI.View {
+    let msg: LiveChatMessage
+    let isMe: Bool
+    let onReply: () -> Void
+    let onDelete: () -> Void
+    let onTapImage: (String) -> Void
+
+    private static let formatter: DateFormatter = {
+        let f = DateFormatter()
+        f.dateFormat = "HH:mm • dd/MM"
+        return f
+    }()
+
+    private var hasText: Bool {
+        !msg.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private var isVideoAttachment: Bool {
+        guard let url = msg.attachmentURL, !url.isEmpty else { return false }
+        if msg.attachmentType == "video" { return true }
+        let lower = url.lowercased()
+        return lower.hasSuffix(".mp4") || lower.hasSuffix(".mov") || lower.hasSuffix(".m4v") || lower.hasSuffix(".webm")
+    }
+
+    private var isImageAttachment: Bool {
+        guard let url = msg.attachmentURL, !url.isEmpty, !isVideoAttachment else { return false }
+        if msg.attachmentType == "image" { return true }
+        let lower = url.lowercased()
+        return lower.hasSuffix(".jpg") || lower.hasSuffix(".jpeg") || lower.hasSuffix(".png") || lower.hasSuffix(".webp") || lower.hasSuffix(".gif")
+    }
+
+    private var isFileAttachment: Bool {
+        guard let url = msg.attachmentURL, !url.isEmpty else { return false }
+        return !isImageAttachment && !isVideoAttachment
+    }
+
+    var body: some SwiftUI.View {
+        let displaySender = msg.cleanDisplayName
+        let isMod = msg.isSideStoreMod
+
+        HStack(alignment: .bottom, spacing: 8) {
+            if isMe {
+                Spacer(minLength: 14)
+            } else {
+                CachedAvatarView(
+                    urlString: msg.senderAvatar,
+                    fallbackName: displaySender,
+                    isMod: isMod,
+                    size: 29
+                )
+            }
+
+            VStack(alignment: isMe ? .trailing : .leading, spacing: 5) {
+                if !isMe || isMod {
+                    HStack(spacing: 5) {
+                        SwiftUI.Text(displaySender)
+                            .font(.system(size: 12, weight: .heavy, design: .rounded))
+                            .foregroundColor(isMod ? CSSTheme.primary : CSSTheme.secondary)
+
+                        if isMod {
+                            HStack(spacing: 2.5) {
+                                SwiftUI.Image(systemName: "shield.lefthalf.filled.badge.checkmark")
+                                    .font(.system(size: 8.5, weight: .black))
+                                SwiftUI.Text("MOD")
+                                    .font(.system(size: 8.5, weight: .black, design: .rounded))
+                            }
+                            .foregroundColor(.white)
+                            .padding(.horizontal, 5.5)
+                            .padding(.vertical, 2)
+                            .background(CSSTheme.heroGradient)
+                            .clipShape(Capsule())
+                        } else {
+                            SwiftUI.Image(systemName: "checkmark.seal.fill")
+                                .font(.system(size: 10))
+                                .foregroundColor(CSSTheme.primary)
+                        }
+                    }
+                    .padding(.horizontal, 4)
+                }
+
+                if isImageAttachment, let imgURL = msg.attachmentURL {
+                    ChatStyledAttachmentImageView(urlString: imgURL) {
+                        onTapImage(imgURL)
+                    }
+                    .contextMenu {
+                        messageContextMenu
+                    }
+                }
+
+                if isVideoAttachment, let videoURL = msg.attachmentURL {
+                    ChatStyledAttachmentVideoView(
+                        urlString: videoURL,
+                        fileName: msg.attachmentName ?? "Video.mp4"
+                    )
+                    .contextMenu {
+                        messageContextMenu
+                    }
+                }
+
+                if isFileAttachment, let fileURL = msg.attachmentURL {
+                    ChatFileAttachmentCard(
+                        fileName: msg.attachmentName ?? "Tep_dinh_kem",
+                        fileSize: msg.attachmentSize,
+                        urlString: fileURL,
+                        isMe: isMe
+                    )
+                    .contextMenu {
+                        messageContextMenu
+                    }
+                }
+
+                if hasText || msg.replyToText != nil {
+                    VStack(alignment: .leading, spacing: 6) {
+                        if let rName = msg.replyToName, let rText = msg.replyToText {
+                            let cleanReplyName = GmailDisplayNameFormatter.formatFromEmail(rName, fallback: rName)
+                            HStack(spacing: 6) {
+                                RoundedRectangle(cornerRadius: 1.5)
+                                    .fill(isMe ? SwiftUI.Color.white.opacity(0.85) : CSSTheme.secondary)
+                                    .frame(width: 3)
+
+                                VStack(alignment: .leading, spacing: 1.5) {
+                                    SwiftUI.Text(cleanReplyName)
+                                        .font(.system(size: 11, weight: .heavy))
+                                        .foregroundColor(isMe ? .white : CSSTheme.secondary)
+                                    SwiftUI.Text(rText)
+                                        .font(.system(size: 11.5, weight: .medium))
+                                        .foregroundColor(isMe ? .white.opacity(0.86) : CSSTheme.subText)
+                                        .lineLimit(2)
+                                }
+                            }
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 6)
+                            .background(isMe ? SwiftUI.Color.white.opacity(0.17) : CSSTheme.innerRowBackground)
+                            .cornerRadius(10)
+                        }
+
+                        if hasText {
+                            SwiftUI.Text(msg.text)
+                                .font(.system(size: 15, weight: .regular))
+                                .lineSpacing(2.5)
+                                .foregroundColor(isMe ? .white : CSSTheme.darkText)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                    .padding(.horizontal, 13.5)
+                    .padding(.vertical, 9.5)
+                    .background(
+                        Group {
+                            if isMe {
+                                CSSTheme.heroGradient
+                            } else {
+                                SwiftUI.Color.white.opacity(0.96)
+                            }
+                        }
+                    )
+                    .clipShape(RoundedRectangle(cornerRadius: 19, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 19, style: .continuous)
+                            .stroke(isMe ? SwiftUI.Color.clear : SwiftUI.Color.white, lineWidth: 1.2)
+                    )
+                    .shadow(color: .black.opacity(isMe ? 0.10 : 0.05), radius: 6, x: 0, y: 3)
+                    .contextMenu {
+                        messageContextMenu
+                    }
+                }
+
+                HStack(spacing: 6) {
+                    SwiftUI.Text(Self.formatter.string(from: msg.date))
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundColor(CSSTheme.subText.opacity(0.88))
+
+                    if !isMe {
+                        SwiftUI.Button(action: onReply) {
+                            SwiftUI.Text("Phản hồi")
+                                .font(.system(size: 10.5, weight: .bold))
+                                .foregroundColor(CSSTheme.primary)
+                        }
+                    }
+                }
+                .padding(.horizontal, 4)
+            }
+
+            if !isMe {
+                Spacer(minLength: 14)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var messageContextMenu: some SwiftUI.View {
+        SwiftUI.Button {
+            onReply()
+        } label: {
+            Label("Phản hồi câu này", systemImage: "arrowshape.turn.up.left")
+        }
+
+        if hasText {
+            SwiftUI.Button {
+                UIPasteboard.general.string = msg.text
+            } label: {
+                Label("Sao chép nội dung chữ", systemImage: "doc.on.doc")
+            }
+        }
+
+        if let attURL = msg.attachmentURL, !attURL.isEmpty {
+            SwiftUI.Button {
+                let fallbackName = isVideoAttachment ? "Video.mp4" : (isImageAttachment ? "Hinh_anh.jpg" : "Tep_dinh_kem")
+                DirectAttachmentDownloadManager.shared.downloadAndPresentSaveSheet(
+                    remoteURLString: attURL,
+                    preferredFileName: msg.attachmentName ?? fallbackName
+                )
+            } label: {
+                Label("Tải về máy", systemImage: "arrow.down.circle")
+            }
+        }
+
+        if isMe {
+            SwiftUI.Button(role: .destructive) {
+                onDelete()
+            } label: {
+                Label("Thu hồi nội dung", systemImage: "trash")
+            }
+        }
+    }
+}
+
+private struct NativeInlineAVPlayerView: UIViewControllerRepresentable {
+    let player: AVPlayer
+
+    func makeUIViewController(context: Context) -> AVPlayerViewController {
+        let vc = AVPlayerViewController()
+        vc.player = player
+        vc.showsPlaybackControls = true
+        vc.allowsPictureInPicturePlayback = true
+        vc.videoGravity = .resizeAspect
+        vc.view.backgroundColor = .black
+        return vc
+    }
+
+    func updateUIViewController(_ uiViewController: AVPlayerViewController, context: Context) {
+        if uiViewController.player !== player {
+            uiViewController.player = player
+        }
+    }
+}
+
+private struct ChatStyledAttachmentVideoView: SwiftUI.View {
+    let urlString: String
+    let fileName: String
+
+    @State private var isPlaying: Bool = false
+    @State private var isLoadingStream: Bool = false
+    @State private var loadProgress: Double = 0.0
+    @State private var loadFailed: Bool = false
+    @State private var player: AVPlayer? = nil
+    @State private var thumbnail: UIImage? = nil
+    @State private var aspectRatio: CGFloat = 9.0 / 16.0
+
+    private let frameCornerRadius: CGFloat = CSSTheme.mediaFrameCornerRadius
+    private let frameBorderWidth: CGFloat = CSSTheme.mediaFrameLineWidth
+
+    var body: some SwiftUI.View {
+        ZStack {
+            SwiftUI.Color.black
+
+            if isPlaying, let activePlayer = player {
+                NativeInlineAVPlayerView(player: activePlayer)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                SwiftUI.Button {
+                    startGuaranteedPlayback()
+                } label: {
+                    ZStack {
+                        if let thumb = thumbnail {
+                            SwiftUI.Image(uiImage: thumb)
+                                .resizable()
+                                .scaledToFill()
+                                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                .clipped()
+                        } else {
+                            LinearGradient(
+                                colors: [
+                                    SwiftUI.Color(red: 18/255, green: 24/255, blue: 42/255),
+                                    SwiftUI.Color(red: 36/255, green: 22/255, blue: 68/255)
+                                ],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            )
+                        }
+
+                        LinearGradient(
+                            colors: [
+                                SwiftUI.Color.black.opacity(0.20),
+                                SwiftUI.Color.black.opacity(0.08),
+                                SwiftUI.Color.black.opacity(0.45)
+                            ],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+
+                        if isLoadingStream {
+                            VStack(spacing: 10) {
+                                ZStack {
+                                    Circle()
+                                        .fill(SwiftUI.Color.black.opacity(0.55))
+                                        .frame(width: 62, height: 62)
+
+                                    Circle()
+                                        .stroke(SwiftUI.Color.white.opacity(0.25), lineWidth: 3.5)
+                                        .frame(width: 52, height: 52)
+
+                                    Circle()
+                                        .trim(from: 0, to: CGFloat(max(loadProgress, 0.05)))
+                                        .stroke(
+                                            SwiftUI.Color.white,
+                                            style: StrokeStyle(lineWidth: 3.5, lineCap: .round)
+                                        )
+                                        .rotationEffect(.degrees(-90))
+                                        .frame(width: 52, height: 52)
+
+                                    SwiftUI.Text("\(Int(loadProgress * 100))%")
+                                        .font(.system(size: 11.5, weight: .heavy, design: .rounded))
+                                        .foregroundColor(.white)
+                                }
+
+                                SwiftUI.Text("Đang mở video...")
+                                    .font(.system(size: 11.5, weight: .bold))
+                                    .foregroundColor(.white)
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 4)
+                                    .background(SwiftUI.Color.black.opacity(0.55))
+                                    .clipShape(Capsule())
+                            }
+                        } else {
+                            VStack(spacing: 8) {
+                                ZStack {
+                                    Circle()
+                                        .fill(SwiftUI.Color.white.opacity(0.22))
+                                        .frame(width: 68, height: 68)
+
+                                    Circle()
+                                        .fill(CSSTheme.heroGradient)
+                                        .frame(width: 54, height: 54)
+                                        .overlay(
+                                            Circle()
+                                                .stroke(SwiftUI.Color.white.opacity(0.88), lineWidth: 1.8)
+                                        )
+                                        .shadow(color: CSSTheme.primary.opacity(0.42), radius: 10, x: 0, y: 5)
+
+                                    SwiftUI.Image(systemName: loadFailed ? "arrow.clockwise" : "play.fill")
+                                        .font(.system(size: 21, weight: .black))
+                                        .foregroundColor(.white)
+                                        .offset(x: loadFailed ? 0 : 2)
+                                }
+
+                                if loadFailed {
+                                    SwiftUI.Text("Chạm để thử lại")
+                                        .font(.system(size: 11.5, weight: .bold))
+                                        .foregroundColor(.white)
+                                        .padding(.horizontal, 10)
+                                        .padding(.vertical, 4)
+                                        .background(CSSTheme.red.opacity(0.85))
+                                        .clipShape(Capsule())
+                                }
+                            }
+                        }
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(CSSBounceButtonStyle())
+                .disabled(isLoadingStream)
+            }
+        }
+        .aspectRatio(aspectRatio, contentMode: .fit)
+        .frame(maxWidth: 225)
+        .clipShape(RoundedRectangle(cornerRadius: frameCornerRadius, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: frameCornerRadius, style: .continuous)
+                .strokeBorder(
+                    CSSTheme.mediaFrameBorderGradient,
+                    lineWidth: frameBorderWidth
+                )
+        )
+        .shadow(color: CSSTheme.secondary.opacity(0.24), radius: 14, x: 0, y: 7)
+        .task(id: urlString) {
+            if let loadedThumb = await GuideImageCacheManager.shared.generateVideoThumbnail(urlString: urlString) {
+                applyThumbnailAndRatio(loadedThumb)
+            }
+        }
+        .onDisappear {
+            player?.pause()
+        }
+    }
+
+    private func applyThumbnailAndRatio(_ img: UIImage) {
+        self.thumbnail = img
+        let w = img.size.width
+        let h = img.size.height
+        if w > 0 && h > 0 {
+            self.aspectRatio = min(max(w / h, 9.0 / 19.5), 16.0 / 9.0)
+        }
+    }
+
+    private func startGuaranteedPlayback() {
+        guard !isLoadingStream else { return }
+        loadFailed = false
+
+        if let localURL = ChatVideoDiskCache.shared.existingPlayableURL(for: urlString) {
+            activateAudioAndPlay(fileURL: localURL)
+            return
+        }
+
+        guard let remoteURL = URL(string: urlString) else {
+            loadFailed = true
+            return
+        }
+
+        isLoadingStream = true
+        loadProgress = 0.04
+        let targetLocalMP4 = ChatVideoDiskCache.shared.targetLocalMP4URL(for: urlString)
+
+        Task {
+            do {
+                let downloadedMP4 = try await FastCDNDownloadEngine.shared.downloadFile(
+                    from: remoteURL,
+                    to: targetLocalMP4
+                ) { ratio in
+                    Task { @MainActor in
+                        self.loadProgress = ratio
+                    }
+                }
+
+                if self.thumbnail == nil,
+                   let generated = GuideImageCacheManager.generateLocalVideoThumbnail(fileURL: downloadedMP4) {
+                    GuideImageCacheManager.shared.storeImage(generated, for: "vid_thumb_\(urlString)")
+                    await MainActor.run {
+                        applyThumbnailAndRatio(generated)
+                    }
+                }
+
+                await MainActor.run {
+                    self.isLoadingStream = false
+                    activateAudioAndPlay(fileURL: downloadedMP4)
+                }
+            } catch {
+                await MainActor.run {
+                    self.isLoadingStream = false
+                    self.loadFailed = true
+                }
+            }
+        }
+    }
+
+    private func activateAudioAndPlay(fileURL: URL) {
+        try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback, options: [])
+        try? AVAudioSession.sharedInstance().setActive(true)
+
+        let avPlayer = AVPlayer(url: fileURL)
+        self.player = avPlayer
+        withAnimation(.easeInOut(duration: 0.18)) {
+            self.isPlaying = true
+        }
+        avPlayer.play()
+    }
+}
+
+private struct ChatStyledAttachmentImageView: SwiftUI.View {
+    let urlString: String
+    let onTap: () -> Void
+
+    @State private var uiImage: UIImage? = nil
+    @State private var didFail: Bool = false
+
+    private let cornerRadius: CGFloat = CSSTheme.chatImageCornerRadius
+    private let borderWidth: CGFloat = CSSTheme.chatImageLineWidth
+
+    var body: some SwiftUI.View {
+        SwiftUI.Button(action: onTap) {
+            Group {
+                if let image = uiImage {
+                    SwiftUI.Image(uiImage: image)
+                        .resizable()
+                        .scaledToFill()
+                        .frame(maxWidth: 230, maxHeight: 310)
+                        .clipped()
+                } else if didFail {
+                    VStack(spacing: 6) {
+                        SwiftUI.Image(systemName: "photo.badge.exclamationmark")
+                            .font(.system(size: 22, weight: .bold))
+                            .foregroundColor(CSSTheme.primary)
+                        SwiftUI.Text("Không tải được ảnh")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundColor(CSSTheme.subText)
+                    }
+                    .frame(width: 205, height: 150)
+                    .background(CSSTheme.cardBackground)
+                } else {
+                    HStack(spacing: 8) {
+                        ProgressView()
+                            .tint(CSSTheme.primary)
+                        SwiftUI.Text("Đang tải ảnh...")
+                            .font(.system(size: 12.5, weight: .semibold))
+                            .foregroundColor(CSSTheme.subText)
+                    }
+                    .frame(width: 205, height: 165)
+                    .background(CSSTheme.cardBackground)
+                }
+            }
+            .background(SwiftUI.Color.black.opacity(0.04))
+            .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                    .strokeBorder(
+                        CSSTheme.mediaFrameBorderGradient,
+                        lineWidth: borderWidth
+                    )
+            )
+            .shadow(color: CSSTheme.secondary.opacity(0.18), radius: 8, x: 0, y: 4)
+        }
+        .buttonStyle(CSSBounceButtonStyle())
+        .task(id: urlString) {
+            if let cached = GuideImageCacheManager.shared.cachedImage(for: urlString) {
+                self.uiImage = cached
+                return
+            }
+            if let loaded = await GuideImageCacheManager.shared.loadAndDecodeImage(urlString: urlString, maxDimension: 1200) {
+                self.uiImage = loaded
+                self.didFail = false
+            } else {
+                self.didFail = true
+            }
+        }
+    }
+}
+
+private struct ChatFileAttachmentCard: SwiftUI.View {
+    let fileName: String
+    let fileSize: Int64?
+    let urlString: String
+    let isMe: Bool
+
+    @ObservedObject private var downloadManager = DirectAttachmentDownloadManager.shared
+
+    private var sizeLabel: String {
+        if let bytes = fileSize, bytes > 0 {
+            return ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
+        }
+        return "Tệp đính kèm"
+    }
+
+    private var isDownloading: Bool {
+        downloadManager.isDownloading(key: urlString)
+    }
+
+    private var progressValue: Double {
+        downloadManager.progress(for: urlString) ?? 0
+    }
+
+    var body: some SwiftUI.View {
+        SwiftUI.Button {
+            downloadManager.downloadAndPresentSaveSheet(
+                remoteURLString: urlString,
+                preferredFileName: fileName
+            )
+        } label: {
+            HStack(spacing: 10) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 11, style: .continuous)
+                        .fill(isMe ? SwiftUI.Color.white.opacity(0.22) : CSSTheme.primary.opacity(0.12))
+                        .frame(width: 42, height: 42)
+
+                    if isDownloading {
+                        ZStack {
+                            Circle()
+                                .stroke((isMe ? SwiftUI.Color.white : CSSTheme.primary).opacity(0.28), lineWidth: 2.6)
+                                .frame(width: 24, height: 24)
+                            Circle()
+                                .trim(from: 0, to: CGFloat(progressValue))
+                                .stroke(
+                                    isMe ? SwiftUI.Color.white : CSSTheme.primary,
+                                    style: StrokeStyle(lineWidth: 2.6, lineCap: .round)
+                                )
+                                .rotationEffect(.degrees(-90))
+                                .frame(width: 24, height: 24)
+                        }
+                    } else {
+                        SwiftUI.Image(systemName: "arrow.down.doc.fill")
+                            .font(.system(size: 18, weight: .bold))
+                            .foregroundColor(isMe ? .white : CSSTheme.primary)
+                    }
+                }
+
+                VStack(alignment: .leading, spacing: 2) {
+                    SwiftUI.Text(fileName)
+                        .font(.system(size: 13.5, weight: .bold))
+                        .foregroundColor(isMe ? .white : CSSTheme.darkText)
+                        .lineLimit(1)
+
+                    if isDownloading {
+                        SwiftUI.Text("Đang tải tốc độ cao... \(Int(progressValue * 100))%")
+                            .font(.system(size: 11, weight: .bold))
+                            .foregroundColor(isMe ? .white.opacity(0.92) : CSSTheme.primary)
+                    } else {
+                        SwiftUI.Text("\(sizeLabel) • Chạm để tải ngay")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundColor(isMe ? .white.opacity(0.86) : CSSTheme.subText)
+                    }
+                }
+
+                Spacer(minLength: 4)
+
+                SwiftUI.Image(systemName: isDownloading ? "bolt.horizontal.circle.fill" : "arrow.down.circle.fill")
+                    .font(.system(size: 19, weight: .semibold))
+                    .foregroundColor(isMe ? .white.opacity(0.92) : CSSTheme.primary)
+            }
+            .padding(10.5)
+            .frame(maxWidth: 245)
+            .background(
+                Group {
+                    if isMe {
+                        CSSTheme.heroGradient
+                    } else {
+                        CSSTheme.cardBackground.opacity(0.96)
+                    }
+                }
+            )
+            .clipShape(RoundedRectangle(cornerRadius: 17, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 17, style: .continuous)
+                    .strokeBorder(CSSTheme.mediaFrameBorderGradient, lineWidth: isMe ? 0 : 1.5)
+            )
+            .shadow(color: .black.opacity(0.06), radius: 6, x: 0, y: 3)
+        }
+        .buttonStyle(CSSBounceButtonStyle())
+        .disabled(isDownloading)
+    }
+}
+
+private struct FullScreenChatImageViewer: SwiftUI.View {
+    let urlString: String
+    let onClose: () -> Void
+
+    @State private var image: UIImage? = nil
+    @State private var scale: CGFloat = 1.0
+    @State private var didSaveToast: Bool = false
+
+    var body: some SwiftUI.View {
+        ZStack(alignment: .topTrailing) {
+            SwiftUI.Color.black.ignoresSafeArea()
+
+            if let img = image {
+                SwiftUI.Image(uiImage: img)
+                    .resizable()
+                    .scaledToFit()
+                    .scaleEffect(scale)
+                    .gesture(
+                        MagnificationGesture()
+                            .onChanged { val in
+                                scale = max(1.0, min(val, 4.0))
+                            }
+                            .onEnded { _ in
+                                withAnimation(.spring()) {
+                                    scale = 1.0
+                                }
+                            }
+                    )
+                    .padding(14)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                ProgressView()
+                    .tint(.white)
+                    .scaleEffect(1.3)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+
+            HStack(spacing: 10) {
+                if let img = image {
+                    SwiftUI.Button {
+                        UIImageWriteToSavedPhotosAlbum(img, nil, nil, nil)
+                        UINotificationFeedbackGenerator().notificationOccurred(.success)
+                        withAnimation(.spring()) {
+                            didSaveToast = true
+                        }
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.8) {
+                            withAnimation {
+                                didSaveToast = false
+                            }
+                        }
+                    } label: {
+                        SwiftUI.Image(systemName: didSaveToast ? "checkmark" : "arrow.down.to.line")
+                            .font(.system(size: 16, weight: .bold))
+                            .foregroundColor(.white)
+                            .frame(width: 38, height: 38)
+                            .background(SwiftUI.Color.white.opacity(0.22))
+                            .clipShape(Circle())
+                    }
+                }
+
+                SwiftUI.Button(action: onClose) {
+                    SwiftUI.Image(systemName: "xmark")
+                        .font(.system(size: 16, weight: .bold))
+                        .foregroundColor(.white)
+                        .frame(width: 38, height: 38)
+                        .background(SwiftUI.Color.white.opacity(0.22))
+                        .clipShape(Circle())
+                }
+            }
+            .padding(.top, 14)
+            .padding(.trailing, 18)
+
+            if didSaveToast {
+                VStack {
+                    Spacer()
+                    SwiftUI.Text("Đã lưu ảnh vào Thư viện")
+                        .font(.system(size: 13.5, weight: .bold))
+                        .foregroundColor(.white)
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 9)
+                        .background(SwiftUI.Color.black.opacity(0.75))
+                        .clipShape(Capsule())
+                        .padding(.bottom, 36)
+                }
+                .frame(maxWidth: .infinity)
+                .transition(.opacity)
+            }
+        }
+        .task(id: urlString) {
+            if let cached = GuideImageCacheManager.shared.cachedImage(for: urlString) {
+                self.image = cached
+                return
+            }
+            self.image = await GuideImageCacheManager.shared.loadAndDecodeImage(urlString: urlString, maxDimension: 2048)
+        }
+    }
+}
+
+private struct CachedAvatarView: SwiftUI.View {
+    let urlString: String?
+    let fallbackName: String
+    var isMod: Bool = false
+    let size: CGFloat
+    @State private var avatarImage: UIImage? = nil
+
+    var body: some SwiftUI.View {
+        ZStack {
+            if let img = avatarImage {
+                SwiftUI.Image(uiImage: img)
+                    .resizable()
+                    .scaledToFill()
+                    .frame(width: size, height: size)
+                    .clipShape(Circle())
+            } else {
+                Circle()
+                    .fill(isMod ? CSSTheme.pinkOrbGradient : CSSTheme.heroGradient)
+                    .frame(width: size, height: size)
+                SwiftUI.Text(String(fallbackName.prefix(1)).uppercased())
+                    .font(.system(size: size * 0.44, weight: .heavy, design: .rounded))
+                    .foregroundColor(.white)
+            }
+        }
+        .overlay(
+            Circle().stroke(
+                isMod ? CSSTheme.primary : SwiftUI.Color.white.opacity(0.92),
+                lineWidth: isMod ? 1.8 : 1.3
+            )
+        )
+        .shadow(color: .black.opacity(0.08), radius: 3, x: 0, y: 1)
+        .task(id: urlString) {
+            guard let url = urlString, !url.isEmpty else { return }
+            if let cached = GuideImageCacheManager.shared.cachedImage(for: url) {
+                self.avatarImage = cached
+                return
+            }
+            if let loaded = await GuideImageCacheManager.shared.loadAndDecodeImage(urlString: url, maxDimension: 140) {
+                self.avatarImage = loaded
+            }
+        }
+    }
+}
+
 @MainActor
 final class SystemCheckViewModel: ObservableObject {
-    @Published var isCellularRefreshEnabled: Bool = {
-        CellularRefreshDefaultBootstrapper.applyDefaultTrueIfNeeded()
-        return true
-    }()
+    @Published var isCellularRefreshEnabled: Bool = true
 
     private var cancellables = Set<AnyCancellable>()
 
     init() {
-        ensureCellularRefreshAlwaysEnabled()
+        CellularRefreshDefaultBootstrapper.forceAlwaysEnabled()
         NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in
-                self?.ensureCellularRefreshAlwaysEnabled()
+                self?.ensureCellularRefreshDefaultOn()
             }
             .store(in: &cancellables)
     }
 
-    func syncCellularRefreshStatus() {
-        ensureCellularRefreshAlwaysEnabled()
-    }
-
-    func setCellularRefreshEnabled(_ enabled: Bool) {
-        guard isCellularRefreshEnabled != enabled || UserDefaults.standard.isCellularRefreshEnabled != enabled else { return }
-        isCellularRefreshEnabled = enabled
-        CellularRefreshManager.shared.setEnabled(enabled)
-    }
-
-    private func ensureCellularRefreshAlwaysEnabled() {
-        if !UserDefaults.standard.isCellularRefreshEnabled {
-            CellularRefreshManager.shared.setEnabled(true)
-        }
+    func ensureCellularRefreshDefaultOn() {
+        CellularRefreshDefaultBootstrapper.forceAlwaysEnabled()
         if !isCellularRefreshEnabled {
             isCellularRefreshEnabled = true
         }
@@ -508,28 +4162,30 @@ final class SystemCheckViewModel: ObservableObject {
 }
 
 struct SystemCheckDashboardView: SwiftUI.View {
+    @Binding var activeTab: NewsSegmentTab
+    let isOnline: Bool
     @StateObject private var vm = SystemCheckViewModel()
 
     var body: some SwiftUI.View {
         ScrollView(showsIndicators: false) {
             VStack(spacing: 20) {
-                CSSHeroBannerView(
-                    title: "Tổng quan & Tính năng",
-                    subtitle: "Tự động làm mới ứng dụng qua 4G/5G & Hướng dẫn Phím tắt"
+                CSSDashboardScrollableBannerAndTabs(
+                    activeTab: $activeTab,
+                    isOnline: isOnline
                 )
-                .padding(.top, 4)
 
                 shortcutsSection
                 automationGuideSection
                 shortcutVideoGuideSection
             }
-            .padding(.horizontal, 16)
+            .padding(.top, 6)
+            .padding(.horizontal, 14)
             .padding(.bottom, 50)
         }
         .background(SwiftUI.Color.clear)
         .preferredColorScheme(.light)
         .onAppear {
-            vm.syncCellularRefreshStatus()
+            vm.ensureCellularRefreshDefaultOn()
         }
     }
 
@@ -556,8 +4212,7 @@ struct SystemCheckDashboardView: SwiftUI.View {
             )
 
             ShortcutLinkRow(
-                title: "Làm mới 4g 6h",
-                subtitle: "Tự động làm mới app hằng ngày qua 4g lúc 6h sáng",
+                title: "Auto Refresh 4g 6AM",
                 buttonTitle: "Nhận",
                 icon: "clock.arrow.2.circlepath",
                 color: CSSTheme.green,
@@ -574,14 +4229,14 @@ struct SystemCheckDashboardView: SwiftUI.View {
         ) {
             VStack(spacing: 22) {
                 RemoteGuideImageView(
-                    urlString: "https://raw.githubusercontent.com/Nguyenhuyhoan/icons/main/IMG_2589.jpeg",
-                    caption: "Mở Phím Tắt mục Auto Refresh 4G và nhấn vào dấu xổ xuống:",
+                    urlString: ChatBackendConfig.guideStep1ImageURL,
+                    caption: "Mở Phím Tắt mục Auto Refresh 4G (Auto Refresh 4G 2) và nhấn vào dấu xổ xuống:",
                     loadingText: "Đang tải ảnh...",
                     errorText: "Không tải được ảnh. Vui lòng kiểm tra mạng."
                 )
 
                 RemoteGuideImageView(
-                    urlString: "https://raw.githubusercontent.com/Nguyenhuyhoan/icons/main/IMG_2588.jpeg",
+                    urlString: ChatBackendConfig.guideStep2ImageURL,
                     caption: "Bật nút Tự động hóa:",
                     loadingText: "Đang tải ảnh...",
                     errorText: "Không tải được ảnh. Vui lòng kiểm tra mạng."
@@ -956,7 +4611,6 @@ struct SectionHeaderView: SwiftUI.View {
 
 struct ShortcutLinkRow: SwiftUI.View {
     let title: String
-    var subtitle: String? = nil
     let buttonTitle: String
     let icon: String
     let color: SwiftUI.Color
@@ -968,7 +4622,7 @@ struct ShortcutLinkRow: SwiftUI.View {
                 UIApplication.shared.open(url)
             }
         }) {
-            HStack(alignment: .center, spacing: 12) {
+            HStack(spacing: 13) {
                 ZStack {
                     RoundedRectangle(cornerRadius: 12, style: .continuous)
                         .fill(color.opacity(0.14))
@@ -978,24 +4632,16 @@ struct ShortcutLinkRow: SwiftUI.View {
                         .foregroundColor(color)
                 }
 
-                VStack(alignment: .leading, spacing: 2) {
-                    SwiftUI.Text(title)
-                        .font(.system(size: 15.5, weight: .bold))
-                        .foregroundColor(CSSTheme.pureBlack)
-                        .multilineTextAlignment(.leading)
+                SwiftUI.Text(title)
+                    .font(.system(size: 15.5, weight: .bold))
+                    .foregroundColor(CSSTheme.pureBlack)
+                    .multilineTextAlignment(.leading)
 
-                    if let subtitle = subtitle, !subtitle.isEmpty {
-                        SwiftUI.Text(subtitle)
-                            .font(.system(size: 12.5, weight: .medium))
-                            .foregroundColor(CSSTheme.pureBlack.opacity(0.72))
-                            .multilineTextAlignment(.leading)
-                    }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
+                Spacer()
 
                 SwiftUI.Text(buttonTitle)
                     .font(.system(size: 13, weight: .heavy))
-                    .padding(.horizontal, 14)
+                    .padding(.horizontal, 16)
                     .padding(.vertical, 7.5)
                     .background(
                         LinearGradient(
@@ -1007,7 +4653,6 @@ struct ShortcutLinkRow: SwiftUI.View {
                     .foregroundColor(.white)
                     .clipShape(Capsule())
                     .shadow(color: color.opacity(0.28), radius: 5, x: 0, y: 3)
-                    .fixedSize()
             }
             .padding(12)
             .background(CSSTheme.innerRowBackground)

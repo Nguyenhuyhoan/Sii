@@ -3042,8 +3042,8 @@ struct GitHubQAForumView: SwiftUI.View {
                             }
                         }
                     }
-                    .padding(.horizontal, 52)
-                    .padding(.top, 6)
+                    .padding(.horizontal, 14)
+                    .padding(.top, 46)
                     .padding(.bottom, 14)
                 }
                 .background(SwiftUI.Color.clear)
@@ -3731,7 +3731,7 @@ fileprivate struct ChatStyledAttachmentVideoView: SwiftUI.View {
             }
         }
         .aspectRatio(aspectRatio, contentMode: .fit)
-        .frame(maxWidth: 225)
+        .frame(maxWidth: 265)
         .clipShape(RoundedRectangle(cornerRadius: frameCornerRadius, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: frameCornerRadius, style: .continuous)
@@ -3840,7 +3840,7 @@ fileprivate struct ChatStyledAttachmentImageView: SwiftUI.View {
                     SwiftUI.Image(uiImage: image)
                         .resizable()
                         .scaledToFill()
-                        .frame(maxWidth: 230, maxHeight: 310)
+                        .frame(maxWidth: 270, maxHeight: 365)
                         .clipped()
                 } else if didFail {
                     VStack(spacing: 6) {
@@ -3851,7 +3851,7 @@ fileprivate struct ChatStyledAttachmentImageView: SwiftUI.View {
                             .font(.system(size: 12, weight: .semibold))
                             .foregroundColor(CSSTheme.subText)
                     }
-                    .frame(width: 205, height: 150)
+                    .frame(width: 245, height: 175)
                     .background(CSSTheme.cardBackground)
                 } else {
                     HStack(spacing: 8) {
@@ -3861,7 +3861,7 @@ fileprivate struct ChatStyledAttachmentImageView: SwiftUI.View {
                             .font(.system(size: 12.5, weight: .semibold))
                             .foregroundColor(CSSTheme.subText)
                     }
-                    .frame(width: 205, height: 165)
+                    .frame(width: 245, height: 190)
                     .background(CSSTheme.cardBackground)
                 }
             }
@@ -4212,7 +4212,8 @@ struct SystemCheckDashboardView: SwiftUI.View {
             )
 
             ShortcutLinkRow(
-                title: "Auto Refresh 4g 6AM",
+                title: "Làm mới 4g 6h",
+                subtitle: "Tự động làm mới all app qua 4g lúc 6h sáng hằng ngày",
                 buttonTitle: "Nhận",
                 icon: "clock.arrow.2.circlepath",
                 color: CSSTheme.green,
@@ -4611,6 +4612,7 @@ struct SectionHeaderView: SwiftUI.View {
 
 struct ShortcutLinkRow: SwiftUI.View {
     let title: String
+    var subtitle: String? = nil
     let buttonTitle: String
     let icon: String
     let color: SwiftUI.Color
@@ -4622,7 +4624,7 @@ struct ShortcutLinkRow: SwiftUI.View {
                 UIApplication.shared.open(url)
             }
         }) {
-            HStack(spacing: 13) {
+            HStack(spacing: 8) {
                 ZStack {
                     RoundedRectangle(cornerRadius: 12, style: .continuous)
                         .fill(color.opacity(0.14))
@@ -4631,13 +4633,23 @@ struct ShortcutLinkRow: SwiftUI.View {
                         .font(.system(size: 19, weight: .bold))
                         .foregroundColor(color)
                 }
+                .padding(.trailing, 4)
 
-                SwiftUI.Text(title)
-                    .font(.system(size: 15.5, weight: .bold))
-                    .foregroundColor(CSSTheme.pureBlack)
-                    .multilineTextAlignment(.leading)
+                VStack(alignment: .leading, spacing: 3) {
+                    SwiftUI.Text(title)
+                        .font(.system(size: 15.5, weight: .bold))
+                        .foregroundColor(CSSTheme.pureBlack)
+                        .multilineTextAlignment(.leading)
 
-                Spacer()
+                    if let subtitle = subtitle, !subtitle.isEmpty {
+                        SwiftUI.Text(subtitle)
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundColor(CSSTheme.subText)
+                            .multilineTextAlignment(.leading)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
 
                 SwiftUI.Text(buttonTitle)
                     .font(.system(size: 13, weight: .heavy))

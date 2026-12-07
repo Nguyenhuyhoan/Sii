@@ -17,7 +17,7 @@ import UniformTypeIdentifiers
 import AVKit
 import AVFoundation
 
-private enum ChatBackendConfig {
+fileprivate enum ChatBackendConfig {
     private static func reveal(_ bytes: [UInt8]) -> String {
         String(bytes: bytes.map { $0 ^ 0x5A }, encoding: .utf8) ?? ""
     }
@@ -66,7 +66,7 @@ private enum ChatBackendConfig {
     }
 }
 
-private enum SafeUIMessageSanitizer {
+fileprivate enum SafeUIMessageSanitizer {
     static func clean(_ rawMessage: String, fallback: String = "Không thể thực hiện yêu cầu lúc này. Vui lòng thử lại.") -> String {
         let lower = rawMessage.lowercased()
         let forbiddenTokens = [
@@ -84,7 +84,7 @@ private enum SafeUIMessageSanitizer {
     }
 }
 
-private enum GmailDisplayNameFormatter {
+fileprivate enum GmailDisplayNameFormatter {
     static let moderatorDisplayName = "SideStore Mod"
 
     private static let moderatorEmails: Set<String> = [
@@ -137,7 +137,7 @@ private enum GmailDisplayNameFormatter {
     }
 }
 
-private enum CSSTheme {
+fileprivate enum CSSTheme {
     static let uiWhite = UIColor.white
     static let uiBorder = UIColor(red: 220/255, green: 226/255, blue: 236/255, alpha: 1.0)
     static let uiBlue = UIColor(red: 0/255, green: 123/255, blue: 255/255, alpha: 1.0)
@@ -225,7 +225,7 @@ private enum CSSTheme {
     static let shadow = SwiftUI.Color(red: 0/255, green: 123/255, blue: 255/255).opacity(0.09)
 }
 
-private final class CSSGradientBackgroundView: UIView {
+fileprivate final class CSSGradientBackgroundView: UIView {
     override class var layerClass: AnyClass {
         return CAGradientLayer.self
     }
@@ -248,7 +248,7 @@ private final class CSSGradientBackgroundView: UIView {
     }
 }
 
-private struct CSSBounceButtonStyle: ButtonStyle {
+fileprivate struct CSSBounceButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some SwiftUI.View {
         configuration.label
             .scaleEffect(configuration.isPressed ? 0.94 : 1.0)
@@ -257,12 +257,12 @@ private struct CSSBounceButtonStyle: ButtonStyle {
     }
 }
 
-private enum NewsSegmentTab: Int, CaseIterable {
+enum NewsSegmentTab: Int, CaseIterable {
     case dashboard = 0
     case qaForum = 1
 }
 
-private struct CSSDashboardScrollableBannerAndTabs: SwiftUI.View {
+fileprivate struct CSSDashboardScrollableBannerAndTabs: SwiftUI.View {
     @Binding var activeTab: NewsSegmentTab
     let isOnline: Bool
 
@@ -437,7 +437,7 @@ private struct CSSDashboardScrollableBannerAndTabs: SwiftUI.View {
     }
 }
 
-private final class FastCDNDownloadEngine: NSObject, URLSessionDownloadDelegate, @unchecked Sendable {
+fileprivate final class FastCDNDownloadEngine: NSObject, URLSessionDownloadDelegate, @unchecked Sendable {
     static let shared = FastCDNDownloadEngine()
 
     private final class TaskBox {
@@ -615,7 +615,7 @@ private final class FastCDNDownloadEngine: NSObject, URLSessionDownloadDelegate,
     }
 }
 
-private final class ChatVideoDiskCache: @unchecked Sendable {
+fileprivate final class ChatVideoDiskCache: @unchecked Sendable {
     static let shared = ChatVideoDiskCache()
     private let cacheDir: URL
 
@@ -652,7 +652,7 @@ private final class ChatVideoDiskCache: @unchecked Sendable {
     }
 }
 
-private enum ChatVideoTranscoder {
+fileprivate enum ChatVideoTranscoder {
     static func convertToStreamableMP4(sourceURL: URL) async throws -> (url: URL, size: Int64) {
         let asset = AVURLAsset(url: sourceURL)
         let outputURL = FileManager.default.temporaryDirectory
@@ -713,7 +713,7 @@ private enum ChatVideoTranscoder {
 }
 
 @MainActor
-private final class DirectAttachmentDownloadManager: ObservableObject {
+fileprivate final class DirectAttachmentDownloadManager: ObservableObject {
     static let shared = DirectAttachmentDownloadManager()
 
     @Published var activeProgress: [String: Double] = [:]
@@ -807,7 +807,7 @@ private final class DirectAttachmentDownloadManager: ObservableObject {
     }
 }
 
-private final class GuideImageCacheManager: @unchecked Sendable {
+fileprivate final class GuideImageCacheManager: @unchecked Sendable {
     static let shared = GuideImageCacheManager()
     private let cache = NSCache<NSString, UIImage>()
     private let session: URLSession
@@ -934,13 +934,13 @@ private final class GuideImageCacheManager: @unchecked Sendable {
 }
 
 @MainActor
-private final class WebKitWarmupPool {
+fileprivate final class WebKitWarmupPool {
     static let shared = WebKitWarmupPool()
     let processPool = WKProcessPool()
     private init() {}
 }
 
-private enum CellularRefreshDefaultBootstrapper {
+fileprivate enum CellularRefreshDefaultBootstrapper {
     private static var didApply = false
 
     static func forceAlwaysEnabled() {
@@ -1154,7 +1154,7 @@ struct NewsTwoTabsContainerView: SwiftUI.View {
     }
 }
 
-private struct MultilineExpandingTextView: UIViewRepresentable {
+fileprivate struct MultilineExpandingTextView: UIViewRepresentable {
     @Binding var text: String
     @Binding var dynamicHeight: CGFloat
     let placeholder: String
@@ -1321,7 +1321,7 @@ struct LiveChatMessage: Identifiable, Codable, Equatable {
     }
 }
 
-private enum ChatKeychainStore {
+fileprivate enum ChatKeychainStore {
     private static let service = "com.altstore.verifiedchat.google.session"
     private static let account = "current_google_verified_user"
 
@@ -1367,7 +1367,7 @@ private enum ChatKeychainStore {
     }
 }
 
-private actor NetlifyUnknowTokenResolver {
+fileprivate actor NetlifyUnknowTokenResolver {
     static let shared = NetlifyUnknowTokenResolver()
     private var cachedToken: String? = nil
     private var lastFetchDate: Date = .distantPast
@@ -1449,7 +1449,7 @@ private actor NetlifyUnknowTokenResolver {
 }
 
 // MARK: - BỘ UPLOAD ẢNH / VIDEO / TỆP 100MB THÔNG MINH + TỰ XOAY VÒNG KHO LƯU TRỮ
-private actor GitHubMediaUploader {
+fileprivate actor GitHubMediaUploader {
     static let shared = GitHubMediaUploader()
 
     private let directContentsLimitBytes = 20 * 1024 * 1024
@@ -1830,13 +1830,13 @@ private actor GitHubMediaUploader {
     }
 }
 
-private struct GitHubFileResponse: Decodable {
+fileprivate struct GitHubFileResponse: Decodable {
     let sha: String
     let content: String?
     let encoding: String?
 }
 
-private actor GitHubChatTxtRepository {
+fileprivate actor GitHubChatTxtRepository {
     static let shared = GitHubChatTxtRepository()
 
     private var lastETag: String? = nil
@@ -2041,7 +2041,7 @@ private actor GitHubChatTxtRepository {
     }
 }
 
-private enum OAuthPKCEHelper {
+fileprivate enum OAuthPKCEHelper {
     static func generateCodeVerifier() -> String {
         var bytes = [UInt8](repeating: 0, count: 32)
         _ = SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes)
@@ -2062,7 +2062,7 @@ private enum OAuthPKCEHelper {
     }
 }
 
-private extension Data {
+fileprivate extension Data {
     func base64URLEncodedString() -> String {
         base64EncodedString()
             .replacingOccurrences(of: "+", with: "-")
@@ -2071,7 +2071,7 @@ private extension Data {
     }
 }
 
-private final class GoogleAuthWindowAnchorProvider: NSObject, ASWebAuthenticationPresentationContextProviding {
+fileprivate final class GoogleAuthWindowAnchorProvider: NSObject, ASWebAuthenticationPresentationContextProviding {
     static let shared = GoogleAuthWindowAnchorProvider()
 
     func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor {
@@ -2085,7 +2085,7 @@ private final class GoogleAuthWindowAnchorProvider: NSObject, ASWebAuthenticatio
     }
 }
 
-private enum ChatImagePreparer {
+fileprivate enum ChatImagePreparer {
     static func compressForUpload(_ image: UIImage, maxDimension: CGFloat = 1560, quality: CGFloat = 0.80) -> Data? {
         let size = image.size
         let maxSide = max(size.width, size.height)
@@ -2106,7 +2106,7 @@ private enum ChatImagePreparer {
     }
 }
 
-private struct ChatMediaLibraryPickerSheet: UIViewControllerRepresentable {
+fileprivate struct ChatMediaLibraryPickerSheet: UIViewControllerRepresentable {
     enum MediaFilterMode {
         case imageOnly
         case videoOnly
@@ -2235,7 +2235,7 @@ private struct ChatMediaLibraryPickerSheet: UIViewControllerRepresentable {
     }
 }
 
-private struct ChatDocumentPickerSheet: UIViewControllerRepresentable {
+fileprivate struct ChatDocumentPickerSheet: UIViewControllerRepresentable {
     var onBeginPreparingVideo: () -> Void
     var onSelectFile: (URL, Int64, String, UIImage?, Bool) -> Void
     var onError: (String) -> Void
@@ -3357,7 +3357,7 @@ struct GitHubQAForumView: SwiftUI.View {
     }
 }
 
-private struct LiveChatBubbleRow: SwiftUI.View {
+fileprivate struct LiveChatBubbleRow: SwiftUI.View {
     let msg: LiveChatMessage
     let isMe: Bool
     let onReply: () -> Void
@@ -3583,7 +3583,7 @@ private struct LiveChatBubbleRow: SwiftUI.View {
     }
 }
 
-private struct NativeInlineAVPlayerView: UIViewControllerRepresentable {
+fileprivate struct NativeInlineAVPlayerView: UIViewControllerRepresentable {
     let player: AVPlayer
 
     func makeUIViewController(context: Context) -> AVPlayerViewController {
@@ -3603,7 +3603,7 @@ private struct NativeInlineAVPlayerView: UIViewControllerRepresentable {
     }
 }
 
-private struct ChatStyledAttachmentVideoView: SwiftUI.View {
+fileprivate struct ChatStyledAttachmentVideoView: SwiftUI.View {
     let urlString: String
     let fileName: String
 
@@ -3823,7 +3823,7 @@ private struct ChatStyledAttachmentVideoView: SwiftUI.View {
     }
 }
 
-private struct ChatStyledAttachmentImageView: SwiftUI.View {
+fileprivate struct ChatStyledAttachmentImageView: SwiftUI.View {
     let urlString: String
     let onTap: () -> Void
 
@@ -3892,7 +3892,7 @@ private struct ChatStyledAttachmentImageView: SwiftUI.View {
     }
 }
 
-private struct ChatFileAttachmentCard: SwiftUI.View {
+fileprivate struct ChatFileAttachmentCard: SwiftUI.View {
     let fileName: String
     let fileSize: Int64?
     let urlString: String
@@ -3995,7 +3995,7 @@ private struct ChatFileAttachmentCard: SwiftUI.View {
     }
 }
 
-private struct FullScreenChatImageViewer: SwiftUI.View {
+fileprivate struct FullScreenChatImageViewer: SwiftUI.View {
     let urlString: String
     let onClose: () -> Void
 
@@ -4093,7 +4093,7 @@ private struct FullScreenChatImageViewer: SwiftUI.View {
     }
 }
 
-private struct CachedAvatarView: SwiftUI.View {
+fileprivate struct CachedAvatarView: SwiftUI.View {
     let urlString: String?
     let fallbackName: String
     var isMod: Bool = false

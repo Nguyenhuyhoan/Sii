@@ -10,33 +10,120 @@ import SideSign
 
 private struct PipelineCSSTheme {
     static let white = UIColor.white
-    static let blue = UIColor(red: 0/255, green: 123/255, blue: 255/255, alpha: 1.0)
-    static let purple = UIColor(red: 111/255, green: 66/255, blue: 193/255, alpha: 1.0)
-    static let green = UIColor(red: 40/255, green: 167/255, blue: 69/255, alpha: 1.0)
-    static let red = UIColor(red: 220/255, green: 53/255, blue: 69/255, alpha: 1.0)
-    static let magenta = UIColor(red: 255/255, green: 0/255, blue: 255/255, alpha: 1.0)
+    static let blue = UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor(red: 56/255, green: 152/255, blue: 255/255, alpha: 1.0)
+            : UIColor(red: 0/255, green: 123/255, blue: 255/255, alpha: 1.0)
+    }
+    static let purple = UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor(red: 152/255, green: 112/255, blue: 240/255, alpha: 1.0)
+            : UIColor(red: 111/255, green: 66/255, blue: 193/255, alpha: 1.0)
+    }
+    static let green = UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor(red: 50/255, green: 205/255, blue: 90/255, alpha: 1.0)
+            : UIColor(red: 40/255, green: 167/255, blue: 69/255, alpha: 1.0)
+    }
+    static let red = UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor(red: 255/255, green: 85/255, blue: 102/255, alpha: 1.0)
+            : UIColor(red: 220/255, green: 53/255, blue: 69/255, alpha: 1.0)
+    }
+    static let magenta = UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor(red: 255/255, green: 105/255, blue: 225/255, alpha: 1.0)
+            : UIColor(red: 220/255, green: 53/255, blue: 145/255, alpha: 1.0)
+    }
 
     static let cornerRadius: CGFloat = 18.0
     static let innerCornerRadius: CGFloat = 14.0
 
-    static let suiPrimary = SwiftUI.Color(red: 0/255, green: 123/255, blue: 255/255)
-    static let suiSecondary = SwiftUI.Color(red: 111/255, green: 66/255, blue: 193/255)
-    static let suiGreen = SwiftUI.Color(red: 40/255, green: 167/255, blue: 69/255)
-    static let suiOrange = SwiftUI.Color(red: 253/255, green: 126/255, blue: 20/255)
-    static let suiRed = SwiftUI.Color(red: 220/255, green: 53/255, blue: 69/255)
-    static let suiMagenta = SwiftUI.Color(red: 255/255, green: 0/255, blue: 255/255)
-    static let suiPureBlack = SwiftUI.Color.black
-    static let suiCardBackground = SwiftUI.Color.white
-    static let suiInnerRowBackground = SwiftUI.Color(red: 245/255, green: 248/255, blue: 255/255)
-    static let suiBorder = SwiftUI.Color(red: 220/255, green: 226/255, blue: 236/255)
-    static let suiInnerBorder = SwiftUI.Color(red: 222/255, green: 229/255, blue: 240/255)
+    static let suiPrimary = SwiftUI.Color(UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor(red: 56/255, green: 152/255, blue: 255/255, alpha: 1.0)
+            : UIColor(red: 0/255, green: 123/255, blue: 255/255, alpha: 1.0)
+    })
+    static let suiSecondary = SwiftUI.Color(UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor(red: 152/255, green: 112/255, blue: 240/255, alpha: 1.0)
+            : UIColor(red: 111/255, green: 66/255, blue: 193/255, alpha: 1.0)
+    })
+    static let suiGreen = SwiftUI.Color(UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor(red: 50/255, green: 205/255, blue: 90/255, alpha: 1.0)
+            : UIColor(red: 40/255, green: 167/255, blue: 69/255, alpha: 1.0)
+    })
+    static let suiOrange = SwiftUI.Color(UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor(red: 255/255, green: 159/255, blue: 45/255, alpha: 1.0)
+            : UIColor(red: 253/255, green: 126/255, blue: 20/255, alpha: 1.0)
+    })
+    static let suiRed = SwiftUI.Color(UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor(red: 255/255, green: 85/255, blue: 102/255, alpha: 1.0)
+            : UIColor(red: 220/255, green: 53/255, blue: 69/255, alpha: 1.0)
+    })
+    static let suiMagenta = SwiftUI.Color(UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor(red: 255/255, green: 105/255, blue: 225/255, alpha: 1.0)
+            : UIColor(red: 220/255, green: 53/255, blue: 145/255, alpha: 1.0)
+    })
+    static let suiPureBlack = SwiftUI.Color(UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor(red: 242/255, green: 245/255, blue: 252/255, alpha: 1.0)
+            : UIColor.black
+    })
+    static let suiSubText = SwiftUI.Color(UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor(red: 160/255, green: 172/255, blue: 196/255, alpha: 1.0)
+            : UIColor(red: 95/255, green: 106/255, blue: 125/255, alpha: 1.0)
+    })
+    static let suiCardBackground = SwiftUI.Color(UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor(red: 26/255, green: 30/255, blue: 44/255, alpha: 1.0)
+            : UIColor.white
+    })
+    static let suiInnerRowBackground = SwiftUI.Color(UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor(red: 34/255, green: 40/255, blue: 58/255, alpha: 1.0)
+            : UIColor(red: 245/255, green: 248/255, blue: 255/255, alpha: 1.0)
+    })
+    static let suiBorder = SwiftUI.Color(UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor(red: 52/255, green: 60/255, blue: 84/255, alpha: 1.0)
+            : UIColor(red: 220/255, green: 226/255, blue: 236/255, alpha: 1.0)
+    })
+    static let suiInnerBorder = SwiftUI.Color(UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor(red: 58/255, green: 67/255, blue: 94/255, alpha: 1.0)
+            : UIColor(red: 222/255, green: 229/255, blue: 240/255, alpha: 1.0)
+    })
+    static let suiModalOuterBorder = SwiftUI.Color(UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor(red: 58/255, green: 68/255, blue: 96/255, alpha: 0.9)
+            : UIColor.white.withAlphaComponent(0.88)
+    })
+    static let suiCardShadow = SwiftUI.Color(UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor.black.withAlphaComponent(0.35)
+            : UIColor(red: 0/255, green: 123/255, blue: 255/255, alpha: 0.09)
+    })
+
+    static let suiBgStart = SwiftUI.Color(UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor(red: 13/255, green: 15/255, blue: 24/255, alpha: 1.0)
+            : UIColor(red: 243/255, green: 224/255, blue: 255/255, alpha: 1.0)
+    })
+    static let suiBgEnd = SwiftUI.Color(UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor(red: 19/255, green: 24/255, blue: 38/255, alpha: 1.0)
+            : UIColor(red: 224/255, green: 247/255, blue: 255/255, alpha: 1.0)
+    })
 
     static var suiPageGradient: LinearGradient {
         LinearGradient(
-            colors: [
-                SwiftUI.Color(red: 243/255, green: 224/255, blue: 255/255),
-                SwiftUI.Color(red: 224/255, green: 247/255, blue: 255/255)
-            ],
+            colors: [suiBgStart, suiBgEnd],
             startPoint: .topLeading,
             endPoint: .bottomTrailing
         )
@@ -515,7 +602,7 @@ private struct SmartBundleIDCenterModalView: SwiftUI.View {
                     RoundedRectangle(cornerRadius: PipelineCSSTheme.cornerRadius, style: .continuous)
                         .stroke(PipelineCSSTheme.suiBorder, lineWidth: 1.1)
                 )
-                .shadow(color: PipelineCSSTheme.suiPrimary.opacity(0.09), radius: 14, x: 0, y: 6)
+                .shadow(color: PipelineCSSTheme.suiCardShadow, radius: 14, x: 0, y: 6)
 
                 SwiftUI.Button {
                     onComplete(nil)
@@ -546,13 +633,12 @@ private struct SmartBundleIDCenterModalView: SwiftUI.View {
             .clipShape(RoundedRectangle(cornerRadius: PipelineCSSTheme.cornerRadius + 4, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: PipelineCSSTheme.cornerRadius + 4, style: .continuous)
-                    .stroke(SwiftUI.Color.white.opacity(0.88), lineWidth: 1.5)
+                    .stroke(PipelineCSSTheme.suiModalOuterBorder, lineWidth: 1.5)
             )
-            .shadow(color: SwiftUI.Color.black.opacity(0.24), radius: 22, x: 0, y: 10)
+            .shadow(color: SwiftUI.Color.black.opacity(0.32), radius: 22, x: 0, y: 10)
             .frame(maxWidth: 420)
             .padding(.horizontal, 10)
         }
-        .preferredColorScheme(.light)
     }
 }
 
@@ -659,7 +745,7 @@ private struct ExtensionDecisionCenterModalView: SwiftUI.View {
                     RoundedRectangle(cornerRadius: PipelineCSSTheme.cornerRadius, style: .continuous)
                         .stroke(PipelineCSSTheme.suiBorder, lineWidth: 1.1)
                 )
-                .shadow(color: PipelineCSSTheme.suiPrimary.opacity(0.09), radius: 14, x: 0, y: 6)
+                .shadow(color: PipelineCSSTheme.suiCardShadow, radius: 14, x: 0, y: 6)
 
                 SwiftUI.Button {
                     onSelect(.cancel)
@@ -690,13 +776,12 @@ private struct ExtensionDecisionCenterModalView: SwiftUI.View {
             .clipShape(RoundedRectangle(cornerRadius: PipelineCSSTheme.cornerRadius + 4, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: PipelineCSSTheme.cornerRadius + 4, style: .continuous)
-                    .stroke(SwiftUI.Color.white.opacity(0.88), lineWidth: 1.5)
+                    .stroke(PipelineCSSTheme.suiModalOuterBorder, lineWidth: 1.5)
             )
-            .shadow(color: SwiftUI.Color.black.opacity(0.24), radius: 22, x: 0, y: 10)
+            .shadow(color: SwiftUI.Color.black.opacity(0.32), radius: 22, x: 0, y: 10)
             .frame(maxWidth: 380)
             .padding(.horizontal, 20)
         }
-        .preferredColorScheme(.light)
     }
 
     @ViewBuilder
@@ -728,7 +813,7 @@ private struct ExtensionDecisionCenterModalView: SwiftUI.View {
 
                     SwiftUI.Text(subtitle)
                         .font(.system(size: 12, weight: .semibold))
-                        .foregroundColor(PipelineCSSTheme.suiPureBlack)
+                        .foregroundColor(PipelineCSSTheme.suiSubText)
                         .fixedSize(horizontal: false, vertical: true)
                         .multilineTextAlignment(.leading)
                 }
@@ -867,7 +952,6 @@ final class PipelineHandler: PipelineExecutionHandler,
 
             let hc = UIHostingController(rootView: modalView)
             hostingController = hc
-            hc.overrideUserInterfaceStyle = .light
             hc.view.backgroundColor = .clear
             hc.modalPresentationStyle = .overFullScreen
             hc.modalTransitionStyle = .crossDissolve
@@ -909,7 +993,6 @@ final class PipelineHandler: PipelineExecutionHandler,
             let popoverContentController = AppExtensionViewHostingController(extensions: appBundle.appExtensions) { selection in
                 resumeOnce(.success(.removeSelected(Set(selection))))
             }
-            popoverContentController.overrideUserInterfaceStyle = .light
 
             #if !os(tvOS)
             popoverContentController.modalPresentationStyle = .pageSheet
@@ -1159,7 +1242,6 @@ final class PipelineHandler: PipelineExecutionHandler,
 
             let hc = UIHostingController(rootView: modalView)
             hostingController = hc
-            hc.overrideUserInterfaceStyle = .light
             hc.view.backgroundColor = .clear
             hc.modalPresentationStyle = .overFullScreen
             hc.modalTransitionStyle = .crossDissolve

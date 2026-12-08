@@ -9,18 +9,73 @@ import CoreData
 
 private struct CSSTheme {
     static let white = UIColor.white
-    static let pureBlack = UIColor.black
-    static let light = UIColor(red: 248/255, green: 249/255, blue: 250/255, alpha: 1.0)
-    static let border = UIColor(red: 220/255, green: 226/255, blue: 236/255, alpha: 1.0)
-    static let blue = UIColor(red: 0/255, green: 123/255, blue: 255/255, alpha: 1.0)
-    static let purple = UIColor(red: 111/255, green: 66/255, blue: 193/255, alpha: 1.0)
-    static let green = UIColor(red: 40/255, green: 167/255, blue: 69/255, alpha: 1.0)
-    static let red = UIColor(red: 220/255, green: 53/255, blue: 69/255, alpha: 1.0)
-    static let magenta = UIColor(red: 255/255, green: 0/255, blue: 255/255, alpha: 1.0)
-    static let dark = UIColor.black
+    static let cardBackground = UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor(red: 26/255, green: 30/255, blue: 44/255, alpha: 1.0)
+            : UIColor.white
+    }
+    static let pureBlack = UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor(red: 242/255, green: 245/255, blue: 252/255, alpha: 1.0)
+            : UIColor.black
+    }
+    static let subText = UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor(red: 165/255, green: 176/255, blue: 200/255, alpha: 1.0)
+            : UIColor(red: 75/255, green: 85/255, blue: 105/255, alpha: 1.0)
+    }
+    static let light = UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor(red: 34/255, green: 40/255, blue: 58/255, alpha: 1.0)
+            : UIColor(red: 248/255, green: 249/255, blue: 250/255, alpha: 1.0)
+    }
+    static let border = UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor(red: 52/255, green: 60/255, blue: 84/255, alpha: 1.0)
+            : UIColor(red: 220/255, green: 226/255, blue: 236/255, alpha: 1.0)
+    }
+    static let blue = UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor(red: 56/255, green: 152/255, blue: 255/255, alpha: 1.0)
+            : UIColor(red: 0/255, green: 123/255, blue: 255/255, alpha: 1.0)
+    }
+    static let purple = UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor(red: 162/255, green: 122/255, blue: 248/255, alpha: 1.0)
+            : UIColor(red: 111/255, green: 66/255, blue: 193/255, alpha: 1.0)
+    }
+    static let green = UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor(red: 50/255, green: 205/255, blue: 90/255, alpha: 1.0)
+            : UIColor(red: 40/255, green: 167/255, blue: 69/255, alpha: 1.0)
+    }
+    static let red = UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor(red: 255/255, green: 85/255, blue: 102/255, alpha: 1.0)
+            : UIColor(red: 220/255, green: 53/255, blue: 69/255, alpha: 1.0)
+    }
+    static let magenta = UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor(red: 255/255, green: 105/255, blue: 225/255, alpha: 1.0)
+            : UIColor(red: 255/255, green: 0/255, blue: 255/255, alpha: 1.0)
+    }
+    static let dark = pureBlack
 
-    static let bgGradientStart = UIColor(red: 243/255, green: 224/255, blue: 255/255, alpha: 1.0).cgColor
-    static let bgGradientEnd = UIColor(red: 224/255, green: 247/255, blue: 255/255, alpha: 1.0).cgColor
+    static let fallbackPageBackground = UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor(red: 14/255, green: 17/255, blue: 28/255, alpha: 1.0)
+            : UIColor(red: 235/255, green: 238/255, blue: 255/255, alpha: 1.0)
+    }
+    static let bgGradientStartColor = UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor(red: 13/255, green: 15/255, blue: 24/255, alpha: 1.0)
+            : UIColor(red: 243/255, green: 224/255, blue: 255/255, alpha: 1.0)
+    }
+    static let bgGradientEndColor = UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor(red: 19/255, green: 24/255, blue: 38/255, alpha: 1.0)
+            : UIColor(red: 224/255, green: 247/255, blue: 255/255, alpha: 1.0)
+    }
 
     static let heroStart = UIColor(red: 0/255, green: 123/255, blue: 255/255, alpha: 0.92).cgColor
     static let heroEnd = UIColor(red: 111/255, green: 66/255, blue: 193/255, alpha: 0.88).cgColor
@@ -46,9 +101,23 @@ private final class CSSGradientBackgroundView: UIView {
     private func setupGradient() {
         self.isUserInteractionEnabled = false
         guard let gradientLayer = self.layer as? CAGradientLayer else { return }
-        gradientLayer.colors = [CSSTheme.bgGradientStart, CSSTheme.bgGradientEnd]
         gradientLayer.startPoint = CGPoint(x: 0.0, y: 0.0)
         gradientLayer.endPoint = CGPoint(x: 1.0, y: 1.0)
+        updateGradientColors()
+    }
+
+    private func updateGradientColors() {
+        guard let gradientLayer = self.layer as? CAGradientLayer else { return }
+        let start = CSSTheme.bgGradientStartColor.resolvedColor(with: self.traitCollection).cgColor
+        let end = CSSTheme.bgGradientEndColor.resolvedColor(with: self.traitCollection).cgColor
+        gradientLayer.colors = [start, end]
+    }
+
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        if self.traitCollection.hasDifferentColorAppearance(comparedTo: previousTraitCollection) {
+            updateGradientColors()
+        }
     }
 }
 
@@ -74,13 +143,14 @@ private final class RefreshAttemptTableViewCell: UITableViewCell
         self.contentView.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 14, leading: 32, bottom: 14, trailing: 32)
 
         cardBackgroundView.translatesAutoresizingMaskIntoConstraints = false
-        cardBackgroundView.backgroundColor = CSSTheme.white
+        cardBackgroundView.backgroundColor = CSSTheme.cardBackground
         cardBackgroundView.layer.masksToBounds = false
-        cardBackgroundView.layer.borderColor = CSSTheme.border.cgColor
-        cardBackgroundView.layer.shadowColor = CSSTheme.blue.cgColor
+        cardBackgroundView.layer.borderWidth = 1.0
+        cardBackgroundView.layer.borderColor = CSSTheme.border.resolvedColor(with: self.traitCollection).cgColor
+        cardBackgroundView.layer.shadowColor = (self.traitCollection.userInterfaceStyle == .dark ? UIColor.black : CSSTheme.blue).cgColor
         cardBackgroundView.layer.shadowOffset = CGSize(width: 0, height: 4)
         cardBackgroundView.layer.shadowRadius = 8
-        cardBackgroundView.layer.shadowOpacity = 0.06
+        cardBackgroundView.layer.shadowOpacity = (self.traitCollection.userInterfaceStyle == .dark) ? 0.25 : 0.06
         self.contentView.insertSubview(cardBackgroundView, at: 0)
 
         separatorLine.translatesAutoresizingMaskIntoConstraints = false
@@ -137,6 +207,15 @@ private final class RefreshAttemptTableViewCell: UITableViewCell
         let bottomPadding: CGFloat = (row == totalRows - 1) ? 16 : 13
         self.contentView.directionalLayoutMargins = NSDirectionalEdgeInsets(top: topPadding, leading: 32, bottom: bottomPadding, trailing: 32)
     }
+
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        if self.traitCollection.hasDifferentColorAppearance(comparedTo: previousTraitCollection) {
+            cardBackgroundView.layer.borderColor = CSSTheme.border.resolvedColor(with: self.traitCollection).cgColor
+            cardBackgroundView.layer.shadowColor = (self.traitCollection.userInterfaceStyle == .dark ? UIColor.black : CSSTheme.blue.resolvedColor(with: self.traitCollection)).cgColor
+            cardBackgroundView.layer.shadowOpacity = (self.traitCollection.userInterfaceStyle == .dark) ? 0.25 : 0.06
+        }
+    }
 }
 
 final class RefreshAttemptsViewController: UITableViewController
@@ -155,17 +234,13 @@ final class RefreshAttemptsViewController: UITableViewController
 
     #if !os(tvOS)
     override var preferredStatusBarStyle: UIStatusBarStyle {
-        return .darkContent
+        return .default
     }
     #endif
 
     override func viewDidLoad()
     {
         super.viewDidLoad()
-
-        self.overrideUserInterfaceStyle = .light
-        self.view.overrideUserInterfaceStyle = .light
-        self.tableView.overrideUserInterfaceStyle = .light
 
         self.title = nil
         self.navigationItem.title = nil
@@ -210,6 +285,24 @@ final class RefreshAttemptsViewController: UITableViewController
         self.enforceBrightGradientBackground()
     }
 
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        guard self.traitCollection.hasDifferentColorAppearance(comparedTo: previousTraitCollection) else { return }
+
+        self.enforceBrightGradientBackground()
+        if let btn = self.floatingClearAllButton {
+            btn.layer.borderColor = CSSTheme.border.resolvedColor(with: self.traitCollection).cgColor
+            btn.layer.shadowOpacity = (self.traitCollection.userInterfaceStyle == .dark) ? 0.35 : 0.15
+        }
+        if let placeholderView = self.dataSource.placeholderView {
+            if let cardBg = placeholderView.viewWithTag(992233) {
+                cardBg.layer.borderColor = CSSTheme.border.resolvedColor(with: self.traitCollection).cgColor
+                cardBg.layer.shadowColor = (self.traitCollection.userInterfaceStyle == .dark ? UIColor.black : CSSTheme.blue.resolvedColor(with: self.traitCollection)).cgColor
+                cardBg.layer.shadowOpacity = (self.traitCollection.userInterfaceStyle == .dark) ? 0.32 : 0.12
+            }
+        }
+    }
+
     deinit {
         self.floatingClearAllButton?.removeFromSuperview()
     }
@@ -225,12 +318,10 @@ private extension RefreshAttemptsViewController
     }
 
     func enforceBrightGradientBackground() {
-        let fallbackBrightColor = UIColor(red: 235/255, green: 238/255, blue: 255/255, alpha: 1.0)
-        self.view.backgroundColor = fallbackBrightColor
-        self.tableView.backgroundColor = fallbackBrightColor
+        self.view.backgroundColor = CSSTheme.fallbackPageBackground
+        self.tableView.backgroundColor = CSSTheme.fallbackPageBackground
 
         if let placeholder = self.tableView.backgroundView, !(placeholder is CSSGradientBackgroundView) {
-            placeholder.overrideUserInterfaceStyle = .light
             placeholder.backgroundColor = .clear
 
             let bgTag = 992211
@@ -251,7 +342,6 @@ private extension RefreshAttemptsViewController
     }
 
     func styleBrightPlaceholderView(_ placeholderView: PlaceholderView) {
-        placeholderView.overrideUserInterfaceStyle = .light
         placeholderView.backgroundColor = .clear
 
         let bgTag = 992211
@@ -267,7 +357,7 @@ private extension RefreshAttemptsViewController
         placeholderView.textLabel.font = UIFont.systemFont(ofSize: 19, weight: .heavy)
 
         placeholderView.detailTextLabel.text = "Lịch sử làm mới hiện đang trống.\nKhi bạn sử dụng SideStore, hệ thống sẽ tự động ghi lại chi tiết các lần gia hạn ứng dụng tại đây."
-        placeholderView.detailTextLabel.textColor = CSSTheme.pureBlack
+        placeholderView.detailTextLabel.textColor = CSSTheme.subText
         placeholderView.detailTextLabel.font = UIFont.systemFont(ofSize: 14, weight: .semibold)
 
         if let stackView = placeholderView.textLabel.superview {
@@ -276,14 +366,14 @@ private extension RefreshAttemptsViewController
                 let cardBg = UIView()
                 cardBg.tag = cardTag
                 cardBg.translatesAutoresizingMaskIntoConstraints = false
-                cardBg.backgroundColor = CSSTheme.white.withAlphaComponent(0.95)
+                cardBg.backgroundColor = CSSTheme.cardBackground
                 cardBg.layer.cornerRadius = CSSTheme.cornerRadius + 3
                 cardBg.layer.borderWidth = 1.0
-                cardBg.layer.borderColor = CSSTheme.border.cgColor
-                cardBg.layer.shadowColor = CSSTheme.blue.cgColor
+                cardBg.layer.borderColor = CSSTheme.border.resolvedColor(with: self.traitCollection).cgColor
+                cardBg.layer.shadowColor = (self.traitCollection.userInterfaceStyle == .dark ? UIColor.black : CSSTheme.blue.resolvedColor(with: self.traitCollection)).cgColor
                 cardBg.layer.shadowOffset = CGSize(width: 0, height: 6)
                 cardBg.layer.shadowRadius = 16
-                cardBg.layer.shadowOpacity = 0.12
+                cardBg.layer.shadowOpacity = (self.traitCollection.userInterfaceStyle == .dark) ? 0.32 : 0.12
                 cardBg.isUserInteractionEnabled = false
 
                 placeholderView.insertSubview(cardBg, belowSubview: stackView)
@@ -375,15 +465,15 @@ private extension RefreshAttemptsViewController
             let config = UIImage.SymbolConfiguration(pointSize: 14, weight: .bold)
             btn.setImage(UIImage(systemName: "trash.fill", withConfiguration: config), for: .normal)
             btn.tintColor = CSSTheme.red
-            btn.backgroundColor = CSSTheme.white.withAlphaComponent(0.92)
+            btn.backgroundColor = CSSTheme.cardBackground.withAlphaComponent(0.94)
 
             btn.layer.cornerRadius = 17
             btn.layer.borderWidth = 1.0
-            btn.layer.borderColor = CSSTheme.border.cgColor
+            btn.layer.borderColor = CSSTheme.border.resolvedColor(with: self.traitCollection).cgColor
             btn.layer.shadowColor = UIColor.black.cgColor
             btn.layer.shadowOffset = CGSize(width: 0, height: 2)
             btn.layer.shadowRadius = 6
-            btn.layer.shadowOpacity = 0.15
+            btn.layer.shadowOpacity = (self.traitCollection.userInterfaceStyle == .dark) ? 0.35 : 0.15
 
             btn.addTarget(self, action: #selector(handleClearAllTapped), for: .touchUpInside)
             hostView.addSubview(btn)
@@ -411,7 +501,7 @@ private extension RefreshAttemptsViewController
         let count = self.dataSource.fetchedResultsController.fetchedObjects?.count ?? 0
         let hasItems = (count > 0)
         self.floatingClearAllButton?.isEnabled = hasItems
-        self.floatingClearAllButton?.tintColor = hasItems ? CSSTheme.red : UIColor.lightGray
+        self.floatingClearAllButton?.tintColor = hasItems ? CSSTheme.red : UIColor.systemGray2
     }
 
     @objc func handleClearAllTapped() {

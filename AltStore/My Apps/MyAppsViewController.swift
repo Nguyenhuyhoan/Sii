@@ -2781,6 +2781,7 @@ private extension MyAppsViewController
     {
         let appInfoView = AppInfoView(installedApp: installedApp)
         let hostingController = UIHostingController(rootView: appInfoView)
+        hostingController.overrideUserInterfaceStyle = self.traitCollection.userInterfaceStyle
         self.present(hostingController, animated: true, completion: nil)
     }
     

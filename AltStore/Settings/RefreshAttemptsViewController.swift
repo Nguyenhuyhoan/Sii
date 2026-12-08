@@ -409,17 +409,23 @@ private extension RefreshAttemptsViewController
         let headerContainer = UIView(frame: CGRect(x: 0, y: 0, width: self.tableView.bounds.width, height: 108))
         headerContainer.backgroundColor = .clear
 
+        let traits = self.traitCollection
+        let isDark = traits.userInterfaceStyle == .dark
+
         let heroCard = UIView()
         heroCard.translatesAutoresizingMaskIntoConstraints = false
         heroCard.layer.cornerRadius = CSSTheme.cornerRadius
         heroCard.layer.masksToBounds = false
-        heroCard.layer.shadowColor = CSSTheme.blue.cgColor
+        heroCard.layer.shadowColor = (isDark ? UIColor.black : CSSTheme.blue.resolvedColor(with: traits)).cgColor
         heroCard.layer.shadowOffset = CGSize(width: 0, height: 6)
         heroCard.layer.shadowRadius = 16
-        heroCard.layer.shadowOpacity = 0.25
+        heroCard.layer.shadowOpacity = isDark ? 0.42 : 0.25
 
         let gradient = CAGradientLayer()
-        gradient.colors = [CSSTheme.heroStart, CSSTheme.heroEnd]
+        gradient.colors = [
+            CSSTheme.heroStartColor.resolvedColor(with: traits).cgColor,
+            CSSTheme.heroEndColor.resolvedColor(with: traits).cgColor
+        ]
         gradient.startPoint = CGPoint(x: 0, y: 0)
         gradient.endPoint = CGPoint(x: 1, y: 1)
         gradient.cornerRadius = CSSTheme.cornerRadius
@@ -487,11 +493,9 @@ private extension RefreshAttemptsViewController
 
             btn.layer.cornerRadius = 17
             btn.layer.borderWidth = 1.0
-            btn.layer.borderColor = CSSTheme.border.resolvedColor(with: self.traitCollection).cgColor
             btn.layer.shadowColor = UIColor.black.cgColor
             btn.layer.shadowOffset = CGSize(width: 0, height: 2)
             btn.layer.shadowRadius = 6
-            btn.layer.shadowOpacity = (self.traitCollection.userInterfaceStyle == .dark) ? 0.35 : 0.15
 
             btn.addTarget(self, action: #selector(handleClearAllTapped), for: .touchUpInside)
             hostView.addSubview(btn)
@@ -507,6 +511,9 @@ private extension RefreshAttemptsViewController
         }
 
         guard let btn = self.floatingClearAllButton else { return }
+        let hostTraits = hostView.traitCollection
+        btn.layer.borderColor = CSSTheme.border.resolvedColor(with: hostTraits).cgColor
+        btn.layer.shadowOpacity = (hostTraits.userInterfaceStyle == .dark) ? 0.35 : 0.15
         hostView.bringSubviewToFront(btn)
 
         UIView.animate(withDuration: 0.2) {

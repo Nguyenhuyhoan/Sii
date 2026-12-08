@@ -134,28 +134,78 @@ fileprivate enum GmailDisplayNameFormatter {
 }
 
 fileprivate enum CSSTheme {
-    static let uiWhite = UIColor.white
-    static let uiBorder = UIColor(red: 220/255, green: 226/255, blue: 236/255, alpha: 1.0)
-    static let uiBlue = UIColor(red: 0/255, green: 123/255, blue: 255/255, alpha: 1.0)
-    static let bgGradientStartCG = UIColor(red: 243/255, green: 224/255, blue: 255/255, alpha: 1.0).cgColor
-    static let bgGradientEndCG = UIColor(red: 224/255, green: 247/255, blue: 255/255, alpha: 1.0).cgColor
+    static let uiWhite = UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor(red: 26/255, green: 30/255, blue: 44/255, alpha: 1.0)
+            : UIColor.white
+    }
+    static let uiBorder = UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor(red: 52/255, green: 60/255, blue: 84/255, alpha: 1.0)
+            : UIColor(red: 220/255, green: 226/255, blue: 236/255, alpha: 1.0)
+    }
+    static let uiBlue = UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor(red: 56/255, green: 152/255, blue: 255/255, alpha: 1.0)
+            : UIColor(red: 0/255, green: 123/255, blue: 255/255, alpha: 1.0)
+    }
+    static let uiDarkText = UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor(red: 242/255, green: 245/255, blue: 252/255, alpha: 1.0)
+            : UIColor(red: 18/255, green: 24/255, blue: 38/255, alpha: 1.0)
+    }
+    static let uiPlaceholderText = UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor(red: 142/255, green: 154/255, blue: 178/255, alpha: 1.0)
+            : UIColor(red: 140/255, green: 150/255, blue: 168/255, alpha: 1.0)
+    }
+    static let uiBgGradientStart = UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor(red: 13/255, green: 15/255, blue: 24/255, alpha: 1.0)
+            : UIColor(red: 243/255, green: 224/255, blue: 255/255, alpha: 1.0)
+    }
+    static let uiBgGradientEnd = UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor(red: 19/255, green: 24/255, blue: 38/255, alpha: 1.0)
+            : UIColor(red: 224/255, green: 247/255, blue: 255/255, alpha: 1.0)
+    }
 
-    static let primary = SwiftUI.Color(red: 0/255, green: 123/255, blue: 255/255)
-    static let secondary = SwiftUI.Color(red: 111/255, green: 66/255, blue: 193/255)
-    static let darkAccent = SwiftUI.Color(red: 111/255, green: 66/255, blue: 193/255)
-    static let green = SwiftUI.Color(red: 40/255, green: 167/255, blue: 69/255)
-    static let red = SwiftUI.Color(red: 220/255, green: 53/255, blue: 69/255)
+    static let primary = SwiftUI.Color(uiBlue)
+    static let secondary = SwiftUI.Color(UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor(red: 152/255, green: 112/255, blue: 240/255, alpha: 1.0)
+            : UIColor(red: 111/255, green: 66/255, blue: 193/255, alpha: 1.0)
+    })
+    static let darkAccent = secondary
+    static let green = SwiftUI.Color(UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor(red: 50/255, green: 205/255, blue: 90/255, alpha: 1.0)
+            : UIColor(red: 40/255, green: 167/255, blue: 69/255, alpha: 1.0)
+    })
+    static let red = SwiftUI.Color(UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor(red: 255/255, green: 85/255, blue: 102/255, alpha: 1.0)
+            : UIColor(red: 220/255, green: 53/255, blue: 69/255, alpha: 1.0)
+    })
     static let magenta = SwiftUI.Color(red: 255/255, green: 0/255, blue: 255/255)
 
     static let pinkGradientStart = SwiftUI.Color(red: 255/255, green: 90/255, blue: 165/255)
     static let pinkGradientEnd = SwiftUI.Color(red: 236/255, green: 38/255, blue: 143/255)
 
-    static let pureBlack = SwiftUI.Color(red: 0/255, green: 0/255, blue: 0/255)
-    static let darkText = SwiftUI.Color(red: 18/255, green: 24/255, blue: 38/255)
-    static let subText = SwiftUI.Color(red: 95/255, green: 106/255, blue: 125/255)
+    static let pureBlack = SwiftUI.Color(UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor(red: 242/255, green: 245/255, blue: 252/255, alpha: 1.0)
+            : UIColor(red: 0/255, green: 0/255, blue: 0/255, alpha: 1.0)
+    })
+    static let darkText = SwiftUI.Color(uiDarkText)
+    static let subText = SwiftUI.Color(UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor(red: 160/255, green: 172/255, blue: 196/255, alpha: 1.0)
+            : UIColor(red: 95/255, green: 106/255, blue: 125/255, alpha: 1.0)
+    })
 
-    static let bgGradientStart = SwiftUI.Color(red: 243/255, green: 224/255, blue: 255/255)
-    static let bgGradientEnd = SwiftUI.Color(red: 224/255, green: 247/255, blue: 255/255)
+    static let bgGradientStart = SwiftUI.Color(uiBgGradientStart)
+    static let bgGradientEnd = SwiftUI.Color(uiBgGradientEnd)
 
     static var pageBackgroundGradient: LinearGradient {
         LinearGradient(
@@ -212,13 +262,29 @@ fileprivate enum CSSTheme {
 
     static let cornerRadius: CGFloat = 18.0
     static let innerCornerRadius: CGFloat = 14.0
-    static let pageBackground = SwiftUI.Color(red: 243/255, green: 224/255, blue: 255/255)
-    static let cardBackground = SwiftUI.Color.white
-    static let cardHeaderBackground = SwiftUI.Color(red: 248/255, green: 249/255, blue: 250/255).opacity(0.95)
-    static let innerRowBackground = SwiftUI.Color(red: 244/255, green: 247/255, blue: 254/255)
-    static let border = SwiftUI.Color(red: 220/255, green: 226/255, blue: 236/255)
-    static let innerBorder = SwiftUI.Color(red: 222/255, green: 229/255, blue: 240/255)
-    static let shadow = SwiftUI.Color(red: 0/255, green: 123/255, blue: 255/255).opacity(0.09)
+    static let pageBackground = SwiftUI.Color(uiBgGradientStart)
+    static let cardBackground = SwiftUI.Color(uiWhite)
+    static let cardHeaderBackground = SwiftUI.Color(UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor(red: 32/255, green: 37/255, blue: 54/255, alpha: 0.95)
+            : UIColor(red: 248/255, green: 249/255, blue: 250/255, alpha: 0.95)
+    })
+    static let innerRowBackground = SwiftUI.Color(UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor(red: 34/255, green: 40/255, blue: 58/255, alpha: 1.0)
+            : UIColor(red: 244/255, green: 247/255, blue: 254/255, alpha: 1.0)
+    })
+    static let border = SwiftUI.Color(uiBorder)
+    static let innerBorder = SwiftUI.Color(UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor(red: 58/255, green: 67/255, blue: 94/255, alpha: 1.0)
+            : UIColor(red: 222/255, green: 229/255, blue: 240/255, alpha: 1.0)
+    })
+    static let shadow = SwiftUI.Color(UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor.black.withAlphaComponent(0.32)
+            : UIColor(red: 0/255, green: 123/255, blue: 255/255, alpha: 0.09)
+    })
 }
 
 fileprivate final class CSSGradientBackgroundView: UIView {
@@ -238,9 +304,19 @@ fileprivate final class CSSGradientBackgroundView: UIView {
 
     private func setupGradient() {
         guard let gradientLayer = self.layer as? CAGradientLayer else { return }
-        gradientLayer.colors = [CSSTheme.bgGradientStartCG, CSSTheme.bgGradientEndCG]
+        gradientLayer.colors = [
+            CSSTheme.uiBgGradientStart.resolvedColor(with: traitCollection).cgColor,
+            CSSTheme.uiBgGradientEnd.resolvedColor(with: traitCollection).cgColor
+        ]
         gradientLayer.startPoint = CGPoint(x: 0.0, y: 0.0)
         gradientLayer.endPoint = CGPoint(x: 1.0, y: 1.0)
+    }
+
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        if traitCollection.hasDifferentColorAppearance(comparedTo: previousTraitCollection) {
+            setupGradient()
+        }
     }
 }
 
@@ -364,7 +440,7 @@ fileprivate struct CSSDashboardScrollableBannerAndTabs: SwiftUI.View {
         .padding(5)
         .background(
             RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .fill(SwiftUI.Color.white.opacity(0.94))
+                .fill(CSSTheme.cardBackground.opacity(0.94))
         )
         .overlay(
             RoundedRectangle(cornerRadius: 16, style: .continuous)
@@ -402,7 +478,7 @@ fileprivate struct CSSDashboardScrollableBannerAndTabs: SwiftUI.View {
                             .frame(width: 7, height: 7)
                             .overlay(
                                 Circle()
-                                    .stroke(SwiftUI.Color.white, lineWidth: 1.2)
+                                    .stroke(CSSTheme.cardBackground, lineWidth: 1.2)
                             )
                             .offset(x: 4, y: -3)
                     }
@@ -959,7 +1035,7 @@ class NewsViewController: UICollectionViewController {
 
     #if !os(tvOS)
     override var preferredStatusBarStyle: UIStatusBarStyle {
-        return .darkContent
+        return .default
     }
     #endif
 
@@ -979,8 +1055,6 @@ class NewsViewController: UICollectionViewController {
         CellularRefreshDefaultBootstrapper.forceAlwaysEnabled()
         GuideImageCacheManager.shared.prefetchAllGuideImages()
         _ = WebKitWarmupPool.shared
-
-        overrideUserInterfaceStyle = .light
 
         self.title = nil
         self.navigationItem.title = nil
@@ -1012,7 +1086,6 @@ class NewsViewController: UICollectionViewController {
         self.collectionView.contentInsetAdjustmentBehavior = .never
 
         let hostingController = UIHostingController(rootView: NewsTwoTabsContainerView())
-        hostingController.overrideUserInterfaceStyle = .light
         addChild(hostingController)
         hostingController.view.translatesAutoresizingMaskIntoConstraints = false
         hostingController.view.backgroundColor = .clear
@@ -1030,6 +1103,13 @@ class NewsViewController: UICollectionViewController {
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
         self.navigationController?.setNavigationBarHidden(true, animated: animated)
+    }
+
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        if traitCollection.hasDifferentColorAppearance(comparedTo: previousTraitCollection) {
+            floatingBackButton?.layer.borderColor = CSSTheme.uiBorder.resolvedColor(with: traitCollection).cgColor
+        }
     }
 }
 
@@ -1136,7 +1216,6 @@ struct NewsTwoTabsContainerView: SwiftUI.View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(SwiftUI.Color.clear)
-        .preferredColorScheme(.light)
         .confirmationDialog(
             "Đăng xuất tài khoản Google khỏi trò chuyện?",
             isPresented: $showSignOutConfirm,
@@ -1167,7 +1246,7 @@ fileprivate struct MultilineExpandingTextView: UIViewRepresentable {
         tv.isScrollEnabled = false
         tv.backgroundColor = .clear
         tv.font = UIFont.systemFont(ofSize: 15, weight: .medium)
-        tv.textColor = UIColor(red: 18/255, green: 24/255, blue: 38/255, alpha: 1.0)
+        tv.textColor = CSSTheme.uiDarkText
         tv.tintColor = CSSTheme.uiBlue
         tv.returnKeyType = .default
         tv.textContainerInset = UIEdgeInsets(top: 9, left: 6, bottom: 9, right: 6)
@@ -1177,7 +1256,7 @@ fileprivate struct MultilineExpandingTextView: UIViewRepresentable {
         let placeholderLabel = UILabel()
         placeholderLabel.text = placeholder
         placeholderLabel.font = UIFont.systemFont(ofSize: 15, weight: .regular)
-        placeholderLabel.textColor = UIColor(red: 140/255, green: 150/255, blue: 168/255, alpha: 1.0)
+        placeholderLabel.textColor = CSSTheme.uiPlaceholderText
         placeholderLabel.translatesAutoresizingMaskIntoConstraints = false
         placeholderLabel.tag = 999
         tv.addSubview(placeholderLabel)
@@ -2959,13 +3038,13 @@ struct GitHubQAForumView: SwiftUI.View {
             SwiftUI.Button(action: onTapBack) {
                 ZStack {
                     Circle()
-                        .fill(SwiftUI.Color.white.opacity(0.95))
+                        .fill(CSSTheme.cardBackground.opacity(0.95))
                         .frame(width: 35, height: 35)
                         .overlay(
                             Circle()
                                 .stroke(CSSTheme.border, lineWidth: 1.0)
                         )
-                        .shadow(color: .black.opacity(0.11), radius: 6, x: 0, y: 2)
+                        .shadow(color: .black.opacity(0.16), radius: 6, x: 0, y: 2)
 
                     SwiftUI.Image(systemName: "chevron.left")
                         .font(.system(size: 15, weight: .bold))
@@ -2985,7 +3064,7 @@ struct GitHubQAForumView: SwiftUI.View {
             } label: {
                 ZStack {
                     Circle()
-                        .fill(SwiftUI.Color.white.opacity(vm.currentUser != nil ? 0.95 : 0.72))
+                        .fill(CSSTheme.cardBackground.opacity(vm.currentUser != nil ? 0.95 : 0.72))
                         .frame(width: 35, height: 35)
                         .overlay(
                             Circle()
@@ -3505,14 +3584,14 @@ fileprivate struct LiveChatBubbleRow: SwiftUI.View {
                             if isMe {
                                 CSSTheme.heroGradient
                             } else {
-                                SwiftUI.Color.white.opacity(0.96)
+                                CSSTheme.cardBackground.opacity(0.96)
                             }
                         }
                     )
                     .clipShape(RoundedRectangle(cornerRadius: 19, style: .continuous))
                     .overlay(
                         RoundedRectangle(cornerRadius: 19, style: .continuous)
-                            .stroke(isMe ? SwiftUI.Color.clear : SwiftUI.Color.white, lineWidth: 1.2)
+                            .stroke(isMe ? SwiftUI.Color.clear : CSSTheme.border, lineWidth: 1.1)
                     )
                     .shadow(color: .black.opacity(isMe ? 0.10 : 0.05), radius: 6, x: 0, y: 3)
                     .contextMenu {
@@ -4116,7 +4195,7 @@ fileprivate struct CachedAvatarView: SwiftUI.View {
         }
         .overlay(
             Circle().stroke(
-                isMod ? CSSTheme.primary : SwiftUI.Color.white.opacity(0.92),
+                isMod ? CSSTheme.primary : CSSTheme.border,
                 lineWidth: isMod ? 1.8 : 1.3
             )
         )
@@ -4180,7 +4259,6 @@ struct SystemCheckDashboardView: SwiftUI.View {
             .padding(.bottom, 50)
         }
         .background(SwiftUI.Color.clear)
-        .preferredColorScheme(.light)
         .onAppear {
             vm.ensureCellularRefreshDefaultOn()
         }

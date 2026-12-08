@@ -9,20 +9,74 @@ import Minimuxer
 
 private enum CustomizationsCSSTheme {
     static let white = Color.white
-    static let pureBlack = Color.black
-    static let light = Color(red: 245/255, green: 248/255, blue: 255/255)
-    static let border = Color(red: 220/255, green: 226/255, blue: 236/255)
-    static let innerBorder = Color(red: 222/255, green: 229/255, blue: 240/255)
-    static let blue = Color(red: 0/255, green: 123/255, blue: 255/255)
-    static let purple = Color(red: 111/255, green: 66/255, blue: 193/255)
-    static let green = Color(red: 40/255, green: 167/255, blue: 69/255)
-    static let magenta = Color(red: 255/255, green: 0/255, blue: 255/255)
-    static let red = Color(red: 220/255, green: 53/255, blue: 69/255)
-    static let darkText = Color.black
-    static let secondaryText = Color.black
+    static let cardBackground = Color(UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor(red: 26/255, green: 30/255, blue: 44/255, alpha: 1.0)
+            : UIColor.white
+    })
+    static let pureBlack = Color(UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor(red: 242/255, green: 245/255, blue: 252/255, alpha: 1.0)
+            : UIColor.black
+    })
+    static let subText = Color(UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor(red: 165/255, green: 176/255, blue: 200/255, alpha: 1.0)
+            : UIColor(red: 85/255, green: 96/255, blue: 115/255, alpha: 1.0)
+    })
+    static let light = Color(UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor(red: 34/255, green: 40/255, blue: 58/255, alpha: 1.0)
+            : UIColor(red: 245/255, green: 248/255, blue: 255/255, alpha: 1.0)
+    })
+    static let border = Color(UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor(red: 52/255, green: 60/255, blue: 84/255, alpha: 1.0)
+            : UIColor(red: 220/255, green: 226/255, blue: 236/255, alpha: 1.0)
+    })
+    static let innerBorder = Color(UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor(red: 58/255, green: 67/255, blue: 94/255, alpha: 1.0)
+            : UIColor(red: 222/255, green: 229/255, blue: 240/255, alpha: 1.0)
+    })
+    static let blue = Color(UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor(red: 56/255, green: 152/255, blue: 255/255, alpha: 1.0)
+            : UIColor(red: 0/255, green: 123/255, blue: 255/255, alpha: 1.0)
+    })
+    static let purple = Color(UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor(red: 162/255, green: 122/255, blue: 248/255, alpha: 1.0)
+            : UIColor(red: 111/255, green: 66/255, blue: 193/255, alpha: 1.0)
+    })
+    static let green = Color(UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor(red: 50/255, green: 205/255, blue: 90/255, alpha: 1.0)
+            : UIColor(red: 40/255, green: 167/255, blue: 69/255, alpha: 1.0)
+    })
+    static let magenta = Color(UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor(red: 255/255, green: 105/255, blue: 225/255, alpha: 1.0)
+            : UIColor(red: 220/255, green: 53/255, blue: 145/255, alpha: 1.0)
+    })
+    static let red = Color(UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor(red: 255/255, green: 85/255, blue: 102/255, alpha: 1.0)
+            : UIColor(red: 220/255, green: 53/255, blue: 69/255, alpha: 1.0)
+    })
+    static let darkText = pureBlack
+    static let secondaryText = subText
 
-    static let bgGradientStart = Color(red: 243/255, green: 224/255, blue: 255/255)
-    static let bgGradientEnd = Color(red: 224/255, green: 247/255, blue: 255/255)
+    static let bgGradientStart = Color(UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor(red: 13/255, green: 15/255, blue: 24/255, alpha: 1.0)
+            : UIColor(red: 243/255, green: 224/255, blue: 255/255, alpha: 1.0)
+    })
+    static let bgGradientEnd = Color(UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor(red: 19/255, green: 24/255, blue: 38/255, alpha: 1.0)
+            : UIColor(red: 224/255, green: 247/255, blue: 255/255, alpha: 1.0)
+    })
 
     static var pageBackgroundGradient: LinearGradient {
         LinearGradient(
@@ -53,7 +107,11 @@ private enum CustomizationsCSSTheme {
 
     static let cornerRadius: CGFloat = 18.0
     static let innerCornerRadius: CGFloat = 14.0
-    static let cardShadow = Color(red: 0/255, green: 123/255, blue: 255/255).opacity(0.09)
+    static let cardShadow = Color(UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor.black.withAlphaComponent(0.35)
+            : UIColor(red: 0/255, green: 123/255, blue: 255/255, alpha: 0.09)
+    })
 }
 
 private struct CustomizationsBounceButtonStyle: ButtonStyle {
@@ -102,7 +160,7 @@ struct UserCustomizationsView: View {
                                         .fixedSize(horizontal: false, vertical: true)
                                     Text("Xem và quản lý thông tin định danh thiết bị cùng dữ liệu cấp phép Anisette")
                                         .font(.system(size: 12.2, weight: .medium))
-                                        .foregroundColor(CustomizationsCSSTheme.pureBlack)
+                                        .foregroundColor(CustomizationsCSSTheme.subText)
                                         .fixedSize(horizontal: false, vertical: true)
                                 }
                                 Spacer()
@@ -134,7 +192,7 @@ struct UserCustomizationsView: View {
                                         .foregroundColor(CustomizationsCSSTheme.magenta)
                                     Text("Xoá dữ liệu cấp phép Anisette cục bộ khỏi Chuỗi khóa bảo mật")
                                         .font(.system(size: 12.2, weight: .medium))
-                                        .foregroundColor(CustomizationsCSSTheme.pureBlack)
+                                        .foregroundColor(CustomizationsCSSTheme.subText)
                                 }
                                 Spacer()
                                 ZStack {
@@ -218,7 +276,6 @@ struct UserCustomizationsView: View {
             .padding(.top, 8)
             .padding(.bottom, 50)
         }
-        .preferredColorScheme(.light)
         .background(CustomizationsCSSTheme.pageBackgroundGradient.ignoresSafeArea())
         .navigationTitle("")
         #if !os(tvOS)
@@ -310,7 +367,7 @@ struct UserCustomizationsView: View {
         VStack(spacing: 0) {
             content()
         }
-        .background(CustomizationsCSSTheme.white)
+        .background(CustomizationsCSSTheme.cardBackground)
         .clipShape(RoundedRectangle(cornerRadius: CustomizationsCSSTheme.cornerRadius, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: CustomizationsCSSTheme.cornerRadius, style: .continuous)
@@ -329,7 +386,7 @@ struct UserCustomizationsView: View {
                 if let subtitle = subtitle {
                     Text(subtitle)
                         .font(.system(size: 12.2, weight: .medium))
-                        .foregroundColor(CustomizationsCSSTheme.pureBlack)
+                        .foregroundColor(CustomizationsCSSTheme.subText)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }

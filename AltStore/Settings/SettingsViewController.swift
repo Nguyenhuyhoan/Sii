@@ -21,44 +21,213 @@ import UniformTypeIdentifiers
 import MinimuxerCommon
 import Combine
 
+// MARK: - Quản lý Chế độ Giao diện (Tự động / Sáng / Tối)
+private enum SettingsAppearanceMode: Int, CaseIterable {
+    case system = 0
+    case light = 1
+    case dark = 2
+
+    private static let defaultsKey = "com.sidestore.settings.appearanceMode"
+
+    static var current: SettingsAppearanceMode {
+        get {
+            let raw = UserDefaults.standard.integer(forKey: defaultsKey)
+            return SettingsAppearanceMode(rawValue: raw) ?? .system
+        }
+        set {
+            UserDefaults.standard.set(newValue.rawValue, forKey: defaultsKey)
+            applyToAllWindows(newValue, animated: true)
+        }
+    }
+
+    var title: String {
+        switch self {
+        case .system: return "Tự động"
+        case .light: return "Sáng"
+        case .dark: return "Tối"
+        }
+    }
+
+    var badgeText: String {
+        switch self {
+        case .system: return "Theo hệ thống"
+        case .light: return "Luôn Sáng"
+        case .dark: return "Luôn Tối"
+        }
+    }
+
+    var symbolName: String {
+        switch self {
+        case .system: return "iphone.gen3"
+        case .light: return "sun.max.fill"
+        case .dark: return "moon.stars.fill"
+        }
+    }
+
+    var interfaceStyle: UIUserInterfaceStyle {
+        switch self {
+        case .system: return .unspecified
+        case .light: return .light
+        case .dark: return .dark
+        }
+    }
+
+    var swiftUIColorScheme: ColorScheme? {
+        switch self {
+        case .system: return nil
+        case .light: return .light
+        case .dark: return .dark
+        }
+    }
+
+    @MainActor
+    static func applyToAllWindows(_ mode: SettingsAppearanceMode = Self.current, animated: Bool = false) {
+        let style = mode.interfaceStyle
+        let windows = UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .flatMap { $0.windows }
+
+        for window in windows {
+            if animated {
+                UIView.transition(with: window, duration: 0.28, options: [.transitionCrossDissolve, .allowAnimatedContent]) {
+                    window.overrideUserInterfaceStyle = style
+                }
+            } else {
+                window.overrideUserInterfaceStyle = style
+            }
+        }
+    }
+}
+
+// MARK: - Bảng màu Động thông minh (Light Sky Pastel & Dark Midnight Slate)
 private struct CSSTheme {
-    static let white = UIColor.white
-    static let pureBlack = UIColor.black
-    static let light = UIColor(red: 245/255, green: 248/255, blue: 255/255, alpha: 1.0)
-    static let border = UIColor(red: 220/255, green: 226/255, blue: 236/255, alpha: 1.0)
-    static let blue = UIColor(red: 0/255, green: 123/255, blue: 255/255, alpha: 1.0)
-    static let purple = UIColor(red: 111/255, green: 66/255, blue: 193/255, alpha: 1.0)
-    static let indigo = UIColor(red: 88/255, green: 86/255, blue: 214/255, alpha: 1.0)
-    static let teal = UIColor(red: 23/255, green: 162/255, blue: 184/255, alpha: 1.0)
-    static let orange = UIColor(red: 253/255, green: 126/255, blue: 20/255, alpha: 1.0)
-    static let green = UIColor(red: 40/255, green: 167/255, blue: 69/255, alpha: 1.0)
-    static let red = UIColor(red: 220/255, green: 53/255, blue: 69/255, alpha: 1.0)
-    static let magenta = UIColor(red: 232/255, green: 30/255, blue: 99/255, alpha: 1.0)
-    static let dark = UIColor.black
+    private static func dynamicColor(light: UIColor, dark: UIColor) -> UIColor {
+        return UIColor { traits in
+            traits.userInterfaceStyle == .dark ? dark : light
+        }
+    }
 
-    static let bgGradientStart = UIColor(red: 243/255, green: 224/255, blue: 255/255, alpha: 1.0).cgColor
-    static let bgGradientEnd = UIColor(red: 224/255, green: 247/255, blue: 255/255, alpha: 1.0).cgColor
+    // Màu chữ luôn trắng tinh (dùng trên nền Hero hoặc nút màu đậm)
+    static let alwaysWhite = UIColor.white
 
-    static let heroStart = UIColor(red: 0/255, green: 123/255, blue: 255/255, alpha: 0.95).cgColor
-    static let heroEnd = UIColor(red: 111/255, green: 66/255, blue: 193/255, alpha: 0.92).cgColor
+    // Nền thẻ chính (Sáng: Trắng tinh | Tối: Xám xanh đêm nổi khối)
+    static let white = dynamicColor(
+        light: .white,
+        dark: UIColor(red: 27/255, green: 31/255, blue: 48/255, alpha: 1.0)
+    )
+
+    // Chữ chính (Sáng: Đen sắc nét | Tối: Trắng ngà dịu mắt)
+    static let pureBlack = dynamicColor(
+        light: UIColor(red: 15/255, green: 20/255, blue: 32/255, alpha: 1.0),
+        dark: UIColor(red: 243/255, green: 246/255, blue: 252/255, alpha: 1.0)
+    )
+
+    // Chữ phụ
+    static let mutedText = dynamicColor(
+        light: UIColor(red: 82/255, green: 92/255, blue: 112/255, alpha: 1.0),
+        dark: UIColor(red: 175/255, green: 186/255, blue: 210/255, alpha: 1.0)
+    )
+
+    // Nền hàng con bên trong
+    static let light = dynamicColor(
+        light: UIColor(red: 245/255, green: 248/255, blue: 255/255, alpha: 1.0),
+        dark: UIColor(red: 36/255, green: 42/255, blue: 62/255, alpha: 1.0)
+    )
+
+    // Viền thẻ ngoài & trong
+    static let border = dynamicColor(
+        light: UIColor(red: 220/255, green: 226/255, blue: 236/255, alpha: 1.0),
+        dark: UIColor(white: 1.0, alpha: 0.11)
+    )
+
+    static let innerBorder = dynamicColor(
+        light: UIColor(red: 222/255, green: 229/255, blue: 240/255, alpha: 1.0),
+        dark: UIColor(white: 1.0, alpha: 0.09)
+    )
+
+    // Các màu nhấn được tinh chỉnh độ tươi cho cả nền Sáng và Tối
+    static let blue = dynamicColor(
+        light: UIColor(red: 0/255, green: 122/255, blue: 255/255, alpha: 1.0),
+        dark: UIColor(red: 64/255, green: 156/255, blue: 255/255, alpha: 1.0)
+    )
+    static let purple = dynamicColor(
+        light: UIColor(red: 111/255, green: 66/255, blue: 193/255, alpha: 1.0),
+        dark: UIColor(red: 162/255, green: 120/255, blue: 248/255, alpha: 1.0)
+    )
+    static let indigo = dynamicColor(
+        light: UIColor(red: 88/255, green: 86/255, blue: 214/255, alpha: 1.0),
+        dark: UIColor(red: 130/255, green: 128/255, blue: 255/255, alpha: 1.0)
+    )
+    static let teal = dynamicColor(
+        light: UIColor(red: 20/255, green: 155/255, blue: 178/255, alpha: 1.0),
+        dark: UIColor(red: 52/255, green: 205/255, blue: 228/255, alpha: 1.0)
+    )
+    static let orange = dynamicColor(
+        light: UIColor(red: 245/255, green: 122/255, blue: 16/255, alpha: 1.0),
+        dark: UIColor(red: 255/255, green: 154/255, blue: 56/255, alpha: 1.0)
+    )
+    static let green = dynamicColor(
+        light: UIColor(red: 36/255, green: 162/255, blue: 68/255, alpha: 1.0),
+        dark: UIColor(red: 56/255, green: 212/255, blue: 96/255, alpha: 1.0)
+    )
+    static let red = dynamicColor(
+        light: UIColor(red: 220/255, green: 53/255, blue: 69/255, alpha: 1.0),
+        dark: UIColor(red: 255/255, green: 88/255, blue: 104/255, alpha: 1.0)
+    )
+    static let magenta = dynamicColor(
+        light: UIColor(red: 228/255, green: 30/255, blue: 99/255, alpha: 1.0),
+        dark: UIColor(red: 255/255, green: 82/255, blue: 142/255, alpha: 1.0)
+    )
+    static let dark = pureBlack
+
+    // Nền chuyển sắc toàn trang
+    static let bgGradientStartColor = dynamicColor(
+        light: UIColor(red: 243/255, green: 226/255, blue: 255/255, alpha: 1.0),
+        dark: UIColor(red: 17/255, green: 19/255, blue: 31/255, alpha: 1.0)
+    )
+    static let bgGradientEndColor = dynamicColor(
+        light: UIColor(red: 224/255, green: 246/255, blue: 255/255, alpha: 1.0),
+        dark: UIColor(red: 12/255, green: 23/255, blue: 38/255, alpha: 1.0)
+    )
+
+    static let heroStartColor = dynamicColor(
+        light: UIColor(red: 0/255, green: 123/255, blue: 255/255, alpha: 0.95),
+        dark: UIColor(red: 22/255, green: 106/255, blue: 228/255, alpha: 0.92)
+    )
+    static let heroEndColor = dynamicColor(
+        light: UIColor(red: 111/255, green: 66/255, blue: 193/255, alpha: 0.92),
+        dark: UIColor(red: 98/255, green: 54/255, blue: 184/255, alpha: 0.90)
+    )
+
+    static let cardShadowColor = dynamicColor(
+        light: UIColor(red: 0/255, green: 123/255, blue: 255/255, alpha: 1.0),
+        dark: UIColor.black
+    )
+
+    static func cg(_ color: UIColor, for traits: UITraitCollection) -> CGColor {
+        return color.resolvedColor(with: traits).cgColor
+    }
 
     static let cornerRadius: CGFloat = 18.0
     static let innerCornerRadius: CGFloat = 14.0
 
-    static let suiPrimary = SwiftUI.Color(red: 0/255, green: 123/255, blue: 255/255)
-    static let suiSecondary = SwiftUI.Color(red: 111/255, green: 66/255, blue: 193/255)
-    static let suiGreen = SwiftUI.Color(red: 40/255, green: 167/255, blue: 69/255)
-    static let suiRed = SwiftUI.Color(red: 220/255, green: 53/255, blue: 69/255)
-    static let suiPureBlack = SwiftUI.Color.black
-    static let suiCardBackground = SwiftUI.Color.white
-    static let suiInnerRowBackground = SwiftUI.Color(red: 245/255, green: 248/255, blue: 255/255)
-    static let suiBorder = SwiftUI.Color(red: 220/255, green: 226/255, blue: 236/255)
-    static let suiInnerBorder = SwiftUI.Color(red: 222/255, green: 229/255, blue: 240/255)
+    // SwiftUI Dynamic Colors
+    static let suiPrimary = SwiftUI.Color(uiColor: blue)
+    static let suiSecondary = SwiftUI.Color(uiColor: purple)
+    static let suiGreen = SwiftUI.Color(uiColor: green)
+    static let suiRed = SwiftUI.Color(uiColor: red)
+    static let suiPureBlack = SwiftUI.Color(uiColor: pureBlack)
+    static let suiMutedText = SwiftUI.Color(uiColor: mutedText)
+    static let suiCardBackground = SwiftUI.Color(uiColor: white)
+    static let suiInnerRowBackground = SwiftUI.Color(uiColor: light)
+    static let suiBorder = SwiftUI.Color(uiColor: border)
+    static let suiInnerBorder = SwiftUI.Color(uiColor: innerBorder)
+
     static var suiPageGradient: LinearGradient {
         LinearGradient(
             colors: [
-                SwiftUI.Color(red: 243/255, green: 224/255, blue: 255/255),
-                SwiftUI.Color(red: 224/255, green: 247/255, blue: 255/255)
+                SwiftUI.Color(uiColor: bgGradientStartColor),
+                SwiftUI.Color(uiColor: bgGradientEndColor)
             ],
             startPoint: .topLeading,
             endPoint: .bottomTrailing
@@ -81,11 +250,204 @@ private final class CSSGradientBackgroundView: UIView {
         setupGradient()
     }
 
+    func refreshGradientColors() {
+        guard let gradientLayer = self.layer as? CAGradientLayer else { return }
+        gradientLayer.colors = [
+            CSSTheme.cg(CSSTheme.bgGradientStartColor, for: traitCollection),
+            CSSTheme.cg(CSSTheme.bgGradientEndColor, for: traitCollection)
+        ]
+    }
+
     private func setupGradient() {
         guard let gradientLayer = self.layer as? CAGradientLayer else { return }
-        gradientLayer.colors = [CSSTheme.bgGradientStart, CSSTheme.bgGradientEnd]
         gradientLayer.startPoint = CGPoint(x: 0.0, y: 0.0)
         gradientLayer.endPoint = CGPoint(x: 1.0, y: 1.0)
+        refreshGradientColors()
+    }
+
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        if previousTraitCollection?.hasDifferentColorAppearance(comparedTo: traitCollection) == true {
+            refreshGradientColors()
+        }
+    }
+}
+
+// MARK: - Cell Chọn Giao Diện Hiển Thị (3 Lựa chọn: Tự động / Sáng / Tối)
+private final class AppearanceSelectorTableViewCell: UITableViewCell {
+    static let reuseIdentifier = "AppearanceSelectorTableViewCell"
+
+    var onSelectMode: ((SettingsAppearanceMode) -> Void)?
+
+    private let cardView = UIView()
+    private let descriptionLabel = UILabel()
+    private let buttonsStack = UIStackView()
+    private var optionButtons: [SettingsAppearanceMode: UIButton] = [:]
+
+    override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
+        super.init(style: style, reuseIdentifier: reuseIdentifier)
+        setupUI()
+    }
+
+    required init?(coder: NSCoder) {
+        super.init(coder: coder)
+        setupUI()
+    }
+
+    private func setupUI() {
+        selectionStyle = .none
+        backgroundColor = .clear
+        contentView.backgroundColor = .clear
+
+        cardView.translatesAutoresizingMaskIntoConstraints = false
+        cardView.backgroundColor = CSSTheme.white
+        cardView.layer.cornerRadius = CSSTheme.cornerRadius
+        cardView.layer.cornerCurve = .continuous
+        cardView.layer.borderWidth = 1.1
+        contentView.addSubview(cardView)
+
+        let iconBadge = UIView()
+        iconBadge.translatesAutoresizingMaskIntoConstraints = false
+        iconBadge.backgroundColor = CSSTheme.indigo.withAlphaComponent(0.14)
+        iconBadge.layer.cornerRadius = 8
+        iconBadge.layer.borderWidth = 1.0
+        iconBadge.layer.borderColor = CSSTheme.indigo.withAlphaComponent(0.28).cgColor
+        iconBadge.tag = 5101
+
+        let iconView = UIImageView()
+        iconView.translatesAutoresizingMaskIntoConstraints = false
+        let symCfg = UIImage.SymbolConfiguration(pointSize: 13.5, weight: .bold)
+        iconView.image = UIImage(systemName: "circle.lefthalf.filled", withConfiguration: symCfg)
+        iconView.tintColor = CSSTheme.indigo
+        iconBadge.addSubview(iconView)
+
+        descriptionLabel.translatesAutoresizingMaskIntoConstraints = false
+        descriptionLabel.text = "Chế độ màu sắc ứng dụng"
+        descriptionLabel.font = UIFont.systemFont(ofSize: 15, weight: .bold)
+        descriptionLabel.textColor = CSSTheme.pureBlack
+
+        let topRow = UIStackView(arrangedSubviews: [iconBadge, descriptionLabel])
+        topRow.translatesAutoresizingMaskIntoConstraints = false
+        topRow.axis = .horizontal
+        topRow.alignment = .center
+        topRow.spacing = 10
+
+        buttonsStack.translatesAutoresizingMaskIntoConstraints = false
+        buttonsStack.axis = .horizontal
+        buttonsStack.distribution = .fillEqually
+        buttonsStack.spacing = 8
+
+        for mode in SettingsAppearanceMode.allCases {
+            let btn = UIButton(type: .system)
+            btn.tag = mode.rawValue
+            btn.translatesAutoresizingMaskIntoConstraints = false
+            btn.layer.cornerRadius = 12.5
+            btn.layer.cornerCurve = .continuous
+            btn.layer.borderWidth = 1.15
+            btn.titleLabel?.font = UIFont.systemFont(ofSize: 13.5, weight: .bold)
+            btn.addTarget(self, action: #selector(modeButtonTapped(_:)), for: .touchUpInside)
+            optionButtons[mode] = btn
+            buttonsStack.addArrangedSubview(btn)
+        }
+
+        cardView.addSubview(topRow)
+        cardView.addSubview(buttonsStack)
+
+        NSLayoutConstraint.activate([
+            cardView.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 16),
+            cardView.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -16),
+            cardView.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 2),
+            cardView.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -2),
+
+            iconBadge.widthAnchor.constraint(equalToConstant: 28),
+            iconBadge.heightAnchor.constraint(equalToConstant: 28),
+            iconView.centerXAnchor.constraint(equalTo: iconBadge.centerXAnchor),
+            iconView.centerYAnchor.constraint(equalTo: iconBadge.centerYAnchor),
+
+            topRow.topAnchor.constraint(equalTo: cardView.topAnchor, constant: 12),
+            topRow.leadingAnchor.constraint(equalTo: cardView.leadingAnchor, constant: 14),
+            topRow.trailingAnchor.constraint(equalTo: cardView.trailingAnchor, constant: -14),
+
+            buttonsStack.topAnchor.constraint(equalTo: topRow.bottomAnchor, constant: 11),
+            buttonsStack.leadingAnchor.constraint(equalTo: cardView.leadingAnchor, constant: 12),
+            buttonsStack.trailingAnchor.constraint(equalTo: cardView.trailingAnchor, constant: -12),
+            buttonsStack.heightAnchor.constraint(equalToConstant: 40),
+            buttonsStack.bottomAnchor.constraint(equalTo: cardView.bottomAnchor, constant: -12)
+        ])
+
+        refreshAppearance(selected: SettingsAppearanceMode.current)
+    }
+
+    @objc private func modeButtonTapped(_ sender: UIButton) {
+        guard let mode = SettingsAppearanceMode(rawValue: sender.tag) else { return }
+        #if !os(tvOS)
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        #endif
+        UIView.animate(withDuration: 0.16, delay: 0, options: [.curveEaseOut]) {
+            sender.transform = CGAffineTransform(scaleX: 0.96, y: 0.96)
+        } completion: { _ in
+            UIView.animate(withDuration: 0.22, delay: 0, usingSpringWithDamping: 0.65, initialSpringVelocity: 0.5) {
+                sender.transform = .identity
+            }
+        }
+        refreshAppearance(selected: mode)
+        onSelectMode?(mode)
+    }
+
+    func refreshAppearance(selected: SettingsAppearanceMode) {
+        let isDark = (traitCollection.userInterfaceStyle == .dark)
+        cardView.backgroundColor = CSSTheme.white
+        cardView.layer.borderColor = CSSTheme.cg(CSSTheme.border, for: traitCollection)
+        cardView.layer.shadowColor = CSSTheme.cg(CSSTheme.cardShadowColor, for: traitCollection)
+        cardView.layer.shadowOffset = CGSize(width: 0, height: 5)
+        cardView.layer.shadowRadius = 12
+        cardView.layer.shadowOpacity = isDark ? 0.28 : 0.08
+
+        if let badge = cardView.viewWithTag(5101) {
+            badge.backgroundColor = CSSTheme.indigo.withAlphaComponent(0.15)
+            badge.layer.borderColor = CSSTheme.cg(CSSTheme.indigo.withAlphaComponent(0.32), for: traitCollection)
+        }
+        descriptionLabel.textColor = CSSTheme.pureBlack
+
+        for (mode, btn) in optionButtons {
+            let isSelected = (mode == selected)
+            let symConfig = UIImage.SymbolConfiguration(pointSize: 12.5, weight: .bold)
+            let image = UIImage(systemName: mode.symbolName, withConfiguration: symConfig)
+            btn.setImage(image, for: .normal)
+            btn.setTitle("  \(mode.title)", for: .normal)
+
+            let activeTint: UIColor = {
+                switch mode {
+                case .system: return CSSTheme.blue
+                case .light: return CSSTheme.orange
+                case .dark: return CSSTheme.purple
+                }
+            }()
+
+            if isSelected {
+                btn.backgroundColor = activeTint
+                btn.tintColor = CSSTheme.alwaysWhite
+                btn.setTitleColor(CSSTheme.alwaysWhite, for: .normal)
+                btn.layer.borderColor = CSSTheme.cg(activeTint, for: traitCollection)
+                btn.layer.shadowColor = CSSTheme.cg(activeTint, for: traitCollection)
+                btn.layer.shadowOffset = CGSize(width: 0, height: 3)
+                btn.layer.shadowRadius = 6
+                btn.layer.shadowOpacity = 0.32
+            } else {
+                btn.backgroundColor = CSSTheme.light
+                btn.tintColor = activeTint
+                btn.setTitleColor(CSSTheme.pureBlack, for: .normal)
+                btn.layer.borderColor = CSSTheme.cg(CSSTheme.innerBorder, for: traitCollection)
+                btn.layer.shadowOpacity = 0.0
+            }
+        }
+    }
+
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        if previousTraitCollection?.hasDifferentColorAppearance(comparedTo: traitCollection) == true {
+            refreshAppearance(selected: SettingsAppearanceMode.current)
+        }
     }
 }
 
@@ -134,6 +496,8 @@ private struct SettingsBounceButtonStyle: ButtonStyle {
 }
 
 private struct SettingsSkySectionCard<Content: SwiftUI.View>: SwiftUI.View {
+    @Environment(\.colorScheme) private var colorScheme
+
     let title: String
     let icon: String
     let color: SwiftUI.Color
@@ -148,7 +512,7 @@ private struct SettingsSkySectionCard<Content: SwiftUI.View>: SwiftUI.View {
                 HStack(spacing: 8) {
                     ZStack {
                         RoundedRectangle(cornerRadius: 6.5, style: .continuous)
-                            .fill(color.opacity(0.14))
+                            .fill(color.opacity(0.16))
                             .frame(width: 22, height: 22)
                         SwiftUI.Image(systemName: icon)
                             .font(.system(size: 11.5, weight: .heavy))
@@ -198,12 +562,17 @@ private struct SettingsSkySectionCard<Content: SwiftUI.View>: SwiftUI.View {
                 RoundedRectangle(cornerRadius: CSSTheme.cornerRadius, style: .continuous)
                     .stroke(CSSTheme.suiBorder, lineWidth: 1.1)
             )
-            .shadow(color: CSSTheme.suiPrimary.opacity(0.09), radius: 14, x: 0, y: 6)
+            .shadow(
+                color: colorScheme == .dark ? SwiftUI.Color.black.opacity(0.32) : CSSTheme.suiPrimary.opacity(0.09),
+                radius: 14,
+                x: 0,
+                y: 6
+            )
 
             if let footerText = footerText {
                 SwiftUI.Text(footerText)
                     .font(.system(size: 13, weight: .medium))
-                    .foregroundColor(CSSTheme.suiPureBlack)
+                    .foregroundColor(CSSTheme.suiMutedText)
                     .padding(.horizontal, 6)
                     .padding(.top, 2)
             }
@@ -322,7 +691,7 @@ private struct SettingsAnisetteSheetView: SwiftUI.View {
                     HStack(spacing: 12) {
                         ZStack {
                             Circle()
-                                .fill(CSSTheme.suiGreen.opacity(0.15))
+                                .fill(CSSTheme.suiGreen.opacity(0.16))
                                 .frame(width: 48, height: 48)
                             SwiftUI.Image(systemName: "checkmark.shield.fill")
                                 .font(.system(size: 23, weight: .bold))
@@ -334,7 +703,7 @@ private struct SettingsAnisetteSheetView: SwiftUI.View {
                                 .foregroundColor(CSSTheme.suiPureBlack)
                             SwiftUI.Text(vm.anisetteDetail)
                                 .font(.system(size: 13.5, weight: .medium))
-                                .foregroundColor(CSSTheme.suiPureBlack)
+                                .foregroundColor(CSSTheme.suiMutedText)
                         }
                         Spacer()
                     }
@@ -396,7 +765,7 @@ private struct SettingsAnisetteSheetView: SwiftUI.View {
                                     HStack(spacing: 12) {
                                         SwiftUI.Image(systemName: isSelected ? "checkmark.circle.fill" : "globe")
                                             .font(.system(size: 20, weight: .semibold))
-                                            .foregroundColor(isSelected ? CSSTheme.suiPrimary : CSSTheme.suiSecondary.opacity(0.75))
+                                            .foregroundColor(isSelected ? CSSTheme.suiPrimary : CSSTheme.suiSecondary.opacity(0.8))
 
                                         VStack(alignment: .leading, spacing: 3) {
                                             HStack(spacing: 6) {
@@ -405,18 +774,18 @@ private struct SettingsAnisetteSheetView: SwiftUI.View {
                                                     .foregroundColor(CSSTheme.suiPureBlack)
 
                                                 if isRecommended {
-                                                    SwiftUI.Text("")
+                                                    SwiftUI.Text("Khuyên dùng")
                                                         .font(.system(size: 10.5, weight: .heavy))
                                                         .padding(.horizontal, 7)
                                                         .padding(.vertical, 2.5)
-                                                        .background(CSSTheme.suiGreen.opacity(0.16))
+                                                        .background(CSSTheme.suiGreen.opacity(0.18))
                                                         .foregroundColor(CSSTheme.suiGreen)
                                                         .clipShape(Capsule())
                                                 }
                                             }
                                             SwiftUI.Text(server.address)
                                                 .font(.system(size: 12.5, weight: .medium))
-                                                .foregroundColor(CSSTheme.suiPureBlack.opacity(0.75))
+                                                .foregroundColor(CSSTheme.suiMutedText)
                                                 .lineLimit(1)
                                         }
                                         Spacer()
@@ -425,7 +794,7 @@ private struct SettingsAnisetteSheetView: SwiftUI.View {
                                                 .font(.system(size: 11.5, weight: .bold))
                                                 .padding(.horizontal, 8)
                                                 .padding(.vertical, 4)
-                                                .background(CSSTheme.suiPrimary.opacity(0.15))
+                                                .background(CSSTheme.suiPrimary.opacity(0.18))
                                                 .foregroundColor(CSSTheme.suiPrimary)
                                                 .clipShape(Capsule())
                                         }
@@ -437,7 +806,7 @@ private struct SettingsAnisetteSheetView: SwiftUI.View {
                                         RoundedRectangle(cornerRadius: 14, style: .continuous)
                                             .stroke(
                                                 isSelected
-                                                ? CSSTheme.suiPrimary.opacity(0.65)
+                                                ? CSSTheme.suiPrimary.opacity(0.75)
                                                 : (isRecommended ? CSSTheme.suiGreen.opacity(0.45) : CSSTheme.suiInnerBorder),
                                                 lineWidth: isSelected ? 1.5 : 1.1
                                             )
@@ -529,8 +898,7 @@ private struct SettingsAnisetteSheetView: SwiftUI.View {
                 await vm.loadCachedAndSync(customPrefix: customServerPrefix)
             }
         }
-        .preferredColorScheme(.light)
-        .environment(\.colorScheme, .light)
+        .preferredColorScheme(SettingsAppearanceMode.current.swiftUIColorScheme)
         .onDisappear {
             onDismiss?()
         }
@@ -674,7 +1042,7 @@ private struct SettingsPairingSheetView: SwiftUI.View {
                             Spacer()
                         }
                         .padding(12)
-                        .background((isStatusBannerSuccess ? CSSTheme.suiGreen : CSSTheme.suiPrimary).opacity(0.12))
+                        .background((isStatusBannerSuccess ? CSSTheme.suiGreen : CSSTheme.suiPrimary).opacity(0.14))
                         .clipShape(RoundedRectangle(cornerRadius: CSSTheme.innerCornerRadius, style: .continuous))
                         .overlay(
                             RoundedRectangle(cornerRadius: CSSTheme.innerCornerRadius, style: .continuous)
@@ -788,8 +1156,7 @@ private struct SettingsPairingSheetView: SwiftUI.View {
                 }
             }
         }
-        .preferredColorScheme(.light)
-        .environment(\.colorScheme, .light)
+        .preferredColorScheme(SettingsAppearanceMode.current.swiftUIColorScheme)
     }
 
     private var ios27DirectPairingCard: some SwiftUI.View {
@@ -838,7 +1205,7 @@ private struct SettingsPairingSheetView: SwiftUI.View {
                             .foregroundColor(CSSTheme.suiPureBlack)
                             .padding(.vertical, 6)
                             .padding(.horizontal, 18)
-                            .background(RoundedRectangle(cornerRadius: 10).fill(CSSTheme.suiPrimary.opacity(0.12)))
+                            .background(RoundedRectangle(cornerRadius: 10).fill(CSSTheme.suiPrimary.opacity(0.15)))
                     }
                     .frame(maxWidth: .infinity)
                     .padding(.bottom, 4)
@@ -966,11 +1333,11 @@ private struct SettingsPairingSheetView: SwiftUI.View {
                     .lineSpacing(2)
             }
             .padding(12)
-            .background(CSSTheme.suiPrimary.opacity(0.10))
+            .background(CSSTheme.suiPrimary.opacity(0.12))
             .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .stroke(CSSTheme.suiPrimary.opacity(0.28), lineWidth: 1)
+                    .stroke(CSSTheme.suiPrimary.opacity(0.30), lineWidth: 1)
             )
 
             VStack(alignment: .leading, spacing: 10) {
@@ -1058,7 +1425,7 @@ extension SettingsViewController
         case noIdleTimeout
         case addToSiri
         case disableAppLimit
-        
+
         static var allCases: [AppRefreshRow] {
             return []
         }
@@ -1078,7 +1445,7 @@ extension SettingsViewController
         case errorLog
         case storageExplorer
         case clearCache
-        
+
         static var allCases: [TechyThingsRow] {
             return [.errorLog, .clearCache]
         }
@@ -1098,7 +1465,7 @@ extension SettingsViewController
         case certificateManagement
         case backupAndRestore
         case userCustomizations
-        
+
         static var allCases: [AdvancedSettingsRow] {
             return [
                 .anisetteServers,
@@ -1114,7 +1481,7 @@ extension SettingsViewController
     fileprivate enum BetaTestingRow: Int, CaseIterable {
         case betaUpdates
         case betaTrack
-        
+
         static var allCases: [BetaTestingRow] {
             return []
         }
@@ -1124,7 +1491,7 @@ extension SettingsViewController
     {
         case developerOptions
         case experimentalFeatures
-        
+
         static var allCases: [DiagnosticsRow] {
             return []
         }
@@ -1208,6 +1575,7 @@ final class SettingsViewController: UITableViewController
 
     private var prototypeHeaderFooterView: SettingsHeaderFooterView!
     private var heroGradientLayer: CAGradientLayer?
+    private weak var footerThanksCard: UIView?
 
     private var floatingBackButton: UIButton?
 
@@ -1243,7 +1611,7 @@ final class SettingsViewController: UITableViewController
 
     #if !os(tvOS)
     override var preferredStatusBarStyle: UIStatusBarStyle {
-        return .darkContent
+        return .default
     }
     #endif
 
@@ -1269,7 +1637,7 @@ final class SettingsViewController: UITableViewController
         UserDefaults.standard.isAppLimitDisabled = false
         UserDefaults.standard.isBetaUpdatesEnabled = false
         UserDefaults.standard.isDebugModeEnabled = false
-        
+
         self.backgroundRefreshSwitch?.isOn = false
         self.noIdleTimeoutSwitch?.isOn = false
         self.disableAppLimitSwitch?.isOn = false
@@ -1279,12 +1647,13 @@ final class SettingsViewController: UITableViewController
     override func viewDidLoad()
     {
         super.viewDidLoad()
-        
-        self.overrideUserInterfaceStyle = .light
-        self.tableView.overrideUserInterfaceStyle = .light
-        
+
+        SettingsAppearanceMode.applyToAllWindows(SettingsAppearanceMode.current, animated: false)
+        self.overrideUserInterfaceStyle = SettingsAppearanceMode.current.interfaceStyle
+        self.tableView.overrideUserInterfaceStyle = SettingsAppearanceMode.current.interfaceStyle
+
         self.forceDisableRemovedSettings()
-        
+
         self.title = nil
         self.navigationItem.title = nil
         self.navigationController?.delegate = self
@@ -1294,26 +1663,27 @@ final class SettingsViewController: UITableViewController
         self.navigationController?.interactivePopGestureRecognizer?.delegate = self
         self.navigationController?.interactivePopGestureRecognizer?.isEnabled = true
         #endif
-        
+
         let nib = UINib(nibName: "SettingsHeaderFooterView", bundle: nil)
         self.prototypeHeaderFooterView = nib.instantiate(withOwner: nil, options: nil)[0] as? SettingsHeaderFooterView
         self.tableView.register(nib, forHeaderFooterViewReuseIdentifier: "HeaderFooterView")
-        
+        self.tableView.register(AppearanceSelectorTableViewCell.self, forCellReuseIdentifier: AppearanceSelectorTableViewCell.reuseIdentifier)
+
         self.versionLabel.attributedText = getVersionAttributedString()
         self.versionLabel.isUserInteractionEnabled = true
         self.versionLabel.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(copyVersionLabelTapped)))
         self.versionLabel.numberOfLines = 0
         self.versionLabel.lineBreakMode = .byWordWrapping
         self.versionLabel.setNeedsUpdateConstraints()
-        
+
         self.tableView.contentInset.top = 0
         self.tableView.contentInset.bottom = 50
         if #available(iOS 15.0, tvOS 15.0, *) {
             self.tableView.sectionHeaderTopPadding = 0
         }
-        
+
         self.applySmartWebCSSTheme()
-        
+
         self.update()
     }
 
@@ -1323,27 +1693,37 @@ final class SettingsViewController: UITableViewController
            let heroCard = heroHeader.subviews.first {
             self.heroGradientLayer?.frame = heroCard.bounds
         }
-        self.enforceUniformWhiteBackgroundOnAccountRows()
+        self.enforceUniformCardBackgroundOnAccountRows()
     }
 
     override func viewWillAppear(_ animated: Bool)
     {
         super.viewWillAppear(animated)
+        SettingsAppearanceMode.applyToAllWindows(SettingsAppearanceMode.current, animated: false)
         self.navigationController?.setNavigationBarHidden(true, animated: animated)
         self.forceDisableRemovedSettings()
         self.update()
-        self.restoreVisibleCellsWhiteBackground()
+        self.restoreVisibleCellsCardBackground()
     }
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
-        self.restoreVisibleCellsWhiteBackground()
+        SettingsAppearanceMode.applyToAllWindows(SettingsAppearanceMode.current, animated: false)
+        self.restoreVisibleCellsCardBackground()
     }
 
     override func viewWillDisappear(_ animated: Bool)
     {
         super.viewWillDisappear(animated)
         self.accountVerificationTask?.cancel()
+    }
+
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        if previousTraitCollection?.hasDifferentColorAppearance(comparedTo: traitCollection) == true {
+            Self.inlineBadgeImageCache.removeAll()
+            self.refreshDynamicCGColorsAndReload()
+        }
     }
 
     override func shouldPerformSegue(withIdentifier identifier: String, sender: Any?) -> Bool {
@@ -1360,7 +1740,7 @@ final class SettingsViewController: UITableViewController
         #if !os(tvOS)
         controller.navigationItem.largeTitleDisplayMode = .never
         #endif
-        
+
         if segue.identifier == "anisetteServers" || segue.identifier == "developerServices" || segue.identifier == "profileManagement" || segue.identifier == "certificateManagement" || segue.identifier == "diagnostics" {
             self.show(controller, sender: nil)
         } else {
@@ -1390,36 +1770,38 @@ extension SettingsViewController: UINavigationControllerDelegate {
         if self.floatingBackButton == nil {
             let btn = UIButton(type: .system)
             btn.translatesAutoresizingMaskIntoConstraints = false
-            
+
             let config = UIImage.SymbolConfiguration(pointSize: 15, weight: .bold)
             btn.setImage(UIImage(systemName: "chevron.left", withConfiguration: config), for: .normal)
             btn.tintColor = CSSTheme.blue
             btn.backgroundColor = CSSTheme.white.withAlphaComponent(0.95)
-            
+
             btn.layer.cornerRadius = 17
             btn.layer.borderWidth = 1.1
-            btn.layer.borderColor = CSSTheme.border.cgColor
+            btn.layer.borderColor = CSSTheme.cg(CSSTheme.border, for: traitCollection)
             btn.layer.shadowColor = UIColor.black.cgColor
             btn.layer.shadowOffset = CGSize(width: 0, height: 2)
             btn.layer.shadowRadius = 6
-            btn.layer.shadowOpacity = 0.15
-            
+            btn.layer.shadowOpacity = 0.18
+
             btn.addTarget(self, action: #selector(handleFloatingBackTap), for: .touchUpInside)
             nav.view.addSubview(btn)
-            
+
             NSLayoutConstraint.activate([
                 btn.leadingAnchor.constraint(equalTo: nav.view.safeAreaLayoutGuide.leadingAnchor, constant: 16),
                 btn.topAnchor.constraint(equalTo: nav.view.safeAreaLayoutGuide.topAnchor, constant: 6),
                 btn.widthAnchor.constraint(equalToConstant: 34),
                 btn.heightAnchor.constraint(equalToConstant: 34)
             ])
-            
+
             self.floatingBackButton = btn
         }
-        
+
         guard let btn = self.floatingBackButton else { return }
+        btn.backgroundColor = CSSTheme.white.withAlphaComponent(0.95)
+        btn.layer.borderColor = CSSTheme.cg(CSSTheme.border, for: traitCollection)
         nav.view.bringSubviewToFront(btn)
-        
+
         UIView.animate(withDuration: 0.2) {
             btn.alpha = show ? 1.0 : 0.0
             btn.isHidden = !show
@@ -1433,36 +1815,87 @@ extension SettingsViewController: UINavigationControllerDelegate {
 
 private extension SettingsViewController {
 
+    private func applyAppearanceModeSelection(_ mode: SettingsAppearanceMode) {
+        SettingsAppearanceMode.current = mode
+        let style = mode.interfaceStyle
+        self.overrideUserInterfaceStyle = style
+        self.tableView.overrideUserInterfaceStyle = style
+        self.navigationController?.overrideUserInterfaceStyle = style
+        self.tabBarController?.overrideUserInterfaceStyle = style
+
+        Self.inlineBadgeImageCache.removeAll()
+        #if !os(tvOS)
+        self.setNeedsStatusBarAppearanceUpdate()
+        #endif
+        self.refreshDynamicCGColorsAndReload()
+    }
+
+    private func refreshDynamicCGColorsAndReload() {
+        (self.tableView.backgroundView as? CSSGradientBackgroundView)?.refreshGradientColors()
+
+        self.heroGradientLayer?.colors = [
+            CSSTheme.cg(CSSTheme.heroStartColor, for: traitCollection),
+            CSSTheme.cg(CSSTheme.heroEndColor, for: traitCollection)
+        ]
+
+        if let thanksCard = self.footerThanksCard {
+            let isDark = (traitCollection.userInterfaceStyle == .dark)
+            thanksCard.backgroundColor = CSSTheme.white
+            thanksCard.layer.borderColor = CSSTheme.cg(CSSTheme.border, for: traitCollection)
+            thanksCard.layer.shadowColor = CSSTheme.cg(CSSTheme.cardShadowColor, for: traitCollection)
+            thanksCard.layer.shadowOpacity = isDark ? 0.30 : 0.08
+            for case let btn as UIButton in (thanksCard.subviews.compactMap { $0 as? UIStackView }.first?.arrangedSubviews ?? []) {
+                if let c = btn.tintColor {
+                    btn.backgroundColor = c.withAlphaComponent(0.12)
+                    btn.layer.borderColor = CSSTheme.cg(c.withAlphaComponent(0.30), for: traitCollection)
+                }
+            }
+        }
+
+        if let footerLabel = self.tableView.tableFooterView?.viewWithTag(7771) as? UILabel {
+            footerLabel.attributedText = getVersionAttributedString()
+        }
+        self.versionLabel?.attributedText = getVersionAttributedString()
+
+        if let backBtn = self.floatingBackButton {
+            backBtn.backgroundColor = CSSTheme.white.withAlphaComponent(0.95)
+            backBtn.layer.borderColor = CSSTheme.cg(CSSTheme.border, for: traitCollection)
+        }
+
+        self.tableView.reloadData()
+        self.restoreVisibleCellsCardBackground()
+    }
+
     private func applySmartWebCSSTheme() {
         let bgView = CSSGradientBackgroundView(frame: UIScreen.main.bounds)
         bgView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         self.tableView.backgroundView = bgView
         self.tableView.backgroundColor = .clear
         self.tableView.separatorStyle = .none
-        
+
         setupCSSHeroBanner()
-        
+
         setupVersionTableFooterView()
-        
+
         #if !os(tvOS)
         if let tabAppearance = self.tabBarController?.tabBar.standardAppearance {
             tabAppearance.stackedLayoutAppearance.normal.badgeBackgroundColor = CSSTheme.blue
             self.navigationController?.tabBarItem.scrollEdgeAppearance = tabAppearance
         }
         #endif
-        
+
         let switches = [
             self.backgroundRefreshSwitch, self.noIdleTimeoutSwitch, self.disableAppLimitSwitch,
             self.betaUpdatesSwitch, self.verboseOperationsLoggingSwitch, self.altSignVerboseLoggingSwitch,
             self.minimuxerVerboseLoggingSwitch, self.rotateLogsOnStartupSwitch,
             self.disableResponseCachingSwitch, self.recreateDatabaseSwitch
         ]
-        
+
         for sw in switches {
             guard let sw = sw else { continue }
             sw.onTintColor = CSSTheme.blue
-            sw.thumbTintColor = CSSTheme.white
-            sw.layer.shadowColor = CSSTheme.blue.cgColor
+            sw.thumbTintColor = CSSTheme.alwaysWhite
+            sw.layer.shadowColor = CSSTheme.cg(CSSTheme.blue, for: traitCollection)
             sw.layer.shadowOffset = CGSize(width: 0, height: 3)
             sw.layer.shadowRadius = 6
             sw.layer.shadowOpacity = 0.28
@@ -1486,33 +1919,36 @@ private extension SettingsViewController {
     private func setupCSSHeroBanner() {
         let headerContainer = UIView(frame: CGRect(x: 0, y: 0, width: self.tableView.bounds.width, height: 112))
         headerContainer.backgroundColor = .clear
-        
+
         let heroCard = UIView()
         heroCard.translatesAutoresizingMaskIntoConstraints = false
         heroCard.layer.cornerRadius = CSSTheme.cornerRadius
         heroCard.layer.masksToBounds = false
-        heroCard.layer.shadowColor = CSSTheme.blue.cgColor
+        heroCard.layer.shadowColor = CSSTheme.cg(CSSTheme.blue, for: traitCollection)
         heroCard.layer.shadowOffset = CGSize(width: 0, height: 7)
         heroCard.layer.shadowRadius = 16
         heroCard.layer.shadowOpacity = 0.28
-        
+
         let gradient = CAGradientLayer()
-        gradient.colors = [CSSTheme.heroStart, CSSTheme.heroEnd]
+        gradient.colors = [
+            CSSTheme.cg(CSSTheme.heroStartColor, for: traitCollection),
+            CSSTheme.cg(CSSTheme.heroEndColor, for: traitCollection)
+        ]
         gradient.startPoint = CGPoint(x: 0, y: 0)
         gradient.endPoint = CGPoint(x: 1, y: 1)
         gradient.cornerRadius = CSSTheme.cornerRadius
         gradient.borderWidth = 1.2
-        gradient.borderColor = UIColor.white.withAlphaComponent(0.32).cgColor
+        gradient.borderColor = UIColor.white.withAlphaComponent(0.30).cgColor
         heroCard.layer.insertSublayer(gradient, at: 0)
         self.heroGradientLayer = gradient
-        
+
         let iconBadge = UIView()
         iconBadge.translatesAutoresizingMaskIntoConstraints = false
         iconBadge.backgroundColor = UIColor.white.withAlphaComponent(0.20)
         iconBadge.layer.cornerRadius = 11
         iconBadge.layer.borderWidth = 1.0
         iconBadge.layer.borderColor = UIColor.white.withAlphaComponent(0.45).cgColor
-        
+
         let iconImageView = UIImageView()
         iconImageView.translatesAutoresizingMaskIntoConstraints = false
         iconImageView.contentMode = .scaleAspectFit
@@ -1526,12 +1962,12 @@ private extension SettingsViewController {
             iconImageView.tintColor = .white
         }
         iconBadge.addSubview(iconImageView)
-        
+
         let titleLabel = UILabel()
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
         titleLabel.text = "Cài đặt"
         titleLabel.font = UIFont.systemFont(ofSize: 25, weight: .heavy)
-        titleLabel.textColor = CSSTheme.white
+        titleLabel.textColor = CSSTheme.alwaysWhite
         titleLabel.layer.shadowColor = UIColor.black.cgColor
         titleLabel.layer.shadowOffset = CGSize(width: 0, height: 2)
         titleLabel.layer.shadowRadius = 4
@@ -1542,61 +1978,61 @@ private extension SettingsViewController {
         let verifiedConfig = UIImage.SymbolConfiguration(pointSize: 16, weight: .bold)
         verifiedIcon.image = UIImage(systemName: "checkmark.seal.fill", withConfiguration: verifiedConfig)
         verifiedIcon.tintColor = UIColor(red: 140/255, green: 255/255, blue: 195/255, alpha: 1.0)
-        
+
         let titleStack = UIStackView(arrangedSubviews: [iconBadge, titleLabel, verifiedIcon])
         titleStack.translatesAutoresizingMaskIntoConstraints = false
         titleStack.axis = .horizontal
         titleStack.alignment = .center
         titleStack.spacing = 9
-        
+
         let subLabel = UILabel()
         subLabel.translatesAutoresizingMaskIntoConstraints = false
         subLabel.text = "✨ Tùy chỉnh & quản lý trải nghiệm cài đặt ứng dụng của bạn"
         subLabel.font = UIFont.systemFont(ofSize: 13, weight: .semibold)
-        subLabel.textColor = CSSTheme.white.withAlphaComponent(0.96)
+        subLabel.textColor = CSSTheme.alwaysWhite.withAlphaComponent(0.95)
         subLabel.textAlignment = .center
         subLabel.numberOfLines = 2
-        
+
         heroCard.addSubview(titleStack)
         heroCard.addSubview(subLabel)
         headerContainer.addSubview(heroCard)
-        
+
         NSLayoutConstraint.activate([
             heroCard.leadingAnchor.constraint(equalTo: headerContainer.leadingAnchor, constant: 16),
             heroCard.trailingAnchor.constraint(equalTo: headerContainer.trailingAnchor, constant: -16),
             heroCard.topAnchor.constraint(equalTo: headerContainer.topAnchor, constant: 4),
             heroCard.bottomAnchor.constraint(equalTo: headerContainer.bottomAnchor, constant: -8),
-            
+
             iconBadge.widthAnchor.constraint(equalToConstant: 34),
             iconBadge.heightAnchor.constraint(equalToConstant: 34),
-            
+
             iconImageView.centerXAnchor.constraint(equalTo: iconBadge.centerXAnchor),
             iconImageView.centerYAnchor.constraint(equalTo: iconBadge.centerYAnchor),
             iconImageView.widthAnchor.constraint(equalToConstant: 26),
             iconImageView.heightAnchor.constraint(equalToConstant: 26),
-            
+
             titleStack.centerXAnchor.constraint(equalTo: heroCard.centerXAnchor),
             titleStack.topAnchor.constraint(equalTo: heroCard.topAnchor, constant: 14),
-            
+
             subLabel.topAnchor.constraint(equalTo: titleStack.bottomAnchor, constant: 6),
             subLabel.leadingAnchor.constraint(equalTo: heroCard.leadingAnchor, constant: 14),
             subLabel.trailingAnchor.constraint(equalTo: heroCard.trailingAnchor, constant: -14)
         ])
-        
+
         heroCard.alpha = 0
         heroCard.transform = CGAffineTransform(translationX: 0, y: -10)
         UIView.animate(withDuration: 0.5, delay: 0.05, usingSpringWithDamping: 0.85, initialSpringVelocity: 0.5, options: .curveEaseOut) {
             heroCard.alpha = 1
             heroCard.transform = .identity
         }
-        
+
         self.tableView.tableHeaderView = headerContainer
     }
 
     private func createCompactCreditChip(title: String, iconName: String, color: UIColor, action: Selector) -> UIButton {
         let btn = UIButton(type: .system)
         btn.translatesAutoresizingMaskIntoConstraints = false
-        
+
         let config = UIImage.SymbolConfiguration(pointSize: 10.5, weight: .bold)
         let icon = UIImage(systemName: iconName, withConfiguration: config)
         btn.setImage(icon, for: .normal)
@@ -1604,10 +2040,10 @@ private extension SettingsViewController {
         btn.tintColor = color
         btn.setTitleColor(color, for: .normal)
         btn.titleLabel?.font = UIFont.systemFont(ofSize: 11.5, weight: .bold)
-        btn.backgroundColor = color.withAlphaComponent(0.10)
+        btn.backgroundColor = color.withAlphaComponent(0.12)
         btn.layer.cornerRadius = 12
         btn.layer.borderWidth = 1.0
-        btn.layer.borderColor = color.withAlphaComponent(0.28).cgColor
+        btn.layer.borderColor = CSSTheme.cg(color.withAlphaComponent(0.30), for: traitCollection)
         btn.addTarget(self, action: action, for: .touchUpInside)
         NSLayoutConstraint.activate([
             btn.heightAnchor.constraint(equalToConstant: 25)
@@ -1624,11 +2060,12 @@ private extension SettingsViewController {
         thanksCard.backgroundColor = CSSTheme.white
         thanksCard.layer.cornerRadius = CSSTheme.cornerRadius
         thanksCard.layer.borderWidth = 1.1
-        thanksCard.layer.borderColor = CSSTheme.border.cgColor
-        thanksCard.layer.shadowColor = CSSTheme.blue.cgColor
+        thanksCard.layer.borderColor = CSSTheme.cg(CSSTheme.border, for: traitCollection)
+        thanksCard.layer.shadowColor = CSSTheme.cg(CSSTheme.cardShadowColor, for: traitCollection)
         thanksCard.layer.shadowOffset = CGSize(width: 0, height: 4)
         thanksCard.layer.shadowRadius = 10
-        thanksCard.layer.shadowOpacity = 0.08
+        thanksCard.layer.shadowOpacity = (traitCollection.userInterfaceStyle == .dark) ? 0.30 : 0.08
+        self.footerThanksCard = thanksCard
 
         let titleLabel = UILabel()
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
@@ -1741,25 +2178,29 @@ private extension SettingsViewController {
     }
 
     private func renderInlineBadgeImage(symbol: String, color: UIColor) -> UIImage {
-        let key = "\(symbol)_\(color.description)"
+        let resolvedColor = color.resolvedColor(with: traitCollection)
+        let styleTag = (traitCollection.userInterfaceStyle == .dark) ? "dark" : "light"
+        let key = "\(symbol)_\(styleTag)_\(resolvedColor.description)"
         if let cached = Self.inlineBadgeImageCache[key] {
             return cached
         }
         let size = CGSize(width: 28, height: 28)
-        let renderer = UIGraphicsImageRenderer(size: size)
+        let format = UIGraphicsImageRendererFormat.default()
+        format.opaque = false
+        let renderer = UIGraphicsImageRenderer(size: size, format: format)
         let image = renderer.image { _ in
             let rect = CGRect(origin: .zero, size: size)
             let bgPath = UIBezierPath(roundedRect: rect, cornerRadius: 7.5)
-            color.withAlphaComponent(0.14).setFill()
+            resolvedColor.withAlphaComponent(0.16).setFill()
             bgPath.fill()
 
             let borderPath = UIBezierPath(roundedRect: rect.insetBy(dx: 0.5, dy: 0.5), cornerRadius: 7.5)
-            color.withAlphaComponent(0.28).setStroke()
+            resolvedColor.withAlphaComponent(0.32).setStroke()
             borderPath.lineWidth = 1.0
             borderPath.stroke()
 
             let config = UIImage.SymbolConfiguration(pointSize: 13.5, weight: .bold)
-            if let symImg = UIImage(systemName: symbol, withConfiguration: config)?.withTintColor(color, renderingMode: .alwaysOriginal) {
+            if let symImg = UIImage(systemName: symbol, withConfiguration: config)?.withTintColor(resolvedColor, renderingMode: .alwaysOriginal) {
                 let symOrigin = CGPoint(
                     x: (size.width - symImg.size.width) / 2.0,
                     y: (size.height - symImg.size.height) / 2.0
@@ -1788,7 +2229,7 @@ private extension SettingsViewController {
         chevronView.translatesAutoresizingMaskIntoConstraints = false
         let chevConfig = UIImage.SymbolConfiguration(pointSize: 13, weight: .bold)
         chevronView.image = UIImage(systemName: "chevron.right", withConfiguration: chevConfig)
-        chevronView.tintColor = spec.color.withAlphaComponent(0.75)
+        chevronView.tintColor = spec.color.withAlphaComponent(0.82)
         cell.contentView.addSubview(chevronView)
 
         NSLayoutConstraint.activate([
@@ -1819,12 +2260,13 @@ private extension SettingsViewController {
         }
     }
 
-    private func enforceUniformWhiteBackgroundOnAccountRows() {
+    private func enforceUniformCardBackgroundOnAccountRows() {
         guard self.isViewLoaded else { return }
+        let modeStyle = SettingsAppearanceMode.current.interfaceStyle
         for row in 0..<3 {
             let indexPath = IndexPath(row: row, section: Section.account.rawValue)
             guard let cell = self.tableView.cellForRow(at: indexPath) else { continue }
-            cell.overrideUserInterfaceStyle = .light
+            cell.overrideUserInterfaceStyle = modeStyle
             cell.backgroundColor = .clear
             cell.contentView.backgroundColor = .clear
             cell.backgroundView = nil
@@ -1834,15 +2276,22 @@ private extension SettingsViewController {
                 cell.backgroundConfiguration = bgConfig
             }
             let targetCardView = resolveTargetCardView(for: cell)
-            targetCardView.overrideUserInterfaceStyle = .light
+            targetCardView.overrideUserInterfaceStyle = modeStyle
             targetCardView.backgroundColor = CSSTheme.white
-            targetCardView.layer.backgroundColor = CSSTheme.white.cgColor
+            targetCardView.layer.backgroundColor = CSSTheme.cg(CSSTheme.white, for: traitCollection)
             clearIntermediateBackgrounds(in: cell.contentView, keeping: targetCardView)
         }
     }
 
     private func styleInnerCardOfCell(_ cell: UITableViewCell, at indexPath: IndexPath, totalRows: Int) {
-        cell.overrideUserInterfaceStyle = .light
+        if let appearanceCell = cell as? AppearanceSelectorTableViewCell {
+            appearanceCell.overrideUserInterfaceStyle = SettingsAppearanceMode.current.interfaceStyle
+            appearanceCell.refreshAppearance(selected: SettingsAppearanceMode.current)
+            return
+        }
+
+        let modeStyle = SettingsAppearanceMode.current.interfaceStyle
+        cell.overrideUserInterfaceStyle = modeStyle
         cell.selectionStyle = .none
         cell.backgroundView = nil
         cell.selectedBackgroundView = UIView()
@@ -1852,17 +2301,17 @@ private extension SettingsViewController {
             bgConfig.backgroundColor = .clear
             cell.backgroundConfiguration = bgConfig
         }
-        
+
         cell.backgroundColor = .clear
         cell.contentView.backgroundColor = .clear
-        
+
         let targetCardView = resolveTargetCardView(for: cell)
-        targetCardView.overrideUserInterfaceStyle = .light
+        targetCardView.overrideUserInterfaceStyle = modeStyle
         targetCardView.backgroundColor = CSSTheme.white
-        targetCardView.layer.backgroundColor = CSSTheme.white.cgColor
-        
+        targetCardView.layer.backgroundColor = CSSTheme.cg(CSSTheme.white, for: traitCollection)
+
         clearIntermediateBackgrounds(in: cell.contentView, keeping: targetCardView)
-        
+
         let section = Section.allCases[indexPath.section]
 
         let effectiveTotalRows = (section == .account) ? 3 : totalRows
@@ -1875,23 +2324,24 @@ private extension SettingsViewController {
         } else if indexPath.row == effectiveTotalRows - 1 {
             corners = [.layerMinXMaxYCorner, .layerMaxXMaxYCorner]
         }
-        
+
         targetCardView.layer.cornerRadius = corners.isEmpty ? 0 : CSSTheme.cornerRadius
         targetCardView.layer.maskedCorners = corners
         targetCardView.layer.masksToBounds = true
-        
+
         cell.layer.masksToBounds = (section == .account && indexPath.row < 3)
         if effectiveTotalRows > 1 {
             cell.layer.shadowOpacity = 0.0
         } else {
-            cell.layer.shadowColor = CSSTheme.blue.cgColor
+            let isDark = (traitCollection.userInterfaceStyle == .dark)
+            cell.layer.shadowColor = CSSTheme.cg(CSSTheme.cardShadowColor, for: traitCollection)
             cell.layer.shadowOffset = CGSize(width: 0, height: 5)
             cell.layer.shadowRadius = 10
-            cell.layer.shadowOpacity = 0.07
+            cell.layer.shadowOpacity = isDark ? 0.28 : 0.07
         }
-        
+
         self.attachChevronInsideCard(cell: cell, targetCardView: targetCardView, section: section, row: indexPath.row)
-        
+
         let sepTag = 8888
         cell.contentView.viewWithTag(sepTag)?.removeFromSuperview()
         if indexPath.row < effectiveTotalRows - 1 {
@@ -1907,11 +2357,11 @@ private extension SettingsViewController {
                 sep.heightAnchor.constraint(equalToConstant: 1.0)
             ])
         }
-        
+
         translateAndStyleLabelsInside(view: cell.contentView, section: section, row: indexPath.row)
     }
 
-    private func restoreVisibleCellsWhiteBackground() {
+    private func restoreVisibleCellsCardBackground() {
         for cell in self.tableView.visibleCells {
             guard let indexPath = self.tableView.indexPath(for: cell) else { continue }
             let section = Section.allCases[indexPath.section]
@@ -1921,7 +2371,7 @@ private extension SettingsViewController {
             cell.setSelected(false, animated: false)
             self.styleInnerCardOfCell(cell, at: indexPath, totalRows: totalRows)
         }
-        self.enforceUniformWhiteBackgroundOnAccountRows()
+        self.enforceUniformCardBackgroundOnAccountRows()
     }
 
     private func translateStaticText(_ text: String) -> String {
@@ -1946,11 +2396,11 @@ private extension SettingsViewController {
             "Individual": "Cá nhân",
             "Organization": "Tổ chức",
             "Unknown": "Không xác định",
-            
+
             "Error Log": "Nhật ký lỗi hệ thống",
             "View Error Log": "Xem nhật ký lỗi hệ thống",
             "Clear Cache": "Xóa bộ nhớ đệm (Cache)",
-            
+
             "Anisette Servers": "Máy chủ Anisette",
             "Anisette Server": "Máy chủ Anisette",
             "Pairing File Management": "Pairing & Thiết bị ghép nối",
@@ -1966,7 +2416,7 @@ private extension SettingsViewController {
             "Certificates Management": "Quản lý chứng chỉ (Certificate)",
             "User Customizations": "Tùy chỉnh giao diện & người dùng"
         ]
-        
+
         return dictionary[cleaned] ?? cleaned
     }
 
@@ -1982,7 +2432,7 @@ private extension SettingsViewController {
                     continue
                 }
                 label.backgroundColor = .clear
-                
+
                 if label == self.accountNameLabel || label == self.accountEmailLabel || label == self.accountTypeLabel {
                     if label == self.accountTypeLabel, let typeText = label.text {
                         label.text = translateStaticText(typeText)
@@ -2045,15 +2495,15 @@ private extension SettingsViewController {
 
     @objc private func toggleAccountDetailsVisibility(_ sender: UIButton) {
         self.isAccountDetailsExpanded.toggle()
-        
+
         UIView.animate(withDuration: 0.3, delay: 0, usingSpringWithDamping: 0.85, initialSpringVelocity: 0.5, options: .curveEaseInOut) {
             self.tableView.beginUpdates()
             self.tableView.endUpdates()
-            
+
             if let headerView = self.tableView.headerView(forSection: Section.account.rawValue) as? SettingsHeaderFooterView {
                 self.prepare(headerView, for: .account, isHeader: true)
             }
-            
+
             for row in 0..<3 {
                 let idx = IndexPath(row: row, section: Section.account.rawValue)
                 if let cell = self.tableView.cellForRow(at: idx) {
@@ -2062,9 +2512,9 @@ private extension SettingsViewController {
                     self.styleInnerCardOfCell(cell, at: idx, totalRows: 3)
                 }
             }
-            self.enforceUniformWhiteBackgroundOnAccountRows()
+            self.enforceUniformCardBackgroundOnAccountRows()
         } completion: { [weak self] _ in
-            self?.restoreVisibleCellsWhiteBackground()
+            self?.restoreVisibleCellsCardBackground()
         }
     }
 }
@@ -2079,9 +2529,9 @@ private extension SettingsViewController
         let paragraphStyle = NSMutableParagraphStyle()
         paragraphStyle.alignment = .center
         paragraphStyle.lineSpacing = 4
-        
+
         let fullString = NSMutableAttributedString()
-        
+
         let appVersionAttr = NSAttributedString(
             string: "📦 " + appVersion,
             attributes: [
@@ -2090,7 +2540,7 @@ private extension SettingsViewController
                 .paragraphStyle: paragraphStyle
             ]
         )
-        
+
         let iosVersionAttr = NSAttributedString(
             string: "\n" + iosVersion,
             attributes: [
@@ -2099,7 +2549,7 @@ private extension SettingsViewController
                 .paragraphStyle: paragraphStyle
             ]
         )
-        
+
         fullString.append(appVersionAttr)
         fullString.append(iosVersionAttr)
         return fullString
@@ -2112,7 +2562,7 @@ private extension SettingsViewController
         #if !os(tvOS)
         UIPasteboard.general.string = fullText.hasPrefix("Version ") ? String(fullText.dropFirst("Version ".count)) : fullText
         #endif
-        
+
         let paragraphStyle = NSMutableParagraphStyle()
         paragraphStyle.alignment = .center
         let attributed = NSMutableAttributedString(
@@ -2127,12 +2577,12 @@ private extension SettingsViewController
             .font: UIFont.systemFont(ofSize: 14, weight: .bold),
             .foregroundColor: CSSTheme.green
         ]))
-        
+
         self.versionLabel?.attributedText = attributed
         if let footerLabel = self.tableView.tableFooterView?.viewWithTag(7771) as? UILabel {
             footerLabel.attributedText = attributed
         }
-        
+
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
             guard let self = self else { return }
             let normalAttr = self.getVersionAttributedString()
@@ -2150,13 +2600,13 @@ private extension SettingsViewController
             let currentActiveTeam = try? await AuthManager.shared.getAuthenticatedTeam()
             let appleID = AuthManager.shared.currentAppleID
             verboseLog("[SettingsVC] update() called. activeTeam: \(currentActiveTeam?.identifier ?? "nil"), account: \(appleID ?? "nil")")
-            
+
             if let team = currentActiveTeam, AuthManager.shared.isAuthenticated
             {
                 self.accountNameLabel.text = team.name
                 self.accountEmailLabel.text = appleID
                 self.accountTypeLabel.text = self.translateStaticText(team.type.localizedDescription)
-                
+
                 self.activeTeam = team
                 self.startAccountVerification(for: team)
             }
@@ -2169,22 +2619,22 @@ private extension SettingsViewController
                 self.updateAccountCardRowStyles()
             }
             self.tableView.reloadData()
-            self.restoreVisibleCellsWhiteBackground()
+            self.restoreVisibleCellsCardBackground()
         }
-        
+
         self.forceDisableRemovedSettings()
-        
+
         self.disableResponseCachingSwitch?.isOn = UserDefaults.standard.responseCachingDisabled
         self.verboseOperationsLoggingSwitch?.isOn = UserDefaults.standard.isVerboseOperationsLoggingEnabled
         self.altSignVerboseLoggingSwitch?.isOn = UserDefaults.standard.isAltSignVerboseLoggingEnabled
         self.minimuxerVerboseLoggingSwitch?.isOn = UserDefaults.standard.isMinimuxerVerboseLoggingEnabled
         self.rotateLogsOnStartupSwitch?.isOn = UserDefaults.standard.isRotateLogsOnStartupEnabled
         self.recreateDatabaseSwitch?.isOn = UserDefaults.standard.recreateDatabaseOnNextStart
-        
+
         if self.isViewLoaded
         {
             self.tableView.reloadData()
-            self.restoreVisibleCellsWhiteBackground()
+            self.restoreVisibleCellsCardBackground()
         }
     }
 
@@ -2223,7 +2673,7 @@ private extension SettingsViewController
                 self.styleInnerCardOfCell(cell, at: indexPath, totalRows: 3)
             }
         }
-        self.enforceUniformWhiteBackgroundOnAccountRows()
+        self.enforceUniformCardBackgroundOnAccountRows()
     }
 
     private func resolvePendingAccountActions()
@@ -2239,8 +2689,9 @@ private extension SettingsViewController
     private func setSectionHeaderTitle(_ label: UILabel, iconName: String, title: String) {
         let attachment = NSTextAttachment()
         let config = UIImage.SymbolConfiguration(pointSize: 13.5, weight: .heavy)
-        attachment.image = UIImage(systemName: iconName, withConfiguration: config)?.withTintColor(CSSTheme.blue, renderingMode: .alwaysOriginal)
-        
+        let resolvedBlue = CSSTheme.blue.resolvedColor(with: traitCollection)
+        attachment.image = UIImage(systemName: iconName, withConfiguration: config)?.withTintColor(resolvedBlue, renderingMode: .alwaysOriginal)
+
         let attr = NSMutableAttributedString(attachment: attachment)
         attr.append(NSAttributedString(
             string: "  " + title,
@@ -2257,15 +2708,17 @@ private extension SettingsViewController
         settingsHeaderFooterView.primaryLabel.isHidden = !isHeader
         settingsHeaderFooterView.secondaryLabel.isHidden = isHeader
         settingsHeaderFooterView.button.isHidden = true
-        
+
         settingsHeaderFooterView.primaryLabel.textColor = CSSTheme.blue
         settingsHeaderFooterView.primaryLabel.font = UIFont.systemFont(ofSize: 14.5, weight: .heavy)
-        settingsHeaderFooterView.secondaryLabel.textColor = CSSTheme.pureBlack
+        settingsHeaderFooterView.secondaryLabel.textColor = CSSTheme.mutedText
         settingsHeaderFooterView.secondaryLabel.font = UIFont.systemFont(ofSize: 13, weight: .medium)
-        
+
         let toggleAccountTag = 9992
+        let modeBadgeTag = 9993
         settingsHeaderFooterView.contentView.viewWithTag(toggleAccountTag)?.removeFromSuperview()
-        
+        settingsHeaderFooterView.contentView.viewWithTag(modeBadgeTag)?.removeFromSuperview()
+
         let underlineTag = 9991
         settingsHeaderFooterView.contentView.viewWithTag(underlineTag)?.removeFromSuperview()
         if isHeader {
@@ -2282,9 +2735,9 @@ private extension SettingsViewController
                 underline.heightAnchor.constraint(equalToConstant: 3.5)
             ])
         }
-        
+
         settingsHeaderFooterView.layoutMargins.bottom = isHeader ? 6 : 8
-        
+
         switch section
         {
         case .signIn:
@@ -2293,10 +2746,10 @@ private extension SettingsViewController
             } else {
                 settingsHeaderFooterView.secondaryLabel.text = "Đăng nhập bằng ID Apple của bạn để tải xuống và làm mới ứng dụng từ SideStore."
             }
-            
+
         case .account:
             setSectionHeaderTitle(settingsHeaderFooterView.primaryLabel, iconName: "person.text.rectangle.fill", title: "TÀI KHOẢN")
-            
+
             let toggleBtn = UIButton(type: .system)
             toggleBtn.tag = toggleAccountTag
             toggleBtn.translatesAutoresizingMaskIntoConstraints = false
@@ -2305,47 +2758,73 @@ private extension SettingsViewController
             toggleBtn.setImage(UIImage(systemName: eyeSymbol, withConfiguration: eyeConfig), for: .normal)
             let toggleTitle = self.isAccountDetailsExpanded ? "  Ẩn ▲  " : "  Hiện ▼  "
             toggleBtn.setTitle(toggleTitle, for: .normal)
-            toggleBtn.tintColor = CSSTheme.white
-            toggleBtn.setTitleColor(CSSTheme.white, for: .normal)
+            toggleBtn.tintColor = CSSTheme.alwaysWhite
+            toggleBtn.setTitleColor(CSSTheme.alwaysWhite, for: .normal)
             toggleBtn.titleLabel?.font = UIFont.systemFont(ofSize: 11.5, weight: .bold)
             toggleBtn.backgroundColor = self.isAccountDetailsExpanded ? CSSTheme.purple : CSSTheme.blue
             toggleBtn.layer.cornerRadius = 12
-            toggleBtn.layer.shadowColor = CSSTheme.blue.cgColor
+            toggleBtn.layer.shadowColor = CSSTheme.cg(CSSTheme.blue, for: traitCollection)
             toggleBtn.layer.shadowOffset = CGSize(width: 0, height: 2)
             toggleBtn.layer.shadowRadius = 4
             toggleBtn.layer.shadowOpacity = 0.25
             toggleBtn.addTarget(self, action: #selector(toggleAccountDetailsVisibility(_:)), for: .touchUpInside)
-            
+
             settingsHeaderFooterView.contentView.addSubview(toggleBtn)
-            
+
             let signOutBtn = settingsHeaderFooterView.button!
             signOutBtn.removeTarget(nil, action: nil, for: .allEvents)
             signOutBtn.setTitle("  ĐĂNG XUẤT  ", for: .normal)
-            signOutBtn.setTitleColor(CSSTheme.white, for: .normal)
+            signOutBtn.setTitleColor(CSSTheme.alwaysWhite, for: .normal)
             signOutBtn.titleLabel?.font = UIFont.systemFont(ofSize: 11, weight: .bold)
             signOutBtn.backgroundColor = CSSTheme.magenta
             signOutBtn.layer.cornerRadius = 12
-            signOutBtn.layer.shadowColor = CSSTheme.magenta.cgColor
+            signOutBtn.layer.shadowColor = CSSTheme.cg(CSSTheme.magenta, for: traitCollection)
             signOutBtn.layer.shadowOffset = CGSize(width: 0, height: 2)
             signOutBtn.layer.shadowRadius = 5
             signOutBtn.layer.shadowOpacity = 0.3
             signOutBtn.addTarget(self, action: #selector(SettingsViewController.signOut(_:)), for: .primaryActionTriggered)
             signOutBtn.isHidden = false
-            
+
             NSLayoutConstraint.activate([
                 toggleBtn.leadingAnchor.constraint(equalTo: settingsHeaderFooterView.primaryLabel.trailingAnchor, constant: 10),
                 toggleBtn.centerYAnchor.constraint(equalTo: settingsHeaderFooterView.primaryLabel.centerYAnchor),
                 toggleBtn.heightAnchor.constraint(equalToConstant: 24)
             ])
-            
+
+        case .display:
+            if isHeader {
+                setSectionHeaderTitle(settingsHeaderFooterView.primaryLabel, iconName: "paintbrush.pointed.fill", title: "GIAO DIỆN HIỂN THỊ")
+
+                let modePill = UILabel()
+                modePill.tag = modeBadgeTag
+                modePill.translatesAutoresizingMaskIntoConstraints = false
+                modePill.text = "  \(SettingsAppearanceMode.current.badgeText)  "
+                modePill.font = UIFont.systemFont(ofSize: 11, weight: .bold)
+                modePill.textColor = CSSTheme.purple
+                modePill.backgroundColor = CSSTheme.purple.withAlphaComponent(0.14)
+                modePill.layer.cornerRadius = 10
+                modePill.layer.borderWidth = 1.0
+                modePill.layer.borderColor = CSSTheme.cg(CSSTheme.purple.withAlphaComponent(0.30), for: traitCollection)
+                modePill.clipsToBounds = true
+                settingsHeaderFooterView.contentView.addSubview(modePill)
+
+                NSLayoutConstraint.activate([
+                    modePill.trailingAnchor.constraint(equalTo: settingsHeaderFooterView.contentView.trailingAnchor, constant: -20),
+                    modePill.centerYAnchor.constraint(equalTo: settingsHeaderFooterView.primaryLabel.centerYAnchor),
+                    modePill.heightAnchor.constraint(equalToConstant: 21)
+                ])
+            } else {
+                settingsHeaderFooterView.secondaryLabel.text = ""
+            }
+
         case .advancedSettings:
             if isHeader {
                 setSectionHeaderTitle(settingsHeaderFooterView.primaryLabel, iconName: "slider.horizontal.below.square.filled.and.square", title: "TRUNG TÂM CÀI ĐẶT & HỆ THỐNG")
             } else {
                 settingsHeaderFooterView.secondaryLabel.text = ""
             }
-            
-        case .patreon, .display, .appRefresh, .instructions, .techyThings, .credits, .betaTesting, .diagnostics:
+
+        case .patreon, .appRefresh, .instructions, .techyThings, .credits, .betaTesting, .diagnostics:
             break
         }
     }
@@ -2355,11 +2834,11 @@ private extension SettingsViewController
         let widthConstraint = settingsHeaderFooterView.contentView.widthAnchor.constraint(equalToConstant: tableView.bounds.width)
         NSLayoutConstraint.activate([widthConstraint])
         defer { NSLayoutConstraint.deactivate([widthConstraint]) }
-        
+
         self.prepare(settingsHeaderFooterView, for: section, isHeader: isHeader)
-        
+
         let size = settingsHeaderFooterView.contentView.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize)
-        if section == .account && isHeader {
+        if (section == .account || section == .display) && isHeader {
             return max(34, size.height)
         }
         return size.height + (isHeader ? 4 : 0)
@@ -2368,9 +2847,9 @@ private extension SettingsViewController
     private func isSectionHidden(_ section: Section) -> Bool
     {
         switch section {
-        case .signIn, .account, .advancedSettings:
+        case .signIn, .account, .display, .advancedSettings:
             return false
-        case .patreon, .display, .appRefresh, .instructions, .techyThings, .credits, .betaTesting, .diagnostics:
+        case .patreon, .appRefresh, .instructions, .techyThings, .credits, .betaTesting, .diagnostics:
             return true
         }
     }
@@ -2403,17 +2882,17 @@ private extension SettingsViewController
     {
         debugLog("[SettingsVC] signOut() invoked by user action")
         let contentVC = SignOutAlertViewController()
-        
+
         let alertController = UIAlertController(
             title: "Đăng xuất tài khoản",
             message: "Bạn có chắc chắn muốn đăng xuất không? Bạn sẽ không thể cài đặt hoặc làm mới ứng dụng sau khi đăng xuất.",
             preferredStyle: .alert
         )
-        
+
         alertController.setValue(contentVC, forKey: "contentViewController")
-        
+
         let cancelAction = UIAlertAction(title: "Hủy", style: .cancel, handler: nil)
-        
+
         let signOutAction = UIAlertAction(title: "Đăng xuất", style: .destructive) { [weak self] _ in
             let keepCert = contentVC.isChecked
             let keepAnisette = contentVC.isKeepAnisetteChecked
@@ -2429,10 +2908,10 @@ private extension SettingsViewController
                 self?.update()
             }
         }
-        
+
         alertController.addAction(cancelAction)
         alertController.addAction(signOutAction)
-        
+
         self.present(alertController, animated: true, completion: nil)
     }
 
@@ -2475,7 +2954,7 @@ private extension SettingsViewController
     @IBAction private func toggleRecreateDatabaseSwitch(_ sender: UISwitch) {
         UserDefaults.standard.recreateDatabaseOnNextStart = sender.isOn
         guard sender.isOn else { return }
-        
+
         DispatchQueue.global().async {
             for time in (1...3).reversed() {
                 DispatchQueue.main.async {
@@ -2487,7 +2966,7 @@ private extension SettingsViewController
                 }
                 sleep(1)
             }
-            
+
             DispatchQueue.main.async {
                 guard UserDefaults.standard.recreateDatabaseOnNextStart else { return }
                 exit(0)
@@ -2514,13 +2993,13 @@ private extension SettingsViewController
                                                 preferredStyle: .actionSheet)
         alertController.addAction(UIAlertAction(title: "Hủy", style: .cancel) { [weak self] _ in
             self?.tableView.indexPathForSelectedRow.map { self?.tableView.deselectRow(at: $0, animated: true) }
-            self?.restoreVisibleCellsWhiteBackground()
+            self?.restoreVisibleCellsCardBackground()
         })
         alertController.addAction(UIAlertAction(title: "Xóa bộ nhớ đệm", style: .destructive) { [weak self] _ in
             AppManager.shared.clearAppCache { result in
                 DispatchQueue.main.async {
                     self?.tableView.indexPathForSelectedRow.map { self?.tableView.deselectRow(at: $0, animated: true) }
-                    self?.restoreVisibleCellsWhiteBackground()
+                    self?.restoreVisibleCellsCardBackground()
                     switch result {
                     case .success: break
                     case .failure(let error):
@@ -2531,14 +3010,14 @@ private extension SettingsViewController
                 }
             }
         })
-        
+
         if let popoverController = alertController.popoverPresentationController {
             popoverController.sourceView = self.view
             popoverController.sourceRect = CGRect(x: self.view.bounds.midX, y: self.view.bounds.midY, width: 0, height: 0)
         }
-        
+
         self.present(alertController, animated: true)
-        
+
         CacheManager.shared.formattedCacheSize { [weak alertController] sizeString in
             DispatchQueue.main.async {
                 alertController?.title = makeCacheTitle(sizeString)
@@ -2591,35 +3070,35 @@ private extension SettingsViewController
     private func presentAnisetteSheet() {
         let sheetView = SettingsAnisetteSheetView(onDismiss: { [weak self] in
             DispatchQueue.main.async {
-                self?.restoreVisibleCellsWhiteBackground()
+                self?.restoreVisibleCellsCardBackground()
             }
         })
         let hostingController = UIHostingController(rootView: sheetView)
-        hostingController.overrideUserInterfaceStyle = .light
+        hostingController.overrideUserInterfaceStyle = SettingsAppearanceMode.current.interfaceStyle
         hostingController.presentationController?.delegate = self
         self.present(hostingController, animated: true) { [weak self] in
-            self?.restoreVisibleCellsWhiteBackground()
+            self?.restoreVisibleCellsCardBackground()
         }
     }
 
     private func presentPairingSheet() {
         let sheetView = SettingsPairingSheetView(onDismiss: { [weak self] in
             DispatchQueue.main.async {
-                self?.restoreVisibleCellsWhiteBackground()
+                self?.restoreVisibleCellsCardBackground()
             }
         })
         let hostingController = UIHostingController(rootView: sheetView)
-        hostingController.overrideUserInterfaceStyle = .light
+        hostingController.overrideUserInterfaceStyle = SettingsAppearanceMode.current.interfaceStyle
         hostingController.presentationController?.delegate = self
         self.present(hostingController, animated: true) { [weak self] in
-            self?.restoreVisibleCellsWhiteBackground()
+            self?.restoreVisibleCellsCardBackground()
         }
     }
 }
 
 extension SettingsViewController: UIAdaptivePresentationControllerDelegate {
     func presentationControllerDidDismiss(_ presentationController: UIPresentationController) {
-        self.restoreVisibleCellsWhiteBackground()
+        self.restoreVisibleCellsCardBackground()
     }
 }
 
@@ -2651,7 +3130,11 @@ extension SettingsViewController
         if isSectionHidden(section) {
             return 0.0
         }
-        
+
+        if section == .display {
+            return 107.0
+        }
+
         if section == .account {
             if indexPath.row < 3 && !self.isAccountDetailsExpanded {
                 return 0.0
@@ -2663,29 +3146,38 @@ extension SettingsViewController
                 return AccountVerificationRow.preferredHeight
             }
         }
-        
+
         if section == .advancedSettings {
             let activeItems = UnifiedSettingsItem.activeItems
             guard activeItems.indices.contains(indexPath.row) else { return 0.0 }
             let baseHeight = super.tableView(tableView, heightForRowAt: activeItems[indexPath.row].originalIndexPath)
             return max(baseHeight, 50.0)
         }
-        
+
         return max(super.tableView(tableView, heightForRowAt: indexPath), 50.0)
     }
 
     override func tableView(_ tableView: UITableView, willDisplay cell: UITableViewCell, forRowAt indexPath: IndexPath)
     {
         let section = Section.allCases[indexPath.section]
+
+        if section == .display {
+            if let appearanceCell = cell as? AppearanceSelectorTableViewCell {
+                appearanceCell.overrideUserInterfaceStyle = SettingsAppearanceMode.current.interfaceStyle
+                appearanceCell.refreshAppearance(selected: SettingsAppearanceMode.current)
+            }
+            return
+        }
+
         let totalRows = self.tableView(tableView, numberOfRowsInSection: indexPath.section)
-        
+
         if section == .account {
             if indexPath.row < 3 {
                 cell.clipsToBounds = true
                 cell.isHidden = !self.isAccountDetailsExpanded
                 cell.alpha = self.isAccountDetailsExpanded ? 1.0 : 0.0
             }
-            
+
             if let insetCell = cell as? InsetGroupTableViewCell {
                 if indexPath.row == 0 {
                     insetCell.style = .top
@@ -2704,9 +3196,9 @@ extension SettingsViewController
                 return
             }
         }
-        
+
         self.styleInnerCardOfCell(cell, at: indexPath, totalRows: totalRows)
-        
+
         if section == .account && indexPath.row < 3 {
             DispatchQueue.main.async { [weak self, weak cell] in
                 guard let self = self, let cell = cell else { return }
@@ -2718,7 +3210,7 @@ extension SettingsViewController
     override func tableView(_ tableView: UITableView, indentationLevelForRowAt indexPath: IndexPath) -> Int
     {
         let section = Section.allCases[indexPath.section]
-        if section == .account && indexPath.row == 3 {
+        if section == .display || (section == .account && indexPath.row == 3) {
             return 0
         }
         if section == .advancedSettings {
@@ -2737,6 +3229,7 @@ extension SettingsViewController
         case _ where isSectionHidden(section): return 0
         case .signIn: return (self.activeTeam == nil) ? 1 : 0
         case .account: return (self.activeTeam == nil) ? 0 : (self.accountStatus == .completed ? 3 : 4)
+        case .display: return 1
         case .advancedSettings: return UnifiedSettingsItem.activeItems.count
         default: return 0
         }
@@ -2745,6 +3238,18 @@ extension SettingsViewController
     override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell
     {
         let section = Section.allCases[indexPath.section]
+
+        if section == .display {
+            let cell = tableView.dequeueReusableCell(withIdentifier: AppearanceSelectorTableViewCell.reuseIdentifier) as? AppearanceSelectorTableViewCell
+                ?? AppearanceSelectorTableViewCell(style: .default, reuseIdentifier: AppearanceSelectorTableViewCell.reuseIdentifier)
+            cell.overrideUserInterfaceStyle = SettingsAppearanceMode.current.interfaceStyle
+            cell.refreshAppearance(selected: SettingsAppearanceMode.current)
+            cell.onSelectMode = { [weak self] mode in
+                self?.applyAppearanceModeSelection(mode)
+            }
+            return cell
+        }
+
         if section == .account && indexPath.row == 3 {
             let cell = tableView.dequeueReusableCell(withIdentifier: AccountVerificationRow.reuseIdentifier) as? AccountVerificationRow
                 ?? AccountVerificationRow()
@@ -2752,7 +3257,7 @@ extension SettingsViewController
             cell.style = .single
             return cell
         }
-        
+
         let effectiveIndexPath: IndexPath
         if section == .advancedSettings {
             let activeItems = UnifiedSettingsItem.activeItems
@@ -2760,11 +3265,11 @@ extension SettingsViewController
         } else {
             effectiveIndexPath = indexPath
         }
-        
+
         let cell = super.tableView(tableView, cellForRowAt: effectiveIndexPath)
-        cell.overrideUserInterfaceStyle = .light
+        cell.overrideUserInterfaceStyle = SettingsAppearanceMode.current.interfaceStyle
         cell.selectionStyle = .none
-        
+
         if section == .account, let insetCell = cell as? InsetGroupTableViewCell {
             if indexPath.row == 0 {
                 insetCell.style = .top
@@ -2776,7 +3281,7 @@ extension SettingsViewController
             let targetCardView = self.resolveTargetCardView(for: insetCell)
             targetCardView.backgroundColor = CSSTheme.white
         }
-        
+
         if section == .advancedSettings,
            let insetCell = cell as? InsetGroupTableViewCell {
             let total = self.tableView(tableView, numberOfRowsInSection: indexPath.section)
@@ -2792,7 +3297,7 @@ extension SettingsViewController
             let targetCardView = self.resolveTargetCardView(for: insetCell)
             targetCardView.backgroundColor = CSSTheme.white
         }
-        
+
         return cell
     }
 
@@ -2804,12 +3309,12 @@ extension SettingsViewController
         case _ where isSectionHidden(section): return nil
         case .signIn where self.activeTeam != nil: return nil
         case .account where self.activeTeam == nil: return nil
-        case .signIn, .account, .advancedSettings:
+        case .signIn, .account, .display, .advancedSettings:
             let headerView = tableView.dequeueReusableHeaderFooterView(withIdentifier: "HeaderFooterView") as! SettingsHeaderFooterView
             self.prepare(headerView, for: section, isHeader: true)
             return headerView
-            
-        case .patreon, .display, .appRefresh, .instructions, .techyThings, .credits, .betaTesting, .diagnostics:
+
+        case .patreon, .appRefresh, .instructions, .techyThings, .credits, .betaTesting, .diagnostics:
             return nil
         }
     }
@@ -2821,12 +3326,12 @@ extension SettingsViewController
         {
         case _ where isSectionHidden(section): return nil
         case .signIn where self.activeTeam != nil: return nil
-        case .signIn, .advancedSettings:
+        case .signIn, .display, .advancedSettings:
             let footerView = tableView.dequeueReusableHeaderFooterView(withIdentifier: "HeaderFooterView") as! SettingsHeaderFooterView
             self.prepare(footerView, for: section, isHeader: false)
             return footerView
-            
-        case .account, .patreon, .display, .appRefresh, .credits, .techyThings, .instructions, .betaTesting, .diagnostics:
+
+        case .account, .patreon, .appRefresh, .credits, .techyThings, .instructions, .betaTesting, .diagnostics:
             return nil
         }
     }
@@ -2839,9 +3344,9 @@ extension SettingsViewController
         case _ where isSectionHidden(section): return 0.01
         case .signIn where self.activeTeam != nil: return 0.01
         case .account where self.activeTeam == nil: return 0.01
-        case .signIn, .account, .advancedSettings:
+        case .signIn, .account, .display, .advancedSettings:
             return self.preferredHeight(for: self.prototypeHeaderFooterView, in: section, isHeader: true)
-        case .patreon, .display, .appRefresh, .instructions, .techyThings, .credits, .betaTesting, .diagnostics:
+        case .patreon, .appRefresh, .instructions, .techyThings, .credits, .betaTesting, .diagnostics:
             return 0.01
         }
     }
@@ -2853,9 +3358,10 @@ extension SettingsViewController
         {
         case _ where isSectionHidden(section): return 0.01
         case .signIn where self.activeTeam != nil: return 0.01
+        case .display: return 12.0
         case .signIn, .advancedSettings:
             return self.preferredHeight(for: self.prototypeHeaderFooterView, in: section, isHeader: false)
-        case .account, .patreon, .display, .appRefresh, .credits, .techyThings, .instructions, .betaTesting, .diagnostics:
+        case .account, .patreon, .appRefresh, .credits, .techyThings, .instructions, .betaTesting, .diagnostics:
             return 0.01
         }
     }
@@ -2865,8 +3371,10 @@ extension SettingsViewController
 {
     override func tableView(_ tableView: UITableView, didHighlightRowAt indexPath: IndexPath)
     {
+        let section = Section.allCases[indexPath.section]
+        guard section != .display else { return }
+
         if let cell = tableView.cellForRow(at: indexPath) {
-            let section = Section.allCases[indexPath.section]
             if !(section == .account && indexPath.row == 3) {
                 let totalRows = self.tableView(tableView, numberOfRowsInSection: indexPath.section)
                 self.styleInnerCardOfCell(cell, at: indexPath, totalRows: totalRows)
@@ -2876,8 +3384,10 @@ extension SettingsViewController
 
     override func tableView(_ tableView: UITableView, didUnhighlightRowAt indexPath: IndexPath)
     {
+        let section = Section.allCases[indexPath.section]
+        guard section != .display else { return }
+
         if let cell = tableView.cellForRow(at: indexPath) {
-            let section = Section.allCases[indexPath.section]
             if !(section == .account && indexPath.row == 3) {
                 let totalRows = self.tableView(tableView, numberOfRowsInSection: indexPath.section)
                 DispatchQueue.main.async { [weak self] in
@@ -2890,68 +3400,78 @@ extension SettingsViewController
     override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath)
     {
         tableView.deselectRow(at: indexPath, animated: false)
-        self.restoreVisibleCellsWhiteBackground()
+        let section = Section.allCases[indexPath.section]
+        if section == .display {
+            return
+        }
+
+        self.restoreVisibleCellsCardBackground()
 
         if let cell = tableView.cellForRow(at: indexPath) {
             UIView.animate(withDuration: 0.12, animations: {
                 cell.transform = CGAffineTransform(translationX: 5, y: -2).scaledBy(x: 0.98, y: 0.98)
             }) { [weak self] _ in
-                self?.restoreVisibleCellsWhiteBackground()
+                self?.restoreVisibleCellsCardBackground()
                 UIView.animate(withDuration: 0.35, delay: 0, usingSpringWithDamping: 0.5, initialSpringVelocity: 0.5, options: .curveEaseOut, animations: {
                     cell.transform = .identity
                 }, completion: { [weak self] _ in
-                    self?.restoreVisibleCellsWhiteBackground()
+                    self?.restoreVisibleCellsCardBackground()
                 })
             }
         }
 
-        let section = Section.allCases[indexPath.section]
         verboseLog("[SettingsVC] didSelectRowAt: section \(section) (index \(indexPath.section)), row \(indexPath.row)")
         switch section
         {
         case .signIn:
             self.signIn()
-            
+
         case .account:
             if indexPath.row == 3 {
                 self.resolvePendingAccountActions()
             }
-            
+
+        case .display:
+            break
+
         case .advancedSettings:
             let activeItems = UnifiedSettingsItem.activeItems
             guard activeItems.indices.contains(indexPath.row) else { break }
             let item = activeItems[indexPath.row]
-            
+
             switch item {
             case .anisetteServers:
                 self.presentAnisetteSheet()
-                
+
             case .pairingAndDevices:
                 self.presentPairingSheet()
-                
+
             case .refreshAttempts, .errorLog:
                 break
-                
+
             case .refreshSideJITServer:
                 let vc = UIHostingController(rootView: SideJITServerConfigView())
                 vc.title = nil
+                vc.overrideUserInterfaceStyle = SettingsAppearanceMode.current.interfaceStyle
                 self.navigationController?.pushViewController(vc, animated: true)
-                
+
             case .certificateManagement:
                 let vc = UIHostingController(rootView: CertificatesView(presentingViewController: self))
                 vc.title = nil
+                vc.overrideUserInterfaceStyle = SettingsAppearanceMode.current.interfaceStyle
                 self.prepare(for: UIStoryboardSegue(identifier: "certificateManagement", source: self, destination: vc), sender: nil)
-                
+
             case .userCustomizations:
                 let vc = UIHostingController(rootView: UserCustomizationsView())
                 vc.title = nil
+                vc.overrideUserInterfaceStyle = SettingsAppearanceMode.current.interfaceStyle
                 self.prepare(for: UIStoryboardSegue(identifier: "diagnostics", source: self, destination: vc), sender: nil)
-                
+
             case .clearCache:
                 self.clearCache()
             }
-            
-        case .patreon, .display, .appRefresh, .instructions, .techyThings, .credits, .betaTesting, .diagnostics:
+
+        case .patreon, .appRefresh, .instructions, .techyThings, .credits, .betaTesting, .diagnostics:
             break
         }
     }

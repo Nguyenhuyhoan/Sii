@@ -5,23 +5,80 @@
 //
 
 import SwiftUI
+import UIKit
 import UniformTypeIdentifiers
 
 private enum AnisetteCSSTheme {
     static let white = Color.white
-    static let pureBlack = Color.black
-    static let inputBg = Color(red: 245/255, green: 248/255, blue: 255/255)
-    static let border = Color(red: 220/255, green: 226/255, blue: 236/255)
-    static let inputBorder = Color(red: 222/255, green: 229/255, blue: 240/255)
-    static let blue = Color(red: 0/255, green: 123/255, blue: 255/255)
-    static let purple = Color(red: 111/255, green: 66/255, blue: 193/255)
-    static let green = Color(red: 40/255, green: 167/255, blue: 69/255)
-    static let danger = Color(red: 220/255, green: 53/255, blue: 69/255)
-    static let textPrimary = Color.black
-    static let textSecondary = Color.black
+    static let cardBackground = Color(UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor(red: 26/255, green: 30/255, blue: 44/255, alpha: 1.0)
+            : UIColor.white
+    })
+    static let pureBlack = Color(UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor(red: 242/255, green: 245/255, blue: 252/255, alpha: 1.0)
+            : UIColor.black
+    })
+    static let subText = Color(UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor(red: 160/255, green: 172/255, blue: 196/255, alpha: 1.0)
+            : UIColor(red: 95/255, green: 106/255, blue: 125/255, alpha: 1.0)
+    })
+    static let inputBg = Color(UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor(red: 34/255, green: 40/255, blue: 58/255, alpha: 1.0)
+            : UIColor(red: 245/255, green: 248/255, blue: 255/255, alpha: 1.0)
+    })
+    static let border = Color(UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor(red: 52/255, green: 60/255, blue: 84/255, alpha: 1.0)
+            : UIColor(red: 220/255, green: 226/255, blue: 236/255, alpha: 1.0)
+    })
+    static let inputBorder = Color(UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor(red: 58/255, green: 67/255, blue: 94/255, alpha: 1.0)
+            : UIColor(red: 222/255, green: 229/255, blue: 240/255, alpha: 1.0)
+    })
+    static let blue = Color(UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor(red: 56/255, green: 152/255, blue: 255/255, alpha: 1.0)
+            : UIColor(red: 0/255, green: 123/255, blue: 255/255, alpha: 1.0)
+    })
+    static let purple = Color(UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor(red: 152/255, green: 112/255, blue: 240/255, alpha: 1.0)
+            : UIColor(red: 111/255, green: 66/255, blue: 193/255, alpha: 1.0)
+    })
+    static let green = Color(UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor(red: 50/255, green: 205/255, blue: 90/255, alpha: 1.0)
+            : UIColor(red: 40/255, green: 167/255, blue: 69/255, alpha: 1.0)
+    })
+    static let danger = Color(UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor(red: 255/255, green: 85/255, blue: 102/255, alpha: 1.0)
+            : UIColor(red: 220/255, green: 53/255, blue: 69/255, alpha: 1.0)
+    })
+    static let textPrimary = pureBlack
+    static let textSecondary = subText
 
-    static let bgGradientStart = Color(red: 243/255, green: 224/255, blue: 255/255)
-    static let bgGradientEnd = Color(red: 224/255, green: 247/255, blue: 255/255)
+    static let bgGradientStart = Color(UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor(red: 13/255, green: 15/255, blue: 24/255, alpha: 1.0)
+            : UIColor(red: 243/255, green: 224/255, blue: 255/255, alpha: 1.0)
+    })
+    static let bgGradientEnd = Color(UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor(red: 19/255, green: 24/255, blue: 38/255, alpha: 1.0)
+            : UIColor(red: 224/255, green: 247/255, blue: 255/255, alpha: 1.0)
+    })
+
+    static let cardShadow = Color(UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor.black.withAlphaComponent(0.32)
+            : UIColor(red: 0/255, green: 123/255, blue: 255/255, alpha: 0.09)
+    })
 
     static let heroStart = Color(red: 0/255, green: 123/255, blue: 255/255).opacity(0.95)
     static let heroEnd = Color(red: 111/255, green: 66/255, blue: 193/255).opacity(0.92)
@@ -719,8 +776,6 @@ struct AnisetteDataView: View {
                 .padding(.bottom, 40)
             }
         }
-        .preferredColorScheme(.light)
-        .environment(\.colorScheme, .light)
         .navigationTitle("")
         #if !os(tvOS)
         .navigationBarHidden(true)
@@ -739,8 +794,12 @@ struct AnisetteDataView: View {
                         .padding(22)
                         .background(
                             RoundedRectangle(cornerRadius: 16, style: .continuous)
-                                .fill(AnisetteCSSTheme.white)
-                                .shadow(color: Color.black.opacity(0.18), radius: 12, x: 0, y: 4)
+                                .fill(AnisetteCSSTheme.cardBackground)
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                        .stroke(AnisetteCSSTheme.border, lineWidth: 1.1)
+                                )
+                                .shadow(color: AnisetteCSSTheme.cardShadow, radius: 14, x: 0, y: 6)
                         )
                 }
             }
@@ -831,13 +890,13 @@ struct AnisetteDataView: View {
             modeTabButton(title: "Mã JSON Thô", icon: "curlybraces", tag: 1)
         }
         .padding(6)
-        .background(AnisetteCSSTheme.white)
+        .background(AnisetteCSSTheme.cardBackground)
         .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 16, style: .continuous)
                 .stroke(AnisetteCSSTheme.border, lineWidth: 1.1)
         )
-        .shadow(color: AnisetteCSSTheme.blue.opacity(0.08), radius: 10, x: 0, y: 4)
+        .shadow(color: AnisetteCSSTheme.cardShadow, radius: 10, x: 0, y: 4)
     }
 
     private func modeTabButton(title: String, icon: String, tag: Int) -> some View {
@@ -906,13 +965,13 @@ struct AnisetteDataView: View {
         VStack(spacing: 0) {
             content()
         }
-        .background(AnisetteCSSTheme.white)
+        .background(AnisetteCSSTheme.cardBackground)
         .clipShape(RoundedRectangle(cornerRadius: AnisetteCSSTheme.cornerRadius, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: AnisetteCSSTheme.cornerRadius, style: .continuous)
                 .stroke(AnisetteCSSTheme.border, lineWidth: 1.1)
         )
-        .shadow(color: AnisetteCSSTheme.blue.opacity(0.09), radius: 14, x: 0, y: 6)
+        .shadow(color: AnisetteCSSTheme.cardShadow, radius: 14, x: 0, y: 6)
     }
 
     @ViewBuilder
@@ -933,6 +992,9 @@ struct AnisetteDataView: View {
                 )
         } else {
             TextEditor(text: text)
+                .onAppear {
+                    UITextView.appearance().backgroundColor = .clear
+                }
                 .font(.system(size: 14, weight: .semibold, design: .monospaced))
                 .foregroundColor(AnisetteCSSTheme.pureBlack)
                 .frame(minHeight: minHeight)
@@ -1016,7 +1078,7 @@ struct AnisetteDataView: View {
                 }
                 Text(subtitle)
                     .font(.system(size: 12.8, weight: .medium))
-                    .foregroundColor(AnisetteCSSTheme.pureBlack)
+                    .foregroundColor(AnisetteCSSTheme.subText)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }

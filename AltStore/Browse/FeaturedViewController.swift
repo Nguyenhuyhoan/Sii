@@ -14,72 +14,72 @@ private struct FeaturedCSSTheme {
     }
 
     static let primary = dynamic(
-        light: UIColor(red: 44/255, green: 62/255, blue: 80/255, alpha: 1.0),
-        dark: UIColor(red: 236/255, green: 242/255, blue: 250/255, alpha: 1.0)
+        light: UIColor(red: 15/255, green: 20/255, blue: 32/255, alpha: 1.0),
+        dark: UIColor(red: 243/255, green: 246/255, blue: 252/255, alpha: 1.0)
     )
     static let secondary = dynamic(
-        light: UIColor(red: 52/255, green: 73/255, blue: 94/255, alpha: 1.0),
-        dark: UIColor(red: 195/255, green: 206/255, blue: 222/255, alpha: 1.0)
+        light: UIColor(red: 82/255, green: 92/255, blue: 112/255, alpha: 1.0),
+        dark: UIColor(red: 175/255, green: 186/255, blue: 210/255, alpha: 1.0)
     )
     static let white = dynamic(
         light: .white,
-        dark: UIColor(red: 22/255, green: 27/255, blue: 38/255, alpha: 1.0)
+        dark: UIColor(red: 27/255, green: 31/255, blue: 48/255, alpha: 1.0)
     )
     static let floatingSurface = dynamic(
         light: UIColor.white.withAlphaComponent(0.96),
-        dark: UIColor(red: 28/255, green: 34/255, blue: 48/255, alpha: 0.96)
+        dark: UIColor(red: 27/255, green: 31/255, blue: 48/255, alpha: 0.96)
     )
     static let heroPillBg = dynamic(
         light: .white,
-        dark: UIColor(red: 22/255, green: 27/255, blue: 38/255, alpha: 0.92)
+        dark: UIColor(red: 27/255, green: 31/255, blue: 48/255, alpha: 0.92)
     )
     static let pureBlack = dynamic(
-        light: .black,
-        dark: UIColor(red: 245/255, green: 248/255, blue: 255/255, alpha: 1.0)
+        light: UIColor(red: 15/255, green: 20/255, blue: 32/255, alpha: 1.0),
+        dark: UIColor(red: 243/255, green: 246/255, blue: 252/255, alpha: 1.0)
     )
     static let darkGray = dynamic(
-        light: UIColor(red: 55/255, green: 65/255, blue: 81/255, alpha: 1.0),
-        dark: UIColor(red: 156/255, green: 168/255, blue: 188/255, alpha: 1.0)
+        light: UIColor(red: 82/255, green: 92/255, blue: 112/255, alpha: 1.0),
+        dark: UIColor(red: 175/255, green: 186/255, blue: 210/255, alpha: 1.0)
     )
     static let light = dynamic(
         light: UIColor(red: 245/255, green: 248/255, blue: 255/255, alpha: 1.0),
-        dark: UIColor(red: 30/255, green: 37/255, blue: 52/255, alpha: 1.0)
+        dark: UIColor(red: 36/255, green: 42/255, blue: 62/255, alpha: 1.0)
     )
     static let border = dynamic(
         light: UIColor(red: 220/255, green: 226/255, blue: 236/255, alpha: 1.0),
-        dark: UIColor(red: 52/255, green: 63/255, blue: 84/255, alpha: 1.0)
+        dark: UIColor(white: 1.0, alpha: 0.11)
     )
     static let cardBorder = dynamic(
-        light: UIColor(red: 230/255, green: 235/255, blue: 242/255, alpha: 1.0),
-        dark: UIColor(red: 44/255, green: 54/255, blue: 74/255, alpha: 1.0)
+        light: UIColor(red: 220/255, green: 226/255, blue: 236/255, alpha: 1.0),
+        dark: UIColor(white: 1.0, alpha: 0.11)
     )
     static let innerBorder = dynamic(
         light: UIColor(red: 222/255, green: 229/255, blue: 240/255, alpha: 1.0),
-        dark: UIColor(red: 48/255, green: 59/255, blue: 80/255, alpha: 1.0)
+        dark: UIColor(white: 1.0, alpha: 0.09)
     )
     static let blue = dynamic(
-        light: UIColor(red: 0/255, green: 123/255, blue: 255/255, alpha: 1.0),
-        dark: UIColor(red: 56/255, green: 152/255, blue: 255/255, alpha: 1.0)
+        light: UIColor(red: 0/255, green: 122/255, blue: 255/255, alpha: 1.0),
+        dark: UIColor(red: 64/255, green: 156/255, blue: 255/255, alpha: 1.0)
     )
     static let purple = dynamic(
         light: UIColor(red: 111/255, green: 66/255, blue: 193/255, alpha: 1.0),
-        dark: UIColor(red: 168/255, green: 126/255, blue: 255/255, alpha: 1.0)
+        dark: UIColor(red: 162/255, green: 120/255, blue: 248/255, alpha: 1.0)
     )
     static let green = dynamic(
-        light: UIColor(red: 40/255, green: 167/255, blue: 69/255, alpha: 1.0),
-        dark: UIColor(red: 48/255, green: 192/255, blue: 84/255, alpha: 1.0)
+        light: UIColor(red: 36/255, green: 162/255, blue: 68/255, alpha: 1.0),
+        dark: UIColor(red: 56/255, green: 212/255, blue: 96/255, alpha: 1.0)
     )
     static let red = dynamic(
         light: UIColor(red: 220/255, green: 53/255, blue: 69/255, alpha: 1.0),
-        dark: UIColor(red: 242/255, green: 78/255, blue: 92/255, alpha: 1.0)
+        dark: UIColor(red: 255/255, green: 88/255, blue: 104/255, alpha: 1.0)
     )
     static let infoBg = dynamic(
         light: UIColor(red: 238/255, green: 245/255, blue: 255/255, alpha: 1.0),
-        dark: UIColor(red: 26/255, green: 44/255, blue: 72/255, alpha: 1.0)
+        dark: UIColor(red: 64/255, green: 156/255, blue: 255/255, alpha: 0.16)
     )
     static let purplePillBg = dynamic(
         light: UIColor(red: 243/255, green: 232/255, blue: 255/255, alpha: 1.0),
-        dark: UIColor(red: 46/255, green: 34/255, blue: 76/255, alpha: 1.0)
+        dark: UIColor(red: 162/255, green: 120/255, blue: 248/255, alpha: 0.16)
     )
 
     static let pinkGradientStart = UIColor(red: 255/255, green: 90/255, blue: 165/255, alpha: 1.0).cgColor
@@ -88,26 +88,26 @@ private struct FeaturedCSSTheme {
     static func bgGradientColors(for traitCollection: UITraitCollection) -> [CGColor] {
         if traitCollection.userInterfaceStyle == .dark {
             return [
-                UIColor(red: 13/255, green: 16/255, blue: 24/255, alpha: 1.0).cgColor,
-                UIColor(red: 18/255, green: 24/255, blue: 38/255, alpha: 1.0).cgColor
+                UIColor(red: 17/255, green: 19/255, blue: 31/255, alpha: 1.0).cgColor,
+                UIColor(red: 12/255, green: 23/255, blue: 38/255, alpha: 1.0).cgColor
             ]
         }
         return [
-            UIColor(red: 243/255, green: 224/255, blue: 255/255, alpha: 1.0).cgColor,
-            UIColor(red: 224/255, green: 247/255, blue: 255/255, alpha: 1.0).cgColor
+            UIColor(red: 243/255, green: 226/255, blue: 255/255, alpha: 1.0).cgColor,
+            UIColor(red: 224/255, green: 246/255, blue: 255/255, alpha: 1.0).cgColor
         ]
     }
 
     static func heroGradientColors(for traitCollection: UITraitCollection) -> [CGColor] {
         if traitCollection.userInterfaceStyle == .dark {
             return [
-                UIColor(red: 18/255, green: 98/255, blue: 218/255, alpha: 0.95).cgColor,
-                UIColor(red: 92/255, green: 50/255, blue: 172/255, alpha: 0.94).cgColor
+                UIColor(red: 22/255, green: 106/255, blue: 228/255, alpha: 0.92).cgColor,
+                UIColor(red: 98/255, green: 54/255, blue: 184/255, alpha: 0.90).cgColor
             ]
         }
         return [
-            UIColor(red: 0/255, green: 123/255, blue: 255/255, alpha: 0.92).cgColor,
-            UIColor(red: 111/255, green: 66/255, blue: 193/255, alpha: 0.90).cgColor
+            UIColor(red: 0/255, green: 123/255, blue: 255/255, alpha: 0.95).cgColor,
+            UIColor(red: 111/255, green: 66/255, blue: 193/255, alpha: 0.92).cgColor
         ]
     }
 }
@@ -2107,7 +2107,7 @@ private final class FeaturedHubAppCollectionViewCell: UICollectionViewCell {
         )
     }()
 
-    private static let summaryAttributes: [NSAttributedString.Key: Any] = {
+    private static var summaryAttributes: [NSAttributedString.Key: Any] {
         let paragraphStyle = NSMutableParagraphStyle()
         paragraphStyle.lineSpacing = 1.5
         paragraphStyle.lineBreakMode = .byTruncatingTail
@@ -2116,7 +2116,7 @@ private final class FeaturedHubAppCollectionViewCell: UICollectionViewCell {
             .foregroundColor: FeaturedCSSTheme.darkGray,
             .paragraphStyle: paragraphStyle
         ]
-    }()
+    }
 
     private let cardView = UIView()
     private let iconImageView = UIImageView()
@@ -3397,6 +3397,22 @@ class FeaturedViewController: UICollectionViewController, UICollectionViewDelega
     private let compactFloatingBar = FeaturedCompactFloatingBarView(frame: .zero)
     private var isFloatingBarVisible: Bool = false
 
+
+    #if !os(tvOS)
+    override var preferredStatusBarStyle: UIStatusBarStyle {
+        return self.traitCollection.userInterfaceStyle == .dark ? .lightContent : .darkContent
+    }
+    #endif
+
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?)
+    {
+        super.traitCollectionDidChange(previousTraitCollection)
+        if previousTraitCollection?.hasDifferentColorAppearance(comparedTo: self.traitCollection) == true {
+            #if !os(tvOS)
+            self.setNeedsStatusBarAppearanceUpdate()
+            #endif
+        }
+    }
 
     deinit
     {

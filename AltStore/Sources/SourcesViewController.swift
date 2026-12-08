@@ -15,18 +15,69 @@ import Nuke
 
 private struct SourcesCSSTheme {
     static let white = UIColor.white
-    static let pureBlack = UIColor.black
-    static let light = UIColor(red: 245/255, green: 248/255, blue: 255/255, alpha: 1.0)
-    static let border = UIColor(red: 220/255, green: 226/255, blue: 236/255, alpha: 1.0)
-    static let innerBorder = UIColor(red: 222/255, green: 229/255, blue: 240/255, alpha: 1.0)
-    static let blue = UIColor(red: 0/255, green: 123/255, blue: 255/255, alpha: 1.0)
-    static let purple = UIColor(red: 111/255, green: 66/255, blue: 193/255, alpha: 1.0)
-    static let green = UIColor(red: 40/255, green: 167/255, blue: 69/255, alpha: 1.0)
-    static let magenta = UIColor(red: 255/255, green: 0/255, blue: 255/255, alpha: 1.0)
-    static let dark = UIColor.black
+    static let cardBackground = UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor(red: 26/255, green: 30/255, blue: 44/255, alpha: 1.0)
+            : UIColor.white
+    }
+    static let pureBlack = UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor(red: 242/255, green: 245/255, blue: 252/255, alpha: 1.0)
+            : UIColor.black
+    }
+    static let subText = UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor(red: 160/255, green: 172/255, blue: 196/255, alpha: 1.0)
+            : UIColor(red: 95/255, green: 106/255, blue: 125/255, alpha: 1.0)
+    }
+    static let light = UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor(red: 34/255, green: 40/255, blue: 58/255, alpha: 1.0)
+            : UIColor(red: 245/255, green: 248/255, blue: 255/255, alpha: 1.0)
+    }
+    static let border = UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor(red: 52/255, green: 60/255, blue: 84/255, alpha: 1.0)
+            : UIColor(red: 220/255, green: 226/255, blue: 236/255, alpha: 1.0)
+    }
+    static let innerBorder = UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor(red: 58/255, green: 67/255, blue: 94/255, alpha: 1.0)
+            : UIColor(red: 222/255, green: 229/255, blue: 240/255, alpha: 1.0)
+    }
+    static let blue = UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor(red: 56/255, green: 152/255, blue: 255/255, alpha: 1.0)
+            : UIColor(red: 0/255, green: 123/255, blue: 255/255, alpha: 1.0)
+    }
+    static let heroBlue = UIColor(red: 0/255, green: 123/255, blue: 255/255, alpha: 1.0)
+    static let purple = UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor(red: 152/255, green: 112/255, blue: 240/255, alpha: 1.0)
+            : UIColor(red: 111/255, green: 66/255, blue: 193/255, alpha: 1.0)
+    }
+    static let green = UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor(red: 50/255, green: 205/255, blue: 90/255, alpha: 1.0)
+            : UIColor(red: 40/255, green: 167/255, blue: 69/255, alpha: 1.0)
+    }
+    static let magenta = UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor(red: 255/255, green: 105/255, blue: 245/255, alpha: 1.0)
+            : UIColor(red: 255/255, green: 0/255, blue: 255/255, alpha: 1.0)
+    }
+    static let dark = pureBlack
 
-    static let bgGradientStart = UIColor(red: 243/255, green: 224/255, blue: 255/255, alpha: 1.0).cgColor
-    static let bgGradientEnd = UIColor(red: 224/255, green: 247/255, blue: 255/255, alpha: 1.0).cgColor
+    static let uiBgGradientStart = UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor(red: 13/255, green: 15/255, blue: 24/255, alpha: 1.0)
+            : UIColor(red: 243/255, green: 224/255, blue: 255/255, alpha: 1.0)
+    }
+    static let uiBgGradientEnd = UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor(red: 19/255, green: 24/255, blue: 38/255, alpha: 1.0)
+            : UIColor(red: 224/255, green: 247/255, blue: 255/255, alpha: 1.0)
+    }
 
     static let heroStart = UIColor(red: 0/255, green: 123/255, blue: 255/255, alpha: 0.95).cgColor
     static let heroEnd = UIColor(red: 111/255, green: 66/255, blue: 193/255, alpha: 0.92).cgColor
@@ -38,27 +89,82 @@ private struct SourcesCSSTheme {
     static let innerCornerRadius: CGFloat = 14.0
     static let iPhoneImageCornerRadius: CGFloat = 22.0
 
-    static func applyCardStyle(to view: UIView, cornerRadius: CGFloat = SourcesCSSTheme.cornerRadius) {
-        view.backgroundColor = SourcesCSSTheme.white
+    static func applyCardStyle(to view: UIView, cornerRadius: CGFloat = SourcesCSSTheme.cornerRadius, traitCollection: UITraitCollection? = nil) {
+        let trait = traitCollection ?? view.traitCollection
+        view.backgroundColor = SourcesCSSTheme.cardBackground
         view.layer.cornerRadius = cornerRadius
         if #available(iOS 13.0, tvOS 13.0, *) {
             view.layer.cornerCurve = .continuous
         }
         view.layer.borderWidth = 1.1
-        view.layer.borderColor = SourcesCSSTheme.border.cgColor
-        view.layer.shadowColor = SourcesCSSTheme.blue.cgColor
+        view.layer.borderColor = SourcesCSSTheme.border.resolvedColor(with: trait).cgColor
+        view.layer.shadowColor = (trait.userInterfaceStyle == .dark
+            ? UIColor.black
+            : SourcesCSSTheme.blue.resolvedColor(with: trait)).cgColor
         view.layer.shadowOffset = CGSize(width: 0, height: 6)
         view.layer.shadowRadius = 14
-        view.layer.shadowOpacity = 0.09
+        view.layer.shadowOpacity = trait.userInterfaceStyle == .dark ? 0.32 : 0.09
+    }
+}
+
+private final class SourcesThemedCardView: UIView {
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        SourcesCSSTheme.applyCardStyle(to: self, cornerRadius: SourcesCSSTheme.cornerRadius, traitCollection: traitCollection)
+    }
+
+    required init?(coder: NSCoder) {
+        super.init(coder: coder)
+        SourcesCSSTheme.applyCardStyle(to: self, cornerRadius: SourcesCSSTheme.cornerRadius, traitCollection: traitCollection)
+    }
+
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        if traitCollection.hasDifferentColorAppearance(comparedTo: previousTraitCollection) {
+            SourcesCSSTheme.applyCardStyle(to: self, cornerRadius: layer.cornerRadius, traitCollection: traitCollection)
+        }
+    }
+}
+
+private final class SourcesThemedInnerRowView: UIView {
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        applyStyle()
+    }
+
+    required init?(coder: NSCoder) {
+        super.init(coder: coder)
+        applyStyle()
+    }
+
+    private func applyStyle() {
+        backgroundColor = SourcesCSSTheme.light
+        layer.cornerRadius = SourcesCSSTheme.innerCornerRadius
+        if #available(iOS 13.0, tvOS 13.0, *) {
+            layer.cornerCurve = .continuous
+        }
+        layer.borderWidth = 1.0
+        layer.borderColor = SourcesCSSTheme.innerBorder.resolvedColor(with: traitCollection).cgColor
+    }
+
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        if traitCollection.hasDifferentColorAppearance(comparedTo: previousTraitCollection) {
+            layer.borderColor = SourcesCSSTheme.innerBorder.resolvedColor(with: traitCollection).cgColor
+        }
     }
 }
 
 private enum OverviewVideoCSSTheme {
-    static let primary = SwiftUI.Color(red: 0/255, green: 123/255, blue: 255/255)
-    static let secondary = SwiftUI.Color(red: 111/255, green: 66/255, blue: 193/255)
-    static let green = SwiftUI.Color(red: 40/255, green: 167/255, blue: 69/255)
-    static let red = SwiftUI.Color(red: 220/255, green: 53/255, blue: 69/255)
-    static let pureBlack = SwiftUI.Color(red: 0/255, green: 0/255, blue: 0/255)
+    static let primary = SwiftUI.Color(SourcesCSSTheme.blue)
+    static let secondary = SwiftUI.Color(SourcesCSSTheme.purple)
+    static let green = SwiftUI.Color(SourcesCSSTheme.green)
+    static let red = SwiftUI.Color(UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor(red: 255/255, green: 85/255, blue: 102/255, alpha: 1.0)
+            : UIColor(red: 220/255, green: 53/255, blue: 69/255, alpha: 1.0)
+    })
+    static let pureBlack = SwiftUI.Color(SourcesCSSTheme.pureBlack)
 
     static let heroStart = SwiftUI.Color(red: 0/255, green: 123/255, blue: 255/255).opacity(0.95)
     static let heroEnd = SwiftUI.Color(red: 111/255, green: 66/255, blue: 193/255).opacity(0.92)
@@ -98,10 +204,10 @@ private enum OverviewVideoCSSTheme {
 
     static let cornerRadius: CGFloat = 18.0
     static let innerCornerRadius: CGFloat = 14.0
-    static let cardBackground = SwiftUI.Color.white
-    static let innerRowBackground = SwiftUI.Color(red: 245/255, green: 248/255, blue: 255/255)
-    static let border = SwiftUI.Color(red: 220/255, green: 226/255, blue: 236/255)
-    static let innerBorder = SwiftUI.Color(red: 222/255, green: 229/255, blue: 240/255)
+    static let cardBackground = SwiftUI.Color(SourcesCSSTheme.cardBackground)
+    static let innerRowBackground = SwiftUI.Color(SourcesCSSTheme.light)
+    static let border = SwiftUI.Color(SourcesCSSTheme.border)
+    static let innerBorder = SwiftUI.Color(SourcesCSSTheme.innerBorder)
 }
 
 private enum OverviewVideoSource: Hashable {
@@ -648,7 +754,6 @@ private final class OverviewHostedVideoSectionView: UIView {
         translatesAutoresizingMaskIntoConstraints = false
         backgroundColor = .clear
 
-        hostingController.overrideUserInterfaceStyle = .light
         hostingController.view.translatesAutoresizingMaskIntoConstraints = false
         hostingController.view.backgroundColor = .clear
         if #available(iOS 16.0, tvOS 16.0, *) {
@@ -697,7 +802,7 @@ private final class GuideGitHubAttachmentDynamicView: UIView {
     private weak var parentViewController: UIViewController?
     private let onTapImage: ((UIImage) -> Void)?
 
-    private let loadingContainer = UIView()
+    private let loadingContainer = SourcesThemedCardView()
     private let spinner = UIActivityIndicatorView(style: .medium)
     private var loadingHeightConstraint: NSLayoutConstraint?
 
@@ -832,9 +937,19 @@ private final class SourcesGradientBackgroundView: UIView {
 
     private func setupGradient() {
         guard let gradientLayer = self.layer as? CAGradientLayer else { return }
-        gradientLayer.colors = [SourcesCSSTheme.bgGradientStart, SourcesCSSTheme.bgGradientEnd]
+        gradientLayer.colors = [
+            SourcesCSSTheme.uiBgGradientStart.resolvedColor(with: traitCollection).cgColor,
+            SourcesCSSTheme.uiBgGradientEnd.resolvedColor(with: traitCollection).cgColor
+        ]
         gradientLayer.startPoint = CGPoint(x: 0.0, y: 0.0)
         gradientLayer.endPoint = CGPoint(x: 1.0, y: 1.0)
+    }
+
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        if traitCollection.hasDifferentColorAppearance(comparedTo: previousTraitCollection) {
+            setupGradient()
+        }
     }
 }
 
@@ -855,11 +970,21 @@ private final class SourcesAccentUnderlineView: UIView {
 
     private func setupGradient() {
         guard let gradientLayer = self.layer as? CAGradientLayer else { return }
-        gradientLayer.colors = [SourcesCSSTheme.blue.cgColor, SourcesCSSTheme.purple.cgColor]
+        gradientLayer.colors = [
+            SourcesCSSTheme.blue.resolvedColor(with: traitCollection).cgColor,
+            SourcesCSSTheme.purple.resolvedColor(with: traitCollection).cgColor
+        ]
         gradientLayer.startPoint = CGPoint(x: 0.0, y: 0.5)
         gradientLayer.endPoint = CGPoint(x: 1.0, y: 0.5)
         layer.cornerRadius = 1.75
         clipsToBounds = true
+    }
+
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        if traitCollection.hasDifferentColorAppearance(comparedTo: previousTraitCollection) {
+            setupGradient()
+        }
     }
 }
 
@@ -880,14 +1005,23 @@ private final class GradientBorderContainerView: UIView {
 
     private func setupGradientBorder() {
         guard let gradientLayer = self.layer as? CAGradientLayer else { return }
+        let blueColor = SourcesCSSTheme.blue.resolvedColor(with: traitCollection)
+        let purpleColor = SourcesCSSTheme.purple.resolvedColor(with: traitCollection)
         gradientLayer.colors = [
-            SourcesCSSTheme.blue.withAlphaComponent(0.85).cgColor,
-            SourcesCSSTheme.purple.withAlphaComponent(0.75).cgColor,
-            SourcesCSSTheme.blue.withAlphaComponent(0.85).cgColor
+            blueColor.withAlphaComponent(0.85).cgColor,
+            purpleColor.withAlphaComponent(0.75).cgColor,
+            blueColor.withAlphaComponent(0.85).cgColor
         ]
         gradientLayer.locations = [0.0, 0.5, 1.0]
         gradientLayer.startPoint = CGPoint(x: 0.0, y: 0.0)
         gradientLayer.endPoint = CGPoint(x: 1.0, y: 1.0)
+    }
+
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        if traitCollection.hasDifferentColorAppearance(comparedTo: previousTraitCollection) {
+            setupGradientBorder()
+        }
     }
 }
 
@@ -1565,6 +1699,17 @@ private final class GuidesHeroHeaderView: UIView {
         }
     }
 
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        if traitCollection.hasDifferentColorAppearance(comparedTo: previousTraitCollection) {
+            heroCard.layer.shadowColor = SourcesCSSTheme.blue.resolvedColor(with: traitCollection).cgColor
+            countBadgeGradient.colors = [
+                SourcesCSSTheme.blue.resolvedColor(with: traitCollection).cgColor,
+                SourcesCSSTheme.purple.resolvedColor(with: traitCollection).cgColor
+            ]
+        }
+    }
+
     override func layoutSubviews() {
         super.layoutSubviews()
         CATransaction.begin()
@@ -1674,7 +1819,7 @@ private final class GuideTopicRowCell: UITableViewCell {
 
         subtitleLabel.translatesAutoresizingMaskIntoConstraints = false
         subtitleLabel.font = UIFont.systemFont(ofSize: 13.2, weight: .medium)
-        subtitleLabel.textColor = SourcesCSSTheme.pureBlack
+        subtitleLabel.textColor = SourcesCSSTheme.subText
         subtitleLabel.numberOfLines = 1
 
         metaStackView.translatesAutoresizingMaskIntoConstraints = false
@@ -1706,7 +1851,7 @@ private final class GuideTopicRowCell: UITableViewCell {
         chevronContainer.backgroundColor = SourcesCSSTheme.light
         chevronContainer.layer.cornerRadius = 15
         chevronContainer.layer.borderWidth = 1.0
-        chevronContainer.layer.borderColor = SourcesCSSTheme.innerBorder.cgColor
+        chevronContainer.layer.borderColor = SourcesCSSTheme.innerBorder.resolvedColor(with: traitCollection).cgColor
 
         chevronImageView.translatesAutoresizingMaskIntoConstraints = false
         let chevConfig = UIImage.SymbolConfiguration(pointSize: 12.5, weight: .bold)
@@ -1810,6 +1955,14 @@ private final class GuideTopicRowCell: UITableViewCell {
         }
     }
 
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        if traitCollection.hasDifferentColorAppearance(comparedTo: previousTraitCollection) {
+            SourcesCSSTheme.applyCardStyle(to: cardView, cornerRadius: SourcesCSSTheme.cornerRadius, traitCollection: traitCollection)
+            chevronContainer.layer.borderColor = SourcesCSSTheme.innerBorder.resolvedColor(with: traitCollection).cgColor
+        }
+    }
+
     override func layoutSubviews() {
         super.layoutSubviews()
         CATransaction.begin()
@@ -1869,7 +2022,7 @@ private final class GuideStyledImageView: UIView {
 
         let innerRadius = max(outerRadius - borderThickness, 8.0)
         innerClipContainer.translatesAutoresizingMaskIntoConstraints = false
-        innerClipContainer.backgroundColor = SourcesCSSTheme.white
+        innerClipContainer.backgroundColor = SourcesCSSTheme.cardBackground
         innerClipContainer.layer.cornerRadius = innerRadius
         if #available(iOS 13.0, tvOS 13.0, *) {
             innerClipContainer.layer.cornerCurve = .continuous
@@ -1878,7 +2031,7 @@ private final class GuideStyledImageView: UIView {
 
         imageView.translatesAutoresizingMaskIntoConstraints = false
         imageView.contentMode = .scaleAspectFill
-        imageView.backgroundColor = SourcesCSSTheme.white
+        imageView.backgroundColor = SourcesCSSTheme.cardBackground
         imageView.clipsToBounds = true
         imageView.isUserInteractionEnabled = true
 
@@ -2181,7 +2334,7 @@ private final class GuideDownloadActionCardView: UIView {
     private let downloadURL: URL
     private weak var hostViewController: UIViewController?
 
-    private let cardContainer = UIView()
+    private let cardContainer = SourcesThemedCardView()
     private let mainStack = UIStackView()
 
     private let noticeBannerView = UIView()
@@ -2189,6 +2342,13 @@ private final class GuideDownloadActionCardView: UIView {
     private let noticeTextLabel = UILabel()
 
     private let downloadButton = ProminentGradientDownloadButton()
+
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        if traitCollection.hasDifferentColorAppearance(comparedTo: previousTraitCollection) {
+            noticeBannerView.layer.borderColor = SourcesCSSTheme.blue.resolvedColor(with: traitCollection).withAlphaComponent(0.35).cgColor
+        }
+    }
 
     private var isDownloading = false
 
@@ -2500,7 +2660,7 @@ private final class GuideArticleDetailViewController: UIViewController {
 
     #if !os(tvOS)
     override var preferredStatusBarStyle: UIStatusBarStyle {
-        return .darkContent
+        return .default
     }
     #endif
 
@@ -2536,7 +2696,6 @@ private final class GuideArticleDetailViewController: UIViewController {
             OverviewVideoPosterCacheManager.shared.prefetchVideoPosters(for: directVideoURLs)
         }
 
-        overrideUserInterfaceStyle = .light
         title = nil
         navigationItem.title = nil
         navigationController?.setNavigationBarHidden(true, animated: false)
@@ -2641,7 +2800,7 @@ private final class GuideArticleDetailViewController: UIViewController {
         badgePill.translatesAutoresizingMaskIntoConstraints = false
         badgePill.text = "  ✦ CHỦ ĐỀ #\(article.orderNumber)  "
         badgePill.font = UIFont.systemFont(ofSize: 11.5, weight: .heavy)
-        badgePill.textColor = SourcesCSSTheme.blue
+        badgePill.textColor = SourcesCSSTheme.heroBlue
         badgePill.backgroundColor = SourcesCSSTheme.white
         badgePill.layer.cornerRadius = 10
         badgePill.layer.masksToBounds = true
@@ -2809,9 +2968,8 @@ private final class GuideArticleDetailViewController: UIViewController {
     }
 
     private func makeTextCardView(for rawText: String) -> UIView {
-        let card = UIView()
+        let card = SourcesThemedCardView()
         card.translatesAutoresizingMaskIntoConstraints = false
-        SourcesCSSTheme.applyCardStyle(to: card, cornerRadius: SourcesCSSTheme.cornerRadius)
 
         let innerStack = UIStackView()
         innerStack.translatesAutoresizingMaskIntoConstraints = false
@@ -2848,15 +3006,8 @@ private final class GuideArticleDetailViewController: UIViewController {
     }
 
     private func makeBulletRow(stepText: String) -> UIView {
-        let row = UIView()
+        let row = SourcesThemedInnerRowView()
         row.translatesAutoresizingMaskIntoConstraints = false
-        row.backgroundColor = SourcesCSSTheme.light
-        row.layer.cornerRadius = SourcesCSSTheme.innerCornerRadius
-        if #available(iOS 13.0, tvOS 13.0, *) {
-            row.layer.cornerCurve = .continuous
-        }
-        row.layer.borderWidth = 1.0
-        row.layer.borderColor = SourcesCSSTheme.innerBorder.cgColor
 
         let bulletDot = UILabel()
         bulletDot.translatesAutoresizingMaskIntoConstraints = false
@@ -2929,15 +3080,15 @@ private final class GuideArticleDetailViewController: UIViewController {
         btn.titleLabel?.font = UIFont.systemFont(ofSize: 14, weight: .bold)
         btn.tintColor = SourcesCSSTheme.blue
         btn.setTitleColor(SourcesCSSTheme.blue, for: .normal)
-        btn.backgroundColor = SourcesCSSTheme.white.withAlphaComponent(0.95)
+        btn.backgroundColor = SourcesCSSTheme.cardBackground.withAlphaComponent(0.95)
 
         btn.layer.cornerRadius = 17
         btn.layer.borderWidth = 1.0
-        btn.layer.borderColor = SourcesCSSTheme.border.cgColor
+        btn.layer.borderColor = SourcesCSSTheme.border.resolvedColor(with: traitCollection).cgColor
         btn.layer.shadowColor = UIColor.black.cgColor
         btn.layer.shadowOffset = CGSize(width: 0, height: 2)
         btn.layer.shadowRadius = 6
-        btn.layer.shadowOpacity = 0.14
+        btn.layer.shadowOpacity = 0.16
 
         btn.addTarget(self, action: #selector(handleBackButtonTap), for: .touchUpInside)
         view.addSubview(btn)
@@ -2950,6 +3101,14 @@ private final class GuideArticleDetailViewController: UIViewController {
         ])
 
         self.floatingBackButton = btn
+    }
+
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        if traitCollection.hasDifferentColorAppearance(comparedTo: previousTraitCollection) {
+            floatingBackButton?.layer.borderColor = SourcesCSSTheme.border.resolvedColor(with: traitCollection).cgColor
+            heroCard.layer.shadowColor = SourcesCSSTheme.blue.resolvedColor(with: traitCollection).cgColor
+        }
     }
 
     @objc private func handleBackButtonTap() {
@@ -2979,7 +3138,7 @@ final class SourcesViewController: UICollectionViewController {
     private let refreshControl = UIRefreshControl()
     #endif
 
-    private let stateCardView = UIView()
+    private let stateCardView = SourcesThemedCardView()
     private let stateActivityIndicator = UIActivityIndicatorView(style: .large)
     private let stateTitleLabel = UILabel()
     private let stateSubtitleLabel = UILabel()
@@ -2987,7 +3146,7 @@ final class SourcesViewController: UICollectionViewController {
 
     #if !os(tvOS)
     override var preferredStatusBarStyle: UIStatusBarStyle {
-        return .darkContent
+        return .default
     }
     #endif
 
@@ -2998,8 +3157,6 @@ final class SourcesViewController: UICollectionViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
         _ = OverviewWebKitWarmupPool.shared
-
-        overrideUserInterfaceStyle = .light
 
         self.title = nil
         self.navigationItem.title = nil
@@ -3118,7 +3275,7 @@ private extension SourcesViewController {
         infoLabel.translatesAutoresizingMaskIntoConstraints = false
         infoLabel.text = "Dữ liệu hướng dẫn được đồng bộ trực tiếp từ hệ thống máy chủ\nKéo xuống để cập nhật các hướng dẫn mới nhất"
         infoLabel.font = UIFont.systemFont(ofSize: 12.5, weight: .semibold)
-        infoLabel.textColor = SourcesCSSTheme.pureBlack
+        infoLabel.textColor = SourcesCSSTheme.subText
         infoLabel.numberOfLines = 2
         infoLabel.textAlignment = .center
 

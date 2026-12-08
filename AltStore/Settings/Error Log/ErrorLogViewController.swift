@@ -11,19 +11,93 @@ import SwiftUI
 
 private struct ErrorLogCSSTheme {
     static let white = UIColor.white
-    static let pureBlack = UIColor.black
-    static let light = UIColor(red: 245/255, green: 248/255, blue: 255/255, alpha: 1.0)
-    static let border = UIColor(red: 220/255, green: 226/255, blue: 236/255, alpha: 1.0)
-    static let innerBorder = UIColor(red: 222/255, green: 229/255, blue: 240/255, alpha: 1.0)
-    static let blue = UIColor(red: 0/255, green: 123/255, blue: 255/255, alpha: 1.0)
-    static let purple = UIColor(red: 111/255, green: 66/255, blue: 193/255, alpha: 1.0)
-    static let green = UIColor(red: 40/255, green: 167/255, blue: 69/255, alpha: 1.0)
-    static let magenta = UIColor(red: 255/255, green: 0/255, blue: 255/255, alpha: 1.0)
-    static let danger = UIColor(red: 220/255, green: 53/255, blue: 69/255, alpha: 1.0)
-    static let dark = UIColor.black
+    static let cardBackground = UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor(red: 26/255, green: 30/255, blue: 44/255, alpha: 1.0)
+            : UIColor.white
+    }
+    static let floatingPillBg = UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor(red: 28/255, green: 33/255, blue: 48/255, alpha: 0.94)
+            : UIColor.white.withAlphaComponent(0.95)
+    }
+    static let fallbackBg = UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor(red: 13/255, green: 15/255, blue: 24/255, alpha: 1.0)
+            : UIColor(red: 235/255, green: 238/255, blue: 255/255, alpha: 1.0)
+    }
+    static let pureBlack = UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor(red: 242/255, green: 245/255, blue: 252/255, alpha: 1.0)
+            : UIColor.black
+    }
+    static let subText = UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor(red: 160/255, green: 172/255, blue: 196/255, alpha: 1.0)
+            : UIColor(red: 95/255, green: 106/255, blue: 125/255, alpha: 1.0)
+    }
+    static let light = UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor(red: 34/255, green: 40/255, blue: 58/255, alpha: 1.0)
+            : UIColor(red: 245/255, green: 248/255, blue: 255/255, alpha: 1.0)
+    }
+    static let border = UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor(red: 52/255, green: 60/255, blue: 84/255, alpha: 1.0)
+            : UIColor(red: 220/255, green: 226/255, blue: 236/255, alpha: 1.0)
+    }
+    static let innerBorder = UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor(red: 58/255, green: 67/255, blue: 94/255, alpha: 1.0)
+            : UIColor(red: 222/255, green: 229/255, blue: 240/255, alpha: 1.0)
+    }
+    static let blue = UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor(red: 56/255, green: 152/255, blue: 255/255, alpha: 1.0)
+            : UIColor(red: 0/255, green: 123/255, blue: 255/255, alpha: 1.0)
+    }
+    static let purple = UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor(red: 152/255, green: 112/255, blue: 240/255, alpha: 1.0)
+            : UIColor(red: 111/255, green: 66/255, blue: 193/255, alpha: 1.0)
+    }
+    static let green = UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor(red: 50/255, green: 205/255, blue: 90/255, alpha: 1.0)
+            : UIColor(red: 40/255, green: 167/255, blue: 69/255, alpha: 1.0)
+    }
+    static let magenta = UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor(red: 255/255, green: 105/255, blue: 225/255, alpha: 1.0)
+            : UIColor(red: 220/255, green: 53/255, blue: 145/255, alpha: 1.0)
+    }
+    static let danger = UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor(red: 255/255, green: 85/255, blue: 102/255, alpha: 1.0)
+            : UIColor(red: 220/255, green: 53/255, blue: 69/255, alpha: 1.0)
+    }
+    static let dark = pureBlack
 
-    static let bgGradientStart = UIColor(red: 243/255, green: 224/255, blue: 255/255, alpha: 1.0).cgColor
-    static let bgGradientEnd = UIColor(red: 224/255, green: 247/255, blue: 255/255, alpha: 1.0).cgColor
+    static let bgGradientStartColor = UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor(red: 13/255, green: 15/255, blue: 24/255, alpha: 1.0)
+            : UIColor(red: 243/255, green: 224/255, blue: 255/255, alpha: 1.0)
+    }
+    static let bgGradientEndColor = UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor(red: 19/255, green: 24/255, blue: 38/255, alpha: 1.0)
+            : UIColor(red: 224/255, green: 247/255, blue: 255/255, alpha: 1.0)
+    }
+
+    static let cardShadowColor = UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor.black
+            : UIColor(red: 0/255, green: 123/255, blue: 255/255, alpha: 1.0)
+    }
+
+    static func cardShadowOpacity(for trait: UITraitCollection) -> Float {
+        return trait.userInterfaceStyle == .dark ? 0.32 : 0.09
+    }
 
     static let heroStart = UIColor(red: 0/255, green: 123/255, blue: 255/255, alpha: 0.95).cgColor
     static let heroEnd = UIColor(red: 111/255, green: 66/255, blue: 193/255, alpha: 0.92).cgColor
@@ -52,9 +126,24 @@ private final class ErrorLogGradientBackgroundView: UIView {
     private func setupGradient() {
         self.isUserInteractionEnabled = false
         guard let gradientLayer = self.layer as? CAGradientLayer else { return }
-        gradientLayer.colors = [ErrorLogCSSTheme.bgGradientStart, ErrorLogCSSTheme.bgGradientEnd]
         gradientLayer.startPoint = CGPoint(x: 0.0, y: 0.0)
         gradientLayer.endPoint = CGPoint(x: 1.0, y: 1.0)
+        updateGradientColors()
+    }
+
+    func updateGradientColors() {
+        guard let gradientLayer = self.layer as? CAGradientLayer else { return }
+        gradientLayer.colors = [
+            ErrorLogCSSTheme.bgGradientStartColor.resolvedColor(with: traitCollection).cgColor,
+            ErrorLogCSSTheme.bgGradientEndColor.resolvedColor(with: traitCollection).cgColor
+        ]
+    }
+
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        if traitCollection.hasDifferentColorAppearance(comparedTo: previousTraitCollection) {
+            updateGradientColors()
+        }
     }
 }
 
@@ -75,11 +164,26 @@ private final class ErrorLogAccentUnderlineView: UIView {
 
     private func setupGradient() {
         guard let gradientLayer = self.layer as? CAGradientLayer else { return }
-        gradientLayer.colors = [ErrorLogCSSTheme.blue.cgColor, ErrorLogCSSTheme.purple.cgColor]
         gradientLayer.startPoint = CGPoint(x: 0.0, y: 0.5)
         gradientLayer.endPoint = CGPoint(x: 1.0, y: 0.5)
         layer.cornerRadius = 1.75
         clipsToBounds = true
+        updateColors()
+    }
+
+    private func updateColors() {
+        guard let gradientLayer = self.layer as? CAGradientLayer else { return }
+        gradientLayer.colors = [
+            ErrorLogCSSTheme.blue.resolvedColor(with: traitCollection).cgColor,
+            ErrorLogCSSTheme.purple.resolvedColor(with: traitCollection).cgColor
+        ]
+    }
+
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        if traitCollection.hasDifferentColorAppearance(comparedTo: previousTraitCollection) {
+            updateColors()
+        }
     }
 }
 
@@ -114,17 +218,13 @@ final class ErrorLogViewController: UITableViewController
 
     #if !os(tvOS)
     override var preferredStatusBarStyle: UIStatusBarStyle {
-        return .darkContent
+        return .default
     }
     #endif
 
     override func viewDidLoad()
     {
         super.viewDidLoad()
-        
-        self.overrideUserInterfaceStyle = .light
-        self.view.overrideUserInterfaceStyle = .light
-        self.tableView.overrideUserInterfaceStyle = .light
         
         self.title = nil
         self.navigationItem.title = nil
@@ -188,6 +288,21 @@ final class ErrorLogViewController: UITableViewController
         self.updateFloatingClearAllButtonState()
     }
 
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        guard self.traitCollection.hasDifferentColorAppearance(comparedTo: previousTraitCollection) else { return }
+        self.enforceBrightGradientBackground()
+        if let placeholder = self.dataSource.placeholderView {
+            self.styleBrightPlaceholderView(placeholder)
+        }
+        if let btn = self.floatingClearAllButton {
+            btn.layer.borderColor = ErrorLogCSSTheme.border.resolvedColor(with: self.traitCollection).cgColor
+            btn.layer.shadowColor = ErrorLogCSSTheme.cardShadowColor.resolvedColor(with: self.traitCollection).cgColor
+            btn.layer.shadowOpacity = ErrorLogCSSTheme.cardShadowOpacity(for: self.traitCollection)
+        }
+        self.tableView.reloadData()
+    }
+
     override func prepare(for segue: UIStoryboardSegue, sender: Any?)
     {
         guard let loggedError = sender as? LoggedError, segue.identifier == "showErrorDetails" else { return }
@@ -213,17 +328,16 @@ private extension ErrorLogViewController
     }
 
     func enforceBrightGradientBackground() {
-        let fallbackBrightColor = UIColor(red: 235/255, green: 238/255, blue: 255/255, alpha: 1.0)
-        self.view.backgroundColor = fallbackBrightColor
-        self.tableView.backgroundColor = fallbackBrightColor
+        self.view.backgroundColor = ErrorLogCSSTheme.fallbackBg
+        self.tableView.backgroundColor = ErrorLogCSSTheme.fallbackBg
         
         if let placeholder = self.tableView.backgroundView, !(placeholder is ErrorLogGradientBackgroundView) {
-            placeholder.overrideUserInterfaceStyle = .light
             placeholder.backgroundColor = .clear
             
             let bgTag = 991122
-            if let existingGradient = placeholder.viewWithTag(bgTag) {
+            if let existingGradient = placeholder.viewWithTag(bgTag) as? ErrorLogGradientBackgroundView {
                 existingGradient.frame = placeholder.bounds
+                existingGradient.updateGradientColors()
                 placeholder.sendSubviewToBack(existingGradient)
             } else {
                 let gradientBg = ErrorLogGradientBackgroundView(frame: placeholder.bounds)
@@ -231,6 +345,8 @@ private extension ErrorLogViewController
                 gradientBg.autoresizingMask = [.flexibleWidth, .flexibleHeight]
                 placeholder.insertSubview(gradientBg, at: 0)
             }
+        } else if let gradientView = self.tableView.backgroundView as? ErrorLogGradientBackgroundView {
+            gradientView.updateGradientColors()
         } else if self.tableView.backgroundView == nil {
             let bgView = ErrorLogGradientBackgroundView(frame: UIScreen.main.bounds)
             bgView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
@@ -239,11 +355,12 @@ private extension ErrorLogViewController
     }
 
     func styleBrightPlaceholderView(_ placeholderView: PlaceholderView) {
-        placeholderView.overrideUserInterfaceStyle = .light
         placeholderView.backgroundColor = .clear
         
         let bgTag = 991122
-        if placeholderView.viewWithTag(bgTag) == nil {
+        if let existingBg = placeholderView.viewWithTag(bgTag) as? ErrorLogGradientBackgroundView {
+            existingBg.updateGradientColors()
+        } else if placeholderView.viewWithTag(bgTag) == nil {
             let gradientBg = ErrorLogGradientBackgroundView(frame: UIScreen.main.bounds)
             gradientBg.tag = bgTag
             gradientBg.autoresizingMask = [.flexibleWidth, .flexibleHeight]
@@ -259,36 +376,40 @@ private extension ErrorLogViewController
         }
         
         placeholderView.detailTextLabel.text = "Nhật ký hiện đang trống.\nMọi sự cố phát sinh khi cài đặt IPA hoặc làm mới (Refresh) ứng dụng sẽ được ghi lại tại đây."
-        placeholderView.detailTextLabel.textColor = ErrorLogCSSTheme.pureBlack
+        placeholderView.detailTextLabel.textColor = ErrorLogCSSTheme.subText
         placeholderView.detailTextLabel.font = UIFont.systemFont(ofSize: 14, weight: .semibold)
         
         if let stackView = placeholderView.textLabel.superview {
             let cardTag = 991133
-            if placeholderView.viewWithTag(cardTag) == nil {
-                let cardBg = UIView()
-                cardBg.tag = cardTag
-                cardBg.translatesAutoresizingMaskIntoConstraints = false
-                cardBg.backgroundColor = ErrorLogCSSTheme.white
-                cardBg.layer.cornerRadius = ErrorLogCSSTheme.cornerRadius
+            let cardBg: UIView
+            if let existingCard = placeholderView.viewWithTag(cardTag) {
+                cardBg = existingCard
+            } else {
+                let newCard = UIView()
+                newCard.tag = cardTag
+                newCard.translatesAutoresizingMaskIntoConstraints = false
+                newCard.layer.cornerRadius = ErrorLogCSSTheme.cornerRadius
                 if #available(iOS 13.0, *) {
-                    cardBg.layer.cornerCurve = .continuous
+                    newCard.layer.cornerCurve = .continuous
                 }
-                cardBg.layer.borderWidth = 1.1
-                cardBg.layer.borderColor = ErrorLogCSSTheme.border.cgColor
-                cardBg.layer.shadowColor = ErrorLogCSSTheme.blue.cgColor
-                cardBg.layer.shadowOffset = CGSize(width: 0, height: 6)
-                cardBg.layer.shadowRadius = 14
-                cardBg.layer.shadowOpacity = 0.09
-                cardBg.isUserInteractionEnabled = false
+                newCard.layer.borderWidth = 1.1
+                newCard.layer.shadowOffset = CGSize(width: 0, height: 6)
+                newCard.layer.shadowRadius = 14
+                newCard.isUserInteractionEnabled = false
                 
-                placeholderView.insertSubview(cardBg, belowSubview: stackView)
+                placeholderView.insertSubview(newCard, belowSubview: stackView)
                 NSLayoutConstraint.activate([
-                    cardBg.leadingAnchor.constraint(equalTo: stackView.leadingAnchor, constant: -20),
-                    cardBg.trailingAnchor.constraint(equalTo: stackView.trailingAnchor, constant: 20),
-                    cardBg.topAnchor.constraint(equalTo: stackView.topAnchor, constant: -24),
-                    cardBg.bottomAnchor.constraint(equalTo: stackView.bottomAnchor, constant: 24)
+                    newCard.leadingAnchor.constraint(equalTo: stackView.leadingAnchor, constant: -20),
+                    newCard.trailingAnchor.constraint(equalTo: stackView.trailingAnchor, constant: 20),
+                    newCard.topAnchor.constraint(equalTo: stackView.topAnchor, constant: -24),
+                    newCard.bottomAnchor.constraint(equalTo: stackView.bottomAnchor, constant: 24)
                 ])
+                cardBg = newCard
             }
+            cardBg.backgroundColor = ErrorLogCSSTheme.cardBackground
+            cardBg.layer.borderColor = ErrorLogCSSTheme.border.resolvedColor(with: self.traitCollection).cgColor
+            cardBg.layer.shadowColor = ErrorLogCSSTheme.cardShadowColor.resolvedColor(with: self.traitCollection).cgColor
+            cardBg.layer.shadowOpacity = ErrorLogCSSTheme.cardShadowOpacity(for: self.traitCollection)
         }
     }
 
@@ -430,15 +551,15 @@ private extension ErrorLogViewController
             let config = UIImage.SymbolConfiguration(pointSize: 14, weight: .bold)
             btn.setImage(UIImage(systemName: "trash.fill", withConfiguration: config), for: .normal)
             btn.tintColor = ErrorLogCSSTheme.danger
-            btn.backgroundColor = ErrorLogCSSTheme.white.withAlphaComponent(0.95)
+            btn.backgroundColor = ErrorLogCSSTheme.floatingPillBg
             
             btn.layer.cornerRadius = 17
             btn.layer.borderWidth = 1.0
-            btn.layer.borderColor = ErrorLogCSSTheme.border.cgColor
-            btn.layer.shadowColor = UIColor.black.cgColor
+            btn.layer.borderColor = ErrorLogCSSTheme.border.resolvedColor(with: self.traitCollection).cgColor
+            btn.layer.shadowColor = ErrorLogCSSTheme.cardShadowColor.resolvedColor(with: self.traitCollection).cgColor
             btn.layer.shadowOffset = CGSize(width: 0, height: 2)
             btn.layer.shadowRadius = 6
-            btn.layer.shadowOpacity = 0.14
+            btn.layer.shadowOpacity = ErrorLogCSSTheme.cardShadowOpacity(for: self.traitCollection)
             
             btn.addTarget(self, action: #selector(handleFloatingClearAllTapped(_:)), for: .touchUpInside)
             nav.view.addSubview(btn)
@@ -454,6 +575,10 @@ private extension ErrorLogViewController
         }
         
         if let btn = self.floatingClearAllButton {
+            btn.backgroundColor = ErrorLogCSSTheme.floatingPillBg
+            btn.layer.borderColor = ErrorLogCSSTheme.border.resolvedColor(with: self.traitCollection).cgColor
+            btn.layer.shadowColor = ErrorLogCSSTheme.cardShadowColor.resolvedColor(with: self.traitCollection).cgColor
+            btn.layer.shadowOpacity = ErrorLogCSSTheme.cardShadowOpacity(for: self.traitCollection)
             nav.view.bringSubviewToFront(btn)
         }
     }
@@ -661,7 +786,7 @@ private extension ErrorLogViewController
             NSLayoutConstraint.activate([lead, trail, fallbackLead, fallbackTrail, top, bottom])
         }
         
-        cardView.backgroundColor = ErrorLogCSSTheme.white
+        cardView.backgroundColor = ErrorLogCSSTheme.cardBackground
         if #available(iOS 13.0, *) {
             cardView.layer.cornerCurve = .continuous
         }
@@ -678,13 +803,13 @@ private extension ErrorLogViewController
         cardView.layer.cornerRadius = corners.isEmpty ? 0 : ErrorLogCSSTheme.cornerRadius
         cardView.layer.maskedCorners = corners
         cardView.layer.borderWidth = totalRows == 1 ? 1.1 : 0.6
-        cardView.layer.borderColor = ErrorLogCSSTheme.border.cgColor
+        cardView.layer.borderColor = ErrorLogCSSTheme.border.resolvedColor(with: self.traitCollection).cgColor
         
         cell.layer.masksToBounds = false
-        cell.layer.shadowColor = ErrorLogCSSTheme.blue.cgColor
+        cell.layer.shadowColor = ErrorLogCSSTheme.cardShadowColor.resolvedColor(with: self.traitCollection).cgColor
         cell.layer.shadowOffset = CGSize(width: 0, height: 6)
         cell.layer.shadowRadius = 14
-        cell.layer.shadowOpacity = 0.08
+        cell.layer.shadowOpacity = ErrorLogCSSTheme.cardShadowOpacity(for: self.traitCollection)
         
         let sepTag = 8888
         cell.contentView.viewWithTag(sepTag)?.removeFromSuperview()
@@ -714,9 +839,10 @@ private extension ErrorLogViewController
         cell.errorCodeLabel.layer.cornerRadius = 7
         cell.errorCodeLabel.layer.masksToBounds = true
         
+        cell.errorDescriptionTextView.backgroundColor = .clear
         cell.errorDescriptionTextView.textContainer.lineFragmentPadding = 0
         cell.errorDescriptionTextView.textContainerInset = UIEdgeInsets(top: 4, left: 2, bottom: 4, right: 2)
-        cell.errorDescriptionTextView.textColor = ErrorLogCSSTheme.pureBlack
+        cell.errorDescriptionTextView.textColor = ErrorLogCSSTheme.subText
         cell.errorDescriptionTextView.font = UIFont.systemFont(ofSize: 13.8, weight: .medium)
         cell.errorDescriptionTextView.moreButton.setTitle("Xem thêm", for: .normal)
         cell.errorDescriptionTextView.moreButton.setTitleColor(ErrorLogCSSTheme.blue, for: .normal)
@@ -727,7 +853,7 @@ private extension ErrorLogViewController
             cell.appIconImageView.layer.cornerCurve = .continuous
         }
         cell.appIconImageView.layer.masksToBounds = true
-        cell.appIconImageView.layer.borderColor = ErrorLogCSSTheme.border.cgColor
+        cell.appIconImageView.layer.borderColor = ErrorLogCSSTheme.border.resolvedColor(with: self.traitCollection).cgColor
         cell.appIconImageView.layer.borderWidth = 1.0
         cell.appIconImageView.backgroundColor = ErrorLogCSSTheme.light
     }

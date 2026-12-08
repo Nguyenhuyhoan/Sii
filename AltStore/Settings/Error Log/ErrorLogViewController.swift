@@ -292,7 +292,7 @@ final class ErrorLogViewController: UITableViewController
         super.traitCollectionDidChange(previousTraitCollection)
         guard self.traitCollection.hasDifferentColorAppearance(comparedTo: previousTraitCollection) else { return }
         self.enforceBrightGradientBackground()
-        if let placeholder = self.dataSource.placeholderView {
+        if let placeholder = self.dataSource.placeholderView as? PlaceholderView {
             self.styleBrightPlaceholderView(placeholder)
         }
         if let btn = self.floatingClearAllButton {

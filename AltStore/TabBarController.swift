@@ -164,22 +164,107 @@ private final class MainActorBox<Value> {
 
 private struct DiagnosticCSSTheme {
     static let white = UIColor.white
-    static let pureBlack = UIColor.black
-    static let light = UIColor(red: 245/255, green: 248/255, blue: 255/255, alpha: 1.0)
-    static let border = UIColor(red: 220/255, green: 226/255, blue: 236/255, alpha: 1.0)
-    static let innerBorder = UIColor(red: 222/255, green: 229/255, blue: 240/255, alpha: 1.0)
-    static let blue = UIColor(red: 0/255, green: 123/255, blue: 255/255, alpha: 1.0)
-    static let bluePressed = UIColor(red: 0/255, green: 98/255, blue: 214/255, alpha: 1.0)
-    static let purple = UIColor(red: 111/255, green: 66/255, blue: 193/255, alpha: 1.0)
-    static let indigo = UIColor(red: 88/255, green: 86/255, blue: 214/255, alpha: 1.0)
-    static let teal = UIColor(red: 23/255, green: 162/255, blue: 184/255, alpha: 1.0)
-    static let orange = UIColor(red: 253/255, green: 126/255, blue: 20/255, alpha: 1.0)
-    static let green = UIColor(red: 40/255, green: 167/255, blue: 69/255, alpha: 1.0)
-    static let red = UIColor(red: 220/255, green: 53/255, blue: 69/255, alpha: 1.0)
-    static let magenta = UIColor(red: 232/255, green: 30/255, blue: 99/255, alpha: 1.0)
+    static let cardBackground = UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor(red: 26/255, green: 30/255, blue: 44/255, alpha: 1.0)
+            : UIColor.white
+    }
+    static let pureBlack = UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor(red: 242/255, green: 245/255, blue: 252/255, alpha: 1.0)
+            : UIColor.black
+    }
+    static let subText = UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor(red: 165/255, green: 176/255, blue: 200/255, alpha: 1.0)
+            : UIColor(red: 85/255, green: 96/255, blue: 115/255, alpha: 1.0)
+    }
+    static let light = UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor(red: 34/255, green: 40/255, blue: 58/255, alpha: 1.0)
+            : UIColor(red: 245/255, green: 248/255, blue: 255/255, alpha: 1.0)
+    }
+    static let border = UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor(red: 52/255, green: 60/255, blue: 84/255, alpha: 1.0)
+            : UIColor(red: 220/255, green: 226/255, blue: 236/255, alpha: 1.0)
+    }
+    static let innerBorder = UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor(red: 58/255, green: 67/255, blue: 94/255, alpha: 1.0)
+            : UIColor(red: 222/255, green: 229/255, blue: 240/255, alpha: 1.0)
+    }
+    static let popupBorder = UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor(red: 66/255, green: 76/255, blue: 108/255, alpha: 1.0)
+            : UIColor.white.withAlphaComponent(0.88)
+    }
+    static let cardShadow = UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor.black.withAlphaComponent(0.35)
+            : UIColor(red: 0/255, green: 123/255, blue: 255/255, alpha: 0.09)
+    }
+    static let dimBackdrop = UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor.black.withAlphaComponent(0.65)
+            : UIColor.black.withAlphaComponent(0.48)
+    }
+    static let blue = UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor(red: 56/255, green: 152/255, blue: 255/255, alpha: 1.0)
+            : UIColor(red: 0/255, green: 123/255, blue: 255/255, alpha: 1.0)
+    }
+    static let bluePressed = UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor(red: 36/255, green: 128/255, blue: 235/255, alpha: 1.0)
+            : UIColor(red: 0/255, green: 98/255, blue: 214/255, alpha: 1.0)
+    }
+    static let purple = UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor(red: 162/255, green: 122/255, blue: 248/255, alpha: 1.0)
+            : UIColor(red: 111/255, green: 66/255, blue: 193/255, alpha: 1.0)
+    }
+    static let indigo = UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor(red: 130/255, green: 128/255, blue: 255/255, alpha: 1.0)
+            : UIColor(red: 88/255, green: 86/255, blue: 214/255, alpha: 1.0)
+    }
+    static let teal = UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor(red: 48/255, green: 209/255, blue: 232/255, alpha: 1.0)
+            : UIColor(red: 23/255, green: 162/255, blue: 184/255, alpha: 1.0)
+    }
+    static let orange = UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor(red: 255/255, green: 159/255, blue: 45/255, alpha: 1.0)
+            : UIColor(red: 253/255, green: 126/255, blue: 20/255, alpha: 1.0)
+    }
+    static let green = UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor(red: 50/255, green: 205/255, blue: 90/255, alpha: 1.0)
+            : UIColor(red: 40/255, green: 167/255, blue: 69/255, alpha: 1.0)
+    }
+    static let red = UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor(red: 255/255, green: 85/255, blue: 102/255, alpha: 1.0)
+            : UIColor(red: 220/255, green: 53/255, blue: 69/255, alpha: 1.0)
+    }
+    static let magenta = UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor(red: 255/255, green: 105/255, blue: 225/255, alpha: 1.0)
+            : UIColor(red: 232/255, green: 30/255, blue: 99/255, alpha: 1.0)
+    }
 
-    static let bgGradientStart = UIColor(red: 243/255, green: 224/255, blue: 255/255, alpha: 1.0).cgColor
-    static let bgGradientEnd = UIColor(red: 224/255, green: 247/255, blue: 255/255, alpha: 1.0).cgColor
+    static let bgGradientStartColor = UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor(red: 13/255, green: 15/255, blue: 24/255, alpha: 1.0)
+            : UIColor(red: 243/255, green: 224/255, blue: 255/255, alpha: 1.0)
+    }
+    static let bgGradientEndColor = UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor(red: 19/255, green: 24/255, blue: 38/255, alpha: 1.0)
+            : UIColor(red: 224/255, green: 247/255, blue: 255/255, alpha: 1.0)
+    }
 
     static let heroStart = UIColor(red: 0/255, green: 123/255, blue: 255/255, alpha: 0.96).cgColor
     static let heroEnd = UIColor(red: 111/255, green: 66/255, blue: 193/255, alpha: 0.94).cgColor
@@ -202,11 +287,26 @@ private final class DiagnosticGradientBackgroundView: UIView {
         setupGradient()
     }
 
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        if previousTraitCollection?.hasDifferentColorAppearance(comparedTo: traitCollection) == true {
+            updateGradientColors()
+        }
+    }
+
     private func setupGradient() {
         guard let gradientLayer = self.layer as? CAGradientLayer else { return }
-        gradientLayer.colors = [DiagnosticCSSTheme.bgGradientStart, DiagnosticCSSTheme.bgGradientEnd]
         gradientLayer.startPoint = CGPoint(x: 0.0, y: 0.0)
         gradientLayer.endPoint = CGPoint(x: 1.0, y: 1.0)
+        updateGradientColors()
+    }
+
+    private func updateGradientColors() {
+        guard let gradientLayer = self.layer as? CAGradientLayer else { return }
+        gradientLayer.colors = [
+            DiagnosticCSSTheme.bgGradientStartColor.resolvedColor(with: traitCollection).cgColor,
+            DiagnosticCSSTheme.bgGradientEndColor.resolvedColor(with: traitCollection).cgColor
+        ]
     }
 }
 
@@ -401,9 +501,8 @@ final class TabBarController: UITabBarController, UITabBarControllerDelegate
         super.viewDidLoad()
         debugLog("[TabBarController] viewDidLoad()")
 
-        self.overrideUserInterfaceStyle = .light
-        self.tabBar.overrideUserInterfaceStyle = .light
         self.delegate = self
+        self.configureAdaptiveTabBarAppearance()
 
         if let viewControllers = self.viewControllers {
             for vc in viewControllers {
@@ -422,6 +521,42 @@ final class TabBarController: UITabBarController, UITabBarControllerDelegate
         self.selectedIndex = Tab.myApps.rawValue
     }
 
+    private func configureAdaptiveTabBarAppearance()
+    {
+        let appearance = UITabBarAppearance()
+        appearance.configureWithDefaultBackground()
+        appearance.backgroundColor = DiagnosticCSSTheme.cardBackground.withAlphaComponent(0.95)
+        appearance.shadowColor = DiagnosticCSSTheme.border
+
+        let normalAttrs: [NSAttributedString.Key: Any] = [
+            .foregroundColor: DiagnosticCSSTheme.subText,
+            .font: UIFont.systemFont(ofSize: 10.5, weight: .semibold)
+        ]
+        let selectedAttrs: [NSAttributedString.Key: Any] = [
+            .foregroundColor: DiagnosticCSSTheme.blue,
+            .font: UIFont.systemFont(ofSize: 10.5, weight: .bold)
+        ]
+
+        let itemAppearances = [
+            appearance.stackedLayoutAppearance,
+            appearance.inlineLayoutAppearance,
+            appearance.compactInlineLayoutAppearance
+        ]
+        for itemApp in itemAppearances {
+            itemApp.normal.iconColor = DiagnosticCSSTheme.subText
+            itemApp.normal.titleTextAttributes = normalAttrs
+            itemApp.selected.iconColor = DiagnosticCSSTheme.blue
+            itemApp.selected.titleTextAttributes = selectedAttrs
+        }
+
+        self.tabBar.tintColor = DiagnosticCSSTheme.blue
+        self.tabBar.unselectedItemTintColor = DiagnosticCSSTheme.subText
+        self.tabBar.standardAppearance = appearance
+        if #available(iOS 15.0, *) {
+            self.tabBar.scrollEdgeAppearance = appearance
+        }
+    }
+
     override func viewWillAppear(_ animated: Bool)
     {
         super.viewWillAppear(animated)
@@ -433,7 +568,6 @@ final class TabBarController: UITabBarController, UITabBarControllerDelegate
         super.viewDidAppear(animated)
         debugLog("[TabBarController] viewDidAppear() — TabBarController is now visible")
 
-        self.view.window?.overrideUserInterfaceStyle = .light
         self.applyVietnameseTabBarItems()
 
         _viewDidAppear = true
@@ -1967,6 +2101,7 @@ private final class SystemDiagnosticStartupPopupViewController: UIViewController
     private let cardView = UIView()
     private let headerSubLabel = UILabel()
     private let bodyStack = UIStackView()
+    private let closeBtn = UIButton(type: .system)
     private let primaryActionBtn = UIButton(type: .system)
 
     // Các thành phần UI giữ cố định (Persistent Subviews) để cập nhật mượt không gây giật layout
@@ -2009,9 +2144,18 @@ private final class SystemDiagnosticStartupPopupViewController: UIViewController
     override func viewDidLoad()
     {
         super.viewDidLoad()
-        overrideUserInterfaceStyle = .light
         setupPopupUI()
         setupPersistentBodyViews()
+        renderCurrentSummaryState(animatedLayout: false)
+    }
+
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?)
+    {
+        super.traitCollectionDidChange(previousTraitCollection)
+        guard previousTraitCollection?.hasDifferentColorAppearance(comparedTo: traitCollection) == true else { return }
+        cardView.layer.borderColor = DiagnosticCSSTheme.popupBorder.resolvedColor(with: traitCollection).cgColor
+        closeBtn.layer.borderColor = DiagnosticCSSTheme.border.resolvedColor(with: traitCollection).cgColor
+        failedBannerBox.layer.borderColor = DiagnosticCSSTheme.red.withAlphaComponent(0.35).resolvedColor(with: traitCollection).cgColor
         renderCurrentSummaryState(animatedLayout: false)
     }
 
@@ -2027,15 +2171,15 @@ private final class SystemDiagnosticStartupPopupViewController: UIViewController
     private func setupPopupUI()
     {
         dimView.translatesAutoresizingMaskIntoConstraints = false
-        dimView.backgroundColor = UIColor.black.withAlphaComponent(0.48)
+        dimView.backgroundColor = DiagnosticCSSTheme.dimBackdrop
         view.addSubview(dimView)
 
         cardView.translatesAutoresizingMaskIntoConstraints = false
-        cardView.backgroundColor = DiagnosticCSSTheme.white
+        cardView.backgroundColor = DiagnosticCSSTheme.cardBackground
         cardView.layer.cornerRadius = 22
         cardView.layer.masksToBounds = true
         cardView.layer.borderWidth = 1.2
-        cardView.layer.borderColor = UIColor.white.withAlphaComponent(0.88).cgColor
+        cardView.layer.borderColor = DiagnosticCSSTheme.popupBorder.resolvedColor(with: traitCollection).cgColor
         view.addSubview(cardView)
 
         let headerBox = DiagnosticHeroGradientView()
@@ -2104,14 +2248,13 @@ private final class SystemDiagnosticStartupPopupViewController: UIViewController
         footerStack.spacing = 10
         footerStack.distribution = .fillEqually
 
-        let closeBtn = UIButton(type: .system)
         closeBtn.setTitle("Để sau", for: .normal)
         closeBtn.titleLabel?.font = UIFont.systemFont(ofSize: 14.5, weight: .bold)
         closeBtn.setTitleColor(DiagnosticCSSTheme.pureBlack, for: .normal)
         closeBtn.backgroundColor = DiagnosticCSSTheme.light
         closeBtn.layer.cornerRadius = 12
         closeBtn.layer.borderWidth = 1.0
-        closeBtn.layer.borderColor = DiagnosticCSSTheme.border.cgColor
+        closeBtn.layer.borderColor = DiagnosticCSSTheme.border.resolvedColor(with: traitCollection).cgColor
         closeBtn.heightAnchor.constraint(equalToConstant: 44).isActive = true
         closeBtn.addTarget(self, action: #selector(handleDismissTapped), for: .touchUpInside)
 
@@ -2194,10 +2337,10 @@ private final class SystemDiagnosticStartupPopupViewController: UIViewController
     {
         // 1. Khung báo máy chủ hiện tại bị lỗi (gọn 1 câu duy nhất)
         failedBannerBox.translatesAutoresizingMaskIntoConstraints = false
-        failedBannerBox.backgroundColor = DiagnosticCSSTheme.red.withAlphaComponent(0.08)
+        failedBannerBox.backgroundColor = DiagnosticCSSTheme.red.withAlphaComponent(0.10)
         failedBannerBox.layer.cornerRadius = 13
         failedBannerBox.layer.borderWidth = 1.1
-        failedBannerBox.layer.borderColor = DiagnosticCSSTheme.red.withAlphaComponent(0.35).cgColor
+        failedBannerBox.layer.borderColor = DiagnosticCSSTheme.red.withAlphaComponent(0.35).resolvedColor(with: traitCollection).cgColor
 
         failedBannerLabel.translatesAutoresizingMaskIntoConstraints = false
         failedBannerLabel.numberOfLines = 0
@@ -2217,7 +2360,7 @@ private final class SystemDiagnosticStartupPopupViewController: UIViewController
         scanContainerBox.backgroundColor = DiagnosticCSSTheme.light
         scanContainerBox.layer.cornerRadius = 15
         scanContainerBox.layer.borderWidth = 1.1
-        scanContainerBox.layer.borderColor = DiagnosticCSSTheme.blue.withAlphaComponent(0.30).cgColor
+        scanContainerBox.layer.borderColor = DiagnosticCSSTheme.blue.withAlphaComponent(0.30).resolvedColor(with: traitCollection).cgColor
 
         scanInnerStack.translatesAutoresizingMaskIntoConstraints = false
         scanInnerStack.axis = .vertical
@@ -2351,7 +2494,7 @@ private final class SystemDiagnosticStartupPopupViewController: UIViewController
             structuralChanged = setView(scanContainerBox, hidden: false) || structuralChanged
             structuralChanged = setView(specialMessageBox, hidden: true) || structuralChanged
 
-            scanContainerBox.layer.borderColor = DiagnosticCSSTheme.blue.withAlphaComponent(0.30).cgColor
+            scanContainerBox.layer.borderColor = DiagnosticCSSTheme.blue.withAlphaComponent(0.30).resolvedColor(with: traitCollection).cgColor
 
             structuralChanged = setView(liveProgressRow, hidden: false) || structuralChanged
             if !liveSpinner.isAnimating {
@@ -2397,7 +2540,7 @@ private final class SystemDiagnosticStartupPopupViewController: UIViewController
             structuralChanged = setView(scanContainerBox, hidden: false) || structuralChanged
             structuralChanged = setView(specialMessageBox, hidden: true) || structuralChanged
 
-            scanContainerBox.layer.borderColor = DiagnosticCSSTheme.innerBorder.cgColor
+            scanContainerBox.layer.borderColor = DiagnosticCSSTheme.innerBorder.resolvedColor(with: traitCollection).cgColor
 
             liveSpinner.stopAnimating()
             structuralChanged = setView(liveProgressRow, hidden: true) || structuralChanged
@@ -2427,8 +2570,8 @@ private final class SystemDiagnosticStartupPopupViewController: UIViewController
             liveSpinner.stopAnimating()
             _ = syncHealthyServerButtonsIfNeeded([])
 
-            specialMessageBox.backgroundColor = DiagnosticCSSTheme.red.withAlphaComponent(0.08)
-            specialMessageBox.layer.borderColor = DiagnosticCSSTheme.red.withAlphaComponent(0.38).cgColor
+            specialMessageBox.backgroundColor = DiagnosticCSSTheme.red.withAlphaComponent(0.10)
+            specialMessageBox.layer.borderColor = DiagnosticCSSTheme.red.withAlphaComponent(0.38).resolvedColor(with: traitCollection).cgColor
             specialMessageLabel.textColor = DiagnosticCSSTheme.red
             specialMessageLabel.text = "Đã quét toàn bộ \(totalCount) máy chủ nhưng hiện chưa có máy chủ nào phản hồi tốt."
 
@@ -2446,8 +2589,8 @@ private final class SystemDiagnosticStartupPopupViewController: UIViewController
             liveSpinner.stopAnimating()
             _ = syncHealthyServerButtonsIfNeeded([])
 
-            specialMessageBox.backgroundColor = DiagnosticCSSTheme.orange.withAlphaComponent(0.10)
-            specialMessageBox.layer.borderColor = DiagnosticCSSTheme.orange.withAlphaComponent(0.40).cgColor
+            specialMessageBox.backgroundColor = DiagnosticCSSTheme.orange.withAlphaComponent(0.12)
+            specialMessageBox.layer.borderColor = DiagnosticCSSTheme.orange.withAlphaComponent(0.40).resolvedColor(with: traitCollection).cgColor
             specialMessageLabel.textColor = DiagnosticCSSTheme.pureBlack
             specialMessageLabel.text = "🔑 Máy chủ [\(shortName)] vẫn sống, nhưng Tài khoản Apple ID cần đăng nhập lại: \(detail)"
 
@@ -2606,6 +2749,7 @@ final class SystemDiagnosticViewController: UIViewController
     private var stepCards: [StepCardViews] = []
 
     private let quickServersWrapper = UIView()
+    private let quickServersContainer = UIView()
     private let quickServersSummaryLabel = UILabel()
     private let quickServersStack = UIStackView()
     private var displayedHealthyServers: [VerifiedAnisetteServerInfo] = []
@@ -2628,14 +2772,13 @@ final class SystemDiagnosticViewController: UIViewController
 
     #if !os(tvOS)
     override var preferredStatusBarStyle: UIStatusBarStyle {
-        return .darkContent
+        return traitCollection.userInterfaceStyle == .dark ? .lightContent : .darkContent
     }
     #endif
 
     override func viewDidLoad()
     {
         super.viewDidLoad()
-        self.overrideUserInterfaceStyle = .light
         self.navigationItem.title = nil
 
         setupUI()
@@ -2643,6 +2786,41 @@ final class SystemDiagnosticViewController: UIViewController
         applyExternalReportIfAvailable()
 
         (self.tabBarController as? TabBarController)?.applyVietnameseTabBarItems()
+    }
+
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?)
+    {
+        super.traitCollectionDidChange(previousTraitCollection)
+        guard previousTraitCollection?.hasDifferentColorAppearance(comparedTo: traitCollection) == true else { return }
+
+        #if !os(tvOS)
+        setNeedsStatusBarAppearanceUpdate()
+        #endif
+
+        let borderCG = DiagnosticCSSTheme.border.resolvedColor(with: traitCollection).cgColor
+        let shadowCG = DiagnosticCSSTheme.cardShadow.resolvedColor(with: traitCollection).cgColor
+
+        for card in stepCards {
+            card.container.layer.borderColor = borderCG
+            card.container.layer.shadowColor = shadowCG
+            card.badgeBox.layer.borderColor = card.accentColor.withAlphaComponent(0.28).resolvedColor(with: traitCollection).cgColor
+        }
+
+        quickServersContainer.layer.borderColor = DiagnosticCSSTheme.blue.withAlphaComponent(0.38).resolvedColor(with: traitCollection).cgColor
+        quickServersContainer.layer.shadowColor = shadowCG
+
+        remediationContainer.layer.borderColor = DiagnosticCSSTheme.orange.withAlphaComponent(0.55).resolvedColor(with: traitCollection).cgColor
+        remediationContainer.layer.shadowColor = shadowCG
+
+        if !isRunningDiagnostic {
+            if SystemDiagnosticEngine.shared.latestReport != nil {
+                applyExternalReportIfAvailable()
+            } else {
+                for i in 0..<stepCards.count {
+                    updateStep(i, state: .idle)
+                }
+            }
+        }
     }
 
     override func viewWillAppear(_ animated: Bool)
@@ -2955,16 +3133,16 @@ final class SystemDiagnosticViewController: UIViewController
             accentColor: DiagnosticCSSTheme.blue
         )
 
-        let container = UIView()
+        let container = quickServersContainer
         container.translatesAutoresizingMaskIntoConstraints = false
-        container.backgroundColor = DiagnosticCSSTheme.white
+        container.backgroundColor = DiagnosticCSSTheme.cardBackground
         container.layer.cornerRadius = DiagnosticCSSTheme.cornerRadius
         container.layer.borderWidth = 1.2
-        container.layer.borderColor = DiagnosticCSSTheme.blue.withAlphaComponent(0.38).cgColor
-        container.layer.shadowColor = DiagnosticCSSTheme.blue.cgColor
-        container.layer.shadowOffset = CGSize(width: 0, height: 4)
-        container.layer.shadowRadius = 10
-        container.layer.shadowOpacity = 0.08
+        container.layer.borderColor = DiagnosticCSSTheme.blue.withAlphaComponent(0.38).resolvedColor(with: traitCollection).cgColor
+        container.layer.shadowColor = DiagnosticCSSTheme.cardShadow.resolvedColor(with: traitCollection).cgColor
+        container.layer.shadowOffset = CGSize(width: 0, height: 6)
+        container.layer.shadowRadius = 14
+        container.layer.shadowOpacity = 1.0
 
         quickServersSummaryLabel.translatesAutoresizingMaskIntoConstraints = false
         quickServersSummaryLabel.font = UIFont.systemFont(ofSize: 13.5, weight: .bold)
@@ -3129,21 +3307,21 @@ final class SystemDiagnosticViewController: UIViewController
     {
         let container = UIView()
         container.translatesAutoresizingMaskIntoConstraints = false
-        container.backgroundColor = DiagnosticCSSTheme.white
+        container.backgroundColor = DiagnosticCSSTheme.cardBackground
         container.layer.cornerRadius = DiagnosticCSSTheme.cornerRadius
         container.layer.borderWidth = 1.1
-        container.layer.borderColor = DiagnosticCSSTheme.border.cgColor
-        container.layer.shadowColor = DiagnosticCSSTheme.blue.cgColor
-        container.layer.shadowOffset = CGSize(width: 0, height: 5)
-        container.layer.shadowRadius = 11
-        container.layer.shadowOpacity = 0.08
+        container.layer.borderColor = DiagnosticCSSTheme.border.resolvedColor(with: traitCollection).cgColor
+        container.layer.shadowColor = DiagnosticCSSTheme.cardShadow.resolvedColor(with: traitCollection).cgColor
+        container.layer.shadowOffset = CGSize(width: 0, height: 6)
+        container.layer.shadowRadius = 14
+        container.layer.shadowOpacity = 1.0
 
         let badgeBox = UIView()
         badgeBox.translatesAutoresizingMaskIntoConstraints = false
         badgeBox.backgroundColor = spec.accentColor.withAlphaComponent(0.14)
         badgeBox.layer.cornerRadius = 8.5
         badgeBox.layer.borderWidth = 1.0
-        badgeBox.layer.borderColor = spec.accentColor.withAlphaComponent(0.28).cgColor
+        badgeBox.layer.borderColor = spec.accentColor.withAlphaComponent(0.28).resolvedColor(with: traitCollection).cgColor
 
         let symbolImageView = UIImageView()
         symbolImageView.translatesAutoresizingMaskIntoConstraints = false
@@ -3171,7 +3349,7 @@ final class SystemDiagnosticViewController: UIViewController
         pillView.backgroundColor = DiagnosticCSSTheme.light
         pillView.layer.cornerRadius = 10
         pillView.layer.borderWidth = 1.0
-        pillView.layer.borderColor = DiagnosticCSSTheme.innerBorder.cgColor
+        pillView.layer.borderColor = DiagnosticCSSTheme.innerBorder.resolvedColor(with: traitCollection).cgColor
 
         let pillLabel = UILabel()
         pillLabel.translatesAutoresizingMaskIntoConstraints = false
@@ -3186,7 +3364,7 @@ final class SystemDiagnosticViewController: UIViewController
         statusBox.backgroundColor = DiagnosticCSSTheme.light
         statusBox.layer.cornerRadius = 12
         statusBox.layer.borderWidth = 1.0
-        statusBox.layer.borderColor = DiagnosticCSSTheme.innerBorder.cgColor
+        statusBox.layer.borderColor = DiagnosticCSSTheme.innerBorder.resolvedColor(with: traitCollection).cgColor
 
         let statusIconView = UIImageView()
         statusIconView.translatesAutoresizingMaskIntoConstraints = false
@@ -3199,7 +3377,7 @@ final class SystemDiagnosticViewController: UIViewController
         statusLabel.translatesAutoresizingMaskIntoConstraints = false
         statusLabel.text = "Chưa kiểm tra"
         statusLabel.font = UIFont.systemFont(ofSize: 13, weight: .semibold)
-        statusLabel.textColor = DiagnosticCSSTheme.pureBlack
+        statusLabel.textColor = DiagnosticCSSTheme.subText
         statusLabel.numberOfLines = 0
 
         statusBox.addSubview(statusIconView)
@@ -3278,21 +3456,21 @@ final class SystemDiagnosticViewController: UIViewController
         )
 
         remediationContainer.translatesAutoresizingMaskIntoConstraints = false
-        remediationContainer.backgroundColor = DiagnosticCSSTheme.white
+        remediationContainer.backgroundColor = DiagnosticCSSTheme.cardBackground
         remediationContainer.layer.cornerRadius = DiagnosticCSSTheme.cornerRadius
         remediationContainer.layer.borderWidth = 1.3
-        remediationContainer.layer.borderColor = DiagnosticCSSTheme.orange.withAlphaComponent(0.55).cgColor
-        remediationContainer.layer.shadowColor = DiagnosticCSSTheme.orange.cgColor
-        remediationContainer.layer.shadowOffset = CGSize(width: 0, height: 5)
-        remediationContainer.layer.shadowRadius = 12
-        remediationContainer.layer.shadowOpacity = 0.12
+        remediationContainer.layer.borderColor = DiagnosticCSSTheme.orange.withAlphaComponent(0.55).resolvedColor(with: traitCollection).cgColor
+        remediationContainer.layer.shadowColor = DiagnosticCSSTheme.cardShadow.resolvedColor(with: traitCollection).cgColor
+        remediationContainer.layer.shadowOffset = CGSize(width: 0, height: 6)
+        remediationContainer.layer.shadowRadius = 14
+        remediationContainer.layer.shadowOpacity = 1.0
 
         let innerBox = UIView()
         innerBox.translatesAutoresizingMaskIntoConstraints = false
-        innerBox.backgroundColor = DiagnosticCSSTheme.orange.withAlphaComponent(0.08)
+        innerBox.backgroundColor = DiagnosticCSSTheme.orange.withAlphaComponent(0.10)
         innerBox.layer.cornerRadius = 13
         innerBox.layer.borderWidth = 1.0
-        innerBox.layer.borderColor = DiagnosticCSSTheme.orange.withAlphaComponent(0.28).cgColor
+        innerBox.layer.borderColor = DiagnosticCSSTheme.orange.withAlphaComponent(0.30).resolvedColor(with: traitCollection).cgColor
 
         remediationTextLabel.translatesAutoresizingMaskIntoConstraints = false
         remediationTextLabel.font = UIFont.systemFont(ofSize: 13.5, weight: .semibold)
@@ -3365,26 +3543,26 @@ final class SystemDiagnosticViewController: UIViewController
             card.symbolImageView.isHidden = false
             card.pillLabel.text = "Chờ khám"
             card.pillLabel.textColor = card.accentColor
-            card.pillView.backgroundColor = card.accentColor.withAlphaComponent(0.12)
-            card.pillView.layer.borderColor = card.accentColor.withAlphaComponent(0.25).cgColor
+            card.pillView.backgroundColor = card.accentColor.withAlphaComponent(0.14)
+            card.pillView.layer.borderColor = card.accentColor.withAlphaComponent(0.28).resolvedColor(with: traitCollection).cgColor
 
             card.statusBox.backgroundColor = DiagnosticCSSTheme.light
-            card.statusBox.layer.borderColor = DiagnosticCSSTheme.innerBorder.cgColor
+            card.statusBox.layer.borderColor = DiagnosticCSSTheme.innerBorder.resolvedColor(with: traitCollection).cgColor
             card.statusIconView.image = UIImage(systemName: "clock.badge.questionmark", withConfiguration: stCfg)
             card.statusIconView.tintColor = card.accentColor
             card.statusLabel.text = "Bấm nút Khám bệnh phía trên để bắt đầu kiểm tra..."
-            card.statusLabel.textColor = DiagnosticCSSTheme.pureBlack
+            card.statusLabel.textColor = DiagnosticCSSTheme.subText
 
         case .running(let msg):
             card.symbolImageView.isHidden = true
             card.spinner.startAnimating()
             card.pillLabel.text = "Đang khám..."
             card.pillLabel.textColor = DiagnosticCSSTheme.blue
-            card.pillView.backgroundColor = DiagnosticCSSTheme.blue.withAlphaComponent(0.14)
-            card.pillView.layer.borderColor = DiagnosticCSSTheme.blue.withAlphaComponent(0.35).cgColor
+            card.pillView.backgroundColor = DiagnosticCSSTheme.blue.withAlphaComponent(0.15)
+            card.pillView.layer.borderColor = DiagnosticCSSTheme.blue.withAlphaComponent(0.35).resolvedColor(with: traitCollection).cgColor
 
-            card.statusBox.backgroundColor = DiagnosticCSSTheme.blue.withAlphaComponent(0.08)
-            card.statusBox.layer.borderColor = DiagnosticCSSTheme.blue.withAlphaComponent(0.28).cgColor
+            card.statusBox.backgroundColor = DiagnosticCSSTheme.blue.withAlphaComponent(0.10)
+            card.statusBox.layer.borderColor = DiagnosticCSSTheme.blue.withAlphaComponent(0.30).resolvedColor(with: traitCollection).cgColor
             card.statusIconView.image = UIImage(systemName: "waveform.path.ecg", withConfiguration: stCfg)
             card.statusIconView.tintColor = DiagnosticCSSTheme.blue
             card.statusLabel.text = msg
@@ -3395,11 +3573,11 @@ final class SystemDiagnosticViewController: UIViewController
             card.symbolImageView.isHidden = false
             card.pillLabel.text = "Tốt • Ổn định"
             card.pillLabel.textColor = DiagnosticCSSTheme.green
-            card.pillView.backgroundColor = DiagnosticCSSTheme.green.withAlphaComponent(0.15)
-            card.pillView.layer.borderColor = DiagnosticCSSTheme.green.withAlphaComponent(0.35).cgColor
+            card.pillView.backgroundColor = DiagnosticCSSTheme.green.withAlphaComponent(0.16)
+            card.pillView.layer.borderColor = DiagnosticCSSTheme.green.withAlphaComponent(0.35).resolvedColor(with: traitCollection).cgColor
 
-            card.statusBox.backgroundColor = DiagnosticCSSTheme.green.withAlphaComponent(0.09)
-            card.statusBox.layer.borderColor = DiagnosticCSSTheme.green.withAlphaComponent(0.30).cgColor
+            card.statusBox.backgroundColor = DiagnosticCSSTheme.green.withAlphaComponent(0.11)
+            card.statusBox.layer.borderColor = DiagnosticCSSTheme.green.withAlphaComponent(0.32).resolvedColor(with: traitCollection).cgColor
             card.statusIconView.image = UIImage(systemName: "checkmark.circle.fill", withConfiguration: stCfg)
             card.statusIconView.tintColor = DiagnosticCSSTheme.green
             card.statusLabel.text = msg
@@ -3411,10 +3589,10 @@ final class SystemDiagnosticViewController: UIViewController
             card.pillLabel.text = "Cần chú ý"
             card.pillLabel.textColor = DiagnosticCSSTheme.orange
             card.pillView.backgroundColor = DiagnosticCSSTheme.orange.withAlphaComponent(0.16)
-            card.pillView.layer.borderColor = DiagnosticCSSTheme.orange.withAlphaComponent(0.38).cgColor
+            card.pillView.layer.borderColor = DiagnosticCSSTheme.orange.withAlphaComponent(0.38).resolvedColor(with: traitCollection).cgColor
 
-            card.statusBox.backgroundColor = DiagnosticCSSTheme.orange.withAlphaComponent(0.10)
-            card.statusBox.layer.borderColor = DiagnosticCSSTheme.orange.withAlphaComponent(0.35).cgColor
+            card.statusBox.backgroundColor = DiagnosticCSSTheme.orange.withAlphaComponent(0.12)
+            card.statusBox.layer.borderColor = DiagnosticCSSTheme.orange.withAlphaComponent(0.36).resolvedColor(with: traitCollection).cgColor
             card.statusIconView.image = UIImage(systemName: "exclamationmark.triangle.fill", withConfiguration: stCfg)
             card.statusIconView.tintColor = DiagnosticCSSTheme.orange
             card.statusLabel.text = msg
@@ -3425,11 +3603,11 @@ final class SystemDiagnosticViewController: UIViewController
             card.symbolImageView.isHidden = false
             card.pillLabel.text = "Phát hiện lỗi"
             card.pillLabel.textColor = DiagnosticCSSTheme.red
-            card.pillView.backgroundColor = DiagnosticCSSTheme.red.withAlphaComponent(0.15)
-            card.pillView.layer.borderColor = DiagnosticCSSTheme.red.withAlphaComponent(0.38).cgColor
+            card.pillView.backgroundColor = DiagnosticCSSTheme.red.withAlphaComponent(0.16)
+            card.pillView.layer.borderColor = DiagnosticCSSTheme.red.withAlphaComponent(0.38).resolvedColor(with: traitCollection).cgColor
 
-            card.statusBox.backgroundColor = DiagnosticCSSTheme.red.withAlphaComponent(0.09)
-            card.statusBox.layer.borderColor = DiagnosticCSSTheme.red.withAlphaComponent(0.32).cgColor
+            card.statusBox.backgroundColor = DiagnosticCSSTheme.red.withAlphaComponent(0.11)
+            card.statusBox.layer.borderColor = DiagnosticCSSTheme.red.withAlphaComponent(0.34).resolvedColor(with: traitCollection).cgColor
             card.statusIconView.image = UIImage(systemName: "xmark.octagon.fill", withConfiguration: stCfg)
             card.statusIconView.tintColor = DiagnosticCSSTheme.red
             card.statusLabel.text = msg

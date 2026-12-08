@@ -11,20 +11,83 @@ import UIKit
 
 private enum SideJITCSSTheme {
     static let white = Color.white
-    static let pureBlack = Color.black
-    static let light = Color(red: 245/255, green: 248/255, blue: 255/255)
-    static let border = Color(red: 220/255, green: 226/255, blue: 236/255)
-    static let innerBorder = Color(red: 222/255, green: 229/255, blue: 240/255)
-    static let blue = Color(red: 0/255, green: 123/255, blue: 255/255)
-    static let purple = Color(red: 111/255, green: 66/255, blue: 193/255)
-    static let green = Color(red: 40/255, green: 167/255, blue: 69/255)
-    static let orange = Color(red: 253/255, green: 126/255, blue: 20/255)
-    static let red = Color(red: 220/255, green: 53/255, blue: 69/255)
-    static let magenta = Color(red: 255/255, green: 0/255, blue: 255/255)
-    static let dark = Color.black
+    static let cardBackground = Color(UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor(red: 26/255, green: 30/255, blue: 44/255, alpha: 1.0)
+            : UIColor.white
+    })
+    static let pureBlack = Color(UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor(red: 242/255, green: 245/255, blue: 252/255, alpha: 1.0)
+            : UIColor.black
+    })
+    static let subText = Color(UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor(red: 165/255, green: 176/255, blue: 200/255, alpha: 1.0)
+            : UIColor(red: 85/255, green: 96/255, blue: 115/255, alpha: 1.0)
+    })
+    static let light = Color(UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor(red: 34/255, green: 40/255, blue: 58/255, alpha: 1.0)
+            : UIColor(red: 245/255, green: 248/255, blue: 255/255, alpha: 1.0)
+    })
+    static let border = Color(UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor(red: 52/255, green: 60/255, blue: 84/255, alpha: 1.0)
+            : UIColor(red: 220/255, green: 226/255, blue: 236/255, alpha: 1.0)
+    })
+    static let innerBorder = Color(UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor(red: 58/255, green: 67/255, blue: 94/255, alpha: 1.0)
+            : UIColor(red: 222/255, green: 229/255, blue: 240/255, alpha: 1.0)
+    })
+    static let cardShadow = Color(UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor.black.withAlphaComponent(0.35)
+            : UIColor(red: 0/255, green: 123/255, blue: 255/255, alpha: 0.09)
+    })
+    static let blue = Color(UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor(red: 56/255, green: 152/255, blue: 255/255, alpha: 1.0)
+            : UIColor(red: 0/255, green: 123/255, blue: 255/255, alpha: 1.0)
+    })
+    static let purple = Color(UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor(red: 162/255, green: 122/255, blue: 248/255, alpha: 1.0)
+            : UIColor(red: 111/255, green: 66/255, blue: 193/255, alpha: 1.0)
+    })
+    static let green = Color(UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor(red: 50/255, green: 205/255, blue: 90/255, alpha: 1.0)
+            : UIColor(red: 40/255, green: 167/255, blue: 69/255, alpha: 1.0)
+    })
+    static let orange = Color(UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor(red: 255/255, green: 159/255, blue: 45/255, alpha: 1.0)
+            : UIColor(red: 253/255, green: 126/255, blue: 20/255, alpha: 1.0)
+    })
+    static let red = Color(UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor(red: 255/255, green: 85/255, blue: 102/255, alpha: 1.0)
+            : UIColor(red: 220/255, green: 53/255, blue: 69/255, alpha: 1.0)
+    })
+    static let magenta = Color(UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor(red: 255/255, green: 105/255, blue: 225/255, alpha: 1.0)
+            : UIColor(red: 255/255, green: 0/255, blue: 255/255, alpha: 1.0)
+    })
+    static let dark = pureBlack
 
-    static let bgGradientStart = Color(red: 243/255, green: 224/255, blue: 255/255)
-    static let bgGradientEnd = Color(red: 224/255, green: 247/255, blue: 255/255)
+    static let bgGradientStart = Color(UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor(red: 13/255, green: 15/255, blue: 24/255, alpha: 1.0)
+            : UIColor(red: 243/255, green: 224/255, blue: 255/255, alpha: 1.0)
+    })
+    static let bgGradientEnd = Color(UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor(red: 19/255, green: 24/255, blue: 38/255, alpha: 1.0)
+            : UIColor(red: 224/255, green: 247/255, blue: 255/255, alpha: 1.0)
+    })
 
     static let heroStart = Color(red: 0/255, green: 123/255, blue: 255/255).opacity(0.95)
     static let heroEnd = Color(red: 111/255, green: 66/255, blue: 193/255).opacity(0.92)
@@ -59,7 +122,7 @@ enum SideJITConnectionStatus: Equatable {
     
     var color: Color {
         switch self {
-        case .disabled: return SideJITCSSTheme.pureBlack
+        case .disabled: return SideJITCSSTheme.subText
         case .ready: return SideJITCSSTheme.green
         case .discovering, .checking: return SideJITCSSTheme.orange
         case .disconnected: return SideJITCSSTheme.red
@@ -155,7 +218,6 @@ struct SideJITServerConfigView: View {
                     .zIndex(10)
             }
         }
-        .preferredColorScheme(.light)
         .navigationTitle("")
         #if !os(tvOS)
         .navigationBarTitleDisplayMode(.inline)
@@ -250,7 +312,7 @@ struct SideJITServerConfigView: View {
                                 .foregroundColor(SideJITCSSTheme.pureBlack)
                             Text("Bắt buộc để kích hoạt JIT trên iOS 17 trở lên")
                                 .font(.system(size: 12.2, weight: .medium))
-                                .foregroundColor(SideJITCSSTheme.pureBlack)
+                                .foregroundColor(SideJITCSSTheme.subText)
                         }
                     }
                 }
@@ -605,12 +667,12 @@ struct SideJITServerConfigView: View {
                     
                     Text("SideJITServer giúp gắn dịch vụ debugserver của Apple từ máy tính vào các ứng dụng đang chạy trên iOS 17+ thông qua mạng Wi-Fi nội bộ hoặc cáp USB.")
                         .font(.system(size: 13.5, weight: .medium))
-                        .foregroundColor(SideJITCSSTheme.pureBlack)
+                        .foregroundColor(SideJITCSSTheme.subText)
                         .fixedSize(horizontal: false, vertical: true)
                     
                     Text("Khi SideStore yêu cầu bật JIT, SideJITServer sẽ gửi tín hiệu gỡ lỗi và kích hoạt thực thi Just-In-Time (JIT) ngay lập tức.")
                         .font(.system(size: 13.5, weight: .medium))
-                        .foregroundColor(SideJITCSSTheme.pureBlack)
+                        .foregroundColor(SideJITCSSTheme.subText)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 .padding(16)
@@ -647,20 +709,20 @@ struct SideJITServerConfigView: View {
     private func cssSectionFooter(_ text: String) -> some View {
         Text(text)
             .font(.system(size: 12.5, weight: .semibold))
-            .foregroundColor(SideJITCSSTheme.pureBlack)
+            .foregroundColor(SideJITCSSTheme.subText)
             .padding(.horizontal, 6)
             .fixedSize(horizontal: false, vertical: true)
     }
     
     private func cssCard<Content: View>(@ViewBuilder content: () -> Content) -> some View {
         content()
-            .background(SideJITCSSTheme.white)
+            .background(SideJITCSSTheme.cardBackground)
             .clipShape(RoundedRectangle(cornerRadius: SideJITCSSTheme.cornerRadius, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: SideJITCSSTheme.cornerRadius, style: .continuous)
                     .stroke(SideJITCSSTheme.border, lineWidth: 1.1)
             )
-            .shadow(color: SideJITCSSTheme.blue.opacity(0.09), radius: 14, x: 0, y: 6)
+            .shadow(color: SideJITCSSTheme.cardShadow, radius: 14, x: 0, y: 6)
     }
     
     private var cssDivider: some View {

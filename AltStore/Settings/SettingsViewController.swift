@@ -1,6 +1,6 @@
 
 //
-//  SettingsViewController.swift 2
+//  SettingsViewController.swift
 //  AltStore
 //
 
@@ -1416,6 +1416,7 @@ extension SettingsViewController
     {
         case signIn
         case account
+        case patreon
         case display
         case appRefresh
         case instructions
@@ -1618,7 +1619,7 @@ final class SettingsViewController: UITableViewController
 
     #if !os(tvOS)
     override var preferredStatusBarStyle: UIStatusBarStyle {
-        return .default
+        return self.traitCollection.userInterfaceStyle == .dark ? .lightContent : .darkContent
     }
     #endif
 
@@ -1655,11 +1656,6 @@ final class SettingsViewController: UITableViewController
     {
         super.viewDidLoad()
 
-        let nib = UINib(nibName: "SettingsHeaderFooterView", bundle: nil)
-        self.prototypeHeaderFooterView = nib.instantiate(withOwner: nil, options: nil).first as? SettingsHeaderFooterView
-        self.tableView.register(nib, forHeaderFooterViewReuseIdentifier: "HeaderFooterView")
-        self.tableView.register(AppearanceSelectorTableViewCell.self, forCellReuseIdentifier: AppearanceSelectorTableViewCell.reuseIdentifier)
-
         SettingsAppearanceMode.applyToAllWindows(SettingsAppearanceMode.current, animated: false)
         self.overrideUserInterfaceStyle = SettingsAppearanceMode.current.interfaceStyle
         self.tableView.overrideUserInterfaceStyle = SettingsAppearanceMode.current.interfaceStyle
@@ -1676,14 +1672,17 @@ final class SettingsViewController: UITableViewController
         self.navigationController?.interactivePopGestureRecognizer?.isEnabled = true
         #endif
 
-        if let versionLabel = self.versionLabel {
-            versionLabel.attributedText = getVersionAttributedString()
-            versionLabel.isUserInteractionEnabled = true
-            versionLabel.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(copyVersionLabelTapped)))
-            versionLabel.numberOfLines = 0
-            versionLabel.lineBreakMode = .byWordWrapping
-            versionLabel.setNeedsUpdateConstraints()
-        }
+        let nib = UINib(nibName: "SettingsHeaderFooterView", bundle: nil)
+        self.prototypeHeaderFooterView = nib.instantiate(withOwner: nil, options: nil)[0] as? SettingsHeaderFooterView
+        self.tableView.register(nib, forHeaderFooterViewReuseIdentifier: "HeaderFooterView")
+        self.tableView.register(AppearanceSelectorTableViewCell.self, forCellReuseIdentifier: AppearanceSelectorTableViewCell.reuseIdentifier)
+
+        self.versionLabel.attributedText = getVersionAttributedString()
+        self.versionLabel.isUserInteractionEnabled = true
+        self.versionLabel.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(copyVersionLabelTapped)))
+        self.versionLabel.numberOfLines = 0
+        self.versionLabel.lineBreakMode = .byWordWrapping
+        self.versionLabel.setNeedsUpdateConstraints()
 
         self.tableView.contentInset.top = 0
         self.tableView.contentInset.bottom = 50
@@ -2270,7 +2269,7 @@ private extension SettingsViewController {
     }
 
     private func enforceUniformCardBackgroundOnAccountRows() {
-        guard self.isViewLoaded, self.tableView.window != nil, self.activeTeam != nil else { return }
+        guard self.isViewLoaded else { return }
         let modeStyle = SettingsAppearanceMode.current.interfaceStyle
         for row in 0..<3 {
             let indexPath = IndexPath(row: row, section: Section.account.rawValue)
@@ -2371,7 +2370,6 @@ private extension SettingsViewController {
     }
 
     private func restoreVisibleCellsCardBackground() {
-        guard self.isViewLoaded, self.tableView.window != nil else { return }
         for cell in self.tableView.visibleCells {
             guard let indexPath = self.tableView.indexPath(for: cell) else { continue }
             let section = Section.allCases[indexPath.section]
@@ -2834,16 +2832,13 @@ private extension SettingsViewController
                 settingsHeaderFooterView.secondaryLabel.text = ""
             }
 
-        case .appRefresh, .instructions, .techyThings, .credits, .betaTesting, .diagnostics:
+        case .patreon, .appRefresh, .instructions, .techyThings, .credits, .betaTesting, .diagnostics:
             break
         }
     }
 
-    private func preferredHeight(for settingsHeaderFooterView: SettingsHeaderFooterView?, in section: Section, isHeader: Bool) -> CGFloat
+    private func preferredHeight(for settingsHeaderFooterView: SettingsHeaderFooterView, in section: Section, isHeader: Bool) -> CGFloat
     {
-        guard let settingsHeaderFooterView = settingsHeaderFooterView, tableView.bounds.width > 0 else {
-            return isHeader ? 34.0 : 0.01
-        }
         let widthConstraint = settingsHeaderFooterView.contentView.widthAnchor.constraint(equalToConstant: tableView.bounds.width)
         NSLayoutConstraint.activate([widthConstraint])
         defer { NSLayoutConstraint.deactivate([widthConstraint]) }
@@ -2862,7 +2857,7 @@ private extension SettingsViewController
         switch section {
         case .signIn, .account, .display, .advancedSettings:
             return false
-        case .appRefresh, .instructions, .techyThings, .credits, .betaTesting, .diagnostics:
+        case .patreon, .appRefresh, .instructions, .techyThings, .credits, .betaTesting, .diagnostics:
             return true
         }
     }
@@ -3137,26 +3132,6 @@ extension SettingsViewController
         return Section.allCases.count
     }
 
-    override func tableView(_ tableView: UITableView, titleForHeaderInSection section: Int) -> String?
-    {
-        return nil
-    }
-
-    override func tableView(_ tableView: UITableView, titleForFooterInSection section: Int) -> String?
-    {
-        return nil
-    }
-
-    override func tableView(_ tableView: UITableView, canEditRowAt indexPath: IndexPath) -> Bool
-    {
-        return false
-    }
-
-    override func tableView(_ tableView: UITableView, canMoveRowAt indexPath: IndexPath) -> Bool
-    {
-        return false
-    }
-
     override func tableView(_ tableView: UITableView, heightForRowAt indexPath: IndexPath) -> CGFloat
     {
         let section = Section.allCases[indexPath.section]
@@ -3180,23 +3155,11 @@ extension SettingsViewController
             }
         }
 
-        let storyboardSections = super.numberOfSections(in: tableView)
-
         if section == .advancedSettings {
             let activeItems = UnifiedSettingsItem.activeItems
             guard activeItems.indices.contains(indexPath.row) else { return 0.0 }
-            let orig = activeItems[indexPath.row].originalIndexPath
-            guard orig.section < storyboardSections,
-                  orig.row < super.tableView(tableView, numberOfRowsInSection: orig.section) else {
-                return 50.0
-            }
-            let baseHeight = super.tableView(tableView, heightForRowAt: orig)
+            let baseHeight = super.tableView(tableView, heightForRowAt: activeItems[indexPath.row].originalIndexPath)
             return max(baseHeight, 50.0)
-        }
-
-        guard indexPath.section < storyboardSections,
-              indexPath.row < super.tableView(tableView, numberOfRowsInSection: indexPath.section) else {
-            return 50.0
         }
 
         return max(super.tableView(tableView, heightForRowAt: indexPath), 50.0)
@@ -3258,25 +3221,11 @@ extension SettingsViewController
         if section == .display || (section == .account && indexPath.row == 3) {
             return 0
         }
-
-        let storyboardSections = super.numberOfSections(in: tableView)
-
         if section == .advancedSettings {
             let activeItems = UnifiedSettingsItem.activeItems
             guard activeItems.indices.contains(indexPath.row) else { return 0 }
-            let orig = activeItems[indexPath.row].originalIndexPath
-            guard orig.section < storyboardSections,
-                  orig.row < super.tableView(tableView, numberOfRowsInSection: orig.section) else {
-                return 0
-            }
-            return super.tableView(tableView, indentationLevelForRowAt: orig)
+            return super.tableView(tableView, indentationLevelForRowAt: activeItems[indexPath.row].originalIndexPath)
         }
-
-        guard indexPath.section < storyboardSections,
-              indexPath.row < super.tableView(tableView, numberOfRowsInSection: indexPath.section) else {
-            return 0
-        }
-
         return super.tableView(tableView, indentationLevelForRowAt: indexPath)
     }
 
@@ -3325,14 +3274,6 @@ extension SettingsViewController
             effectiveIndexPath = indexPath
         }
 
-        let storyboardSections = super.numberOfSections(in: tableView)
-        guard effectiveIndexPath.section < storyboardSections,
-              effectiveIndexPath.row < super.tableView(tableView, numberOfRowsInSection: effectiveIndexPath.section) else {
-            let fallbackCell = UITableViewCell(style: .default, reuseIdentifier: nil)
-            fallbackCell.selectionStyle = .none
-            return fallbackCell
-        }
-
         let cell = super.tableView(tableView, cellForRowAt: effectiveIndexPath)
         cell.overrideUserInterfaceStyle = SettingsAppearanceMode.current.interfaceStyle
         cell.selectionStyle = .none
@@ -3377,13 +3318,11 @@ extension SettingsViewController
         case .signIn where self.activeTeam != nil: return nil
         case .account where self.activeTeam == nil: return nil
         case .signIn, .account, .display, .advancedSettings:
-            guard let headerView = tableView.dequeueReusableHeaderFooterView(withIdentifier: "HeaderFooterView") as? SettingsHeaderFooterView else {
-                return nil
-            }
+            let headerView = tableView.dequeueReusableHeaderFooterView(withIdentifier: "HeaderFooterView") as! SettingsHeaderFooterView
             self.prepare(headerView, for: section, isHeader: true)
             return headerView
 
-        case .appRefresh, .instructions, .techyThings, .credits, .betaTesting, .diagnostics:
+        case .patreon, .appRefresh, .instructions, .techyThings, .credits, .betaTesting, .diagnostics:
             return nil
         }
     }
@@ -3396,13 +3335,11 @@ extension SettingsViewController
         case _ where isSectionHidden(section): return nil
         case .signIn where self.activeTeam != nil: return nil
         case .signIn, .display, .advancedSettings:
-            guard let footerView = tableView.dequeueReusableHeaderFooterView(withIdentifier: "HeaderFooterView") as? SettingsHeaderFooterView else {
-                return nil
-            }
+            let footerView = tableView.dequeueReusableHeaderFooterView(withIdentifier: "HeaderFooterView") as! SettingsHeaderFooterView
             self.prepare(footerView, for: section, isHeader: false)
             return footerView
 
-        case .account, .appRefresh, .credits, .techyThings, .instructions, .betaTesting, .diagnostics:
+        case .account, .patreon, .appRefresh, .credits, .techyThings, .instructions, .betaTesting, .diagnostics:
             return nil
         }
     }
@@ -3417,7 +3354,7 @@ extension SettingsViewController
         case .account where self.activeTeam == nil: return 0.01
         case .signIn, .account, .display, .advancedSettings:
             return self.preferredHeight(for: self.prototypeHeaderFooterView, in: section, isHeader: true)
-        case .appRefresh, .instructions, .techyThings, .credits, .betaTesting, .diagnostics:
+        case .patreon, .appRefresh, .instructions, .techyThings, .credits, .betaTesting, .diagnostics:
             return 0.01
         }
     }
@@ -3432,7 +3369,7 @@ extension SettingsViewController
         case .display: return 12.0
         case .signIn, .advancedSettings:
             return self.preferredHeight(for: self.prototypeHeaderFooterView, in: section, isHeader: false)
-        case .account, .appRefresh, .credits, .techyThings, .instructions, .betaTesting, .diagnostics:
+        case .account, .patreon, .appRefresh, .credits, .techyThings, .instructions, .betaTesting, .diagnostics:
             return 0.01
         }
     }
@@ -3542,7 +3479,7 @@ extension SettingsViewController
                 self.clearCache()
             }
 
-        case .appRefresh, .instructions, .techyThings, .credits, .betaTesting, .diagnostics:
+        case .patreon, .appRefresh, .instructions, .techyThings, .credits, .betaTesting, .diagnostics:
             break
         }
     }

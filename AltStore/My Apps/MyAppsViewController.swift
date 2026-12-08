@@ -46,78 +46,78 @@ private struct CSSTheme {
         dark: UIColor(white: 1.0, alpha: 0.11)
     )
     static let blue = dynamic(
-        light: UIColor(red: 0/255, green: 123/255, blue: 255/255, alpha: 1.0),
-        dark: UIColor(red: 77/255, green: 163/255, blue: 255/255, alpha: 1.0)
+        light: UIColor(red: 0/255, green: 122/255, blue: 255/255, alpha: 1.0),
+        dark: UIColor(red: 64/255, green: 156/255, blue: 255/255, alpha: 1.0)
     )
     static let pillSolidBlue = dynamic(
-        light: UIColor(red: 0/255, green: 123/255, blue: 255/255, alpha: 1.0),
+        light: UIColor(red: 0/255, green: 122/255, blue: 255/255, alpha: 1.0),
         dark: UIColor(red: 24/255, green: 119/255, blue: 242/255, alpha: 1.0)
     )
     static let pillBg = dynamic(
         light: UIColor(red: 238/255, green: 245/255, blue: 255/255, alpha: 1.0),
-        dark: UIColor(red: 77/255, green: 163/255, blue: 255/255, alpha: 0.16)
+        dark: UIColor(red: 64/255, green: 156/255, blue: 255/255, alpha: 0.16)
     )
     static let pillBorder = dynamic(
-        light: UIColor(red: 0/255, green: 123/255, blue: 255/255, alpha: 0.22),
-        dark: UIColor(red: 77/255, green: 163/255, blue: 255/255, alpha: 0.34)
+        light: UIColor(red: 0/255, green: 122/255, blue: 255/255, alpha: 0.22),
+        dark: UIColor(red: 64/255, green: 156/255, blue: 255/255, alpha: 0.34)
     )
     static let purple = dynamic(
         light: UIColor(red: 111/255, green: 66/255, blue: 193/255, alpha: 1.0),
-        dark: UIColor(red: 178/255, green: 142/255, blue: 255/255, alpha: 1.0)
+        dark: UIColor(red: 162/255, green: 120/255, blue: 248/255, alpha: 1.0)
     )
     static let purplePillBg = dynamic(
         light: UIColor(red: 244/255, green: 238/255, blue: 255/255, alpha: 1.0),
-        dark: UIColor(red: 178/255, green: 142/255, blue: 255/255, alpha: 0.16)
+        dark: UIColor(red: 162/255, green: 120/255, blue: 248/255, alpha: 0.16)
     )
     static let purplePillBorder = dynamic(
         light: UIColor(red: 111/255, green: 66/255, blue: 193/255, alpha: 0.28),
-        dark: UIColor(red: 178/255, green: 142/255, blue: 255/255, alpha: 0.36)
+        dark: UIColor(red: 162/255, green: 120/255, blue: 248/255, alpha: 0.36)
     )
     static let green = dynamic(
-        light: UIColor(red: 40/255, green: 167/255, blue: 69/255, alpha: 1.0),
-        dark: UIColor(red: 52/255, green: 211/255, blue: 102/255, alpha: 1.0)
+        light: UIColor(red: 36/255, green: 162/255, blue: 68/255, alpha: 1.0),
+        dark: UIColor(red: 56/255, green: 212/255, blue: 96/255, alpha: 1.0)
     )
     static let red = dynamic(
         light: UIColor(red: 220/255, green: 53/255, blue: 69/255, alpha: 1.0),
-        dark: UIColor(red: 239/255, green: 68/255, blue: 84/255, alpha: 1.0)
+        dark: UIColor(red: 255/255, green: 88/255, blue: 104/255, alpha: 1.0)
     )
     static let redBg = dynamic(
         light: UIColor(red: 255/255, green: 240/255, blue: 242/255, alpha: 1.0),
-        dark: UIColor(red: 239/255, green: 68/255, blue: 84/255, alpha: 0.16)
+        dark: UIColor(red: 255/255, green: 88/255, blue: 104/255, alpha: 0.16)
     )
     static let magenta = dynamic(
-        light: UIColor(red: 255/255, green: 0/255, blue: 255/255, alpha: 1.0),
-        dark: UIColor(red: 255/255, green: 92/255, blue: 240/255, alpha: 1.0)
+        light: UIColor(red: 228/255, green: 30/255, blue: 99/255, alpha: 1.0),
+        dark: UIColor(red: 255/255, green: 82/255, blue: 142/255, alpha: 1.0)
     )
     static let textPrimary = dynamic(
-        light: UIColor(red: 24/255, green: 28/255, blue: 36/255, alpha: 1.0),
+        light: UIColor(red: 15/255, green: 20/255, blue: 32/255, alpha: 1.0),
         dark: UIColor(red: 243/255, green: 246/255, blue: 252/255, alpha: 1.0)
     )
     static let textSecondary = dynamic(
-        light: UIColor(red: 92/255, green: 102/255, blue: 117/255, alpha: 1.0),
-        dark: UIColor(red: 154/255, green: 165/255, blue: 186/255, alpha: 1.0)
+        light: UIColor(red: 82/255, green: 92/255, blue: 112/255, alpha: 1.0),
+        dark: UIColor(red: 175/255, green: 186/255, blue: 210/255, alpha: 1.0)
     )
     
     static let bgGradientStartColor = dynamic(
-        light: UIColor(red: 243/255, green: 224/255, blue: 255/255, alpha: 1.0),
+        light: UIColor(red: 243/255, green: 226/255, blue: 255/255, alpha: 1.0),
         dark: UIColor(red: 17/255, green: 19/255, blue: 31/255, alpha: 1.0)
     )
     static let bgGradientEndColor = dynamic(
-        light: UIColor(red: 224/255, green: 247/255, blue: 255/255, alpha: 1.0),
+        light: UIColor(red: 224/255, green: 246/255, blue: 255/255, alpha: 1.0),
         dark: UIColor(red: 12/255, green: 23/255, blue: 38/255, alpha: 1.0)
     )
     
     static let heroStartColor = dynamic(
-        light: UIColor(red: 0/255, green: 123/255, blue: 255/255, alpha: 0.92),
-        dark: UIColor(red: 18/255, green: 90/255, blue: 210/255, alpha: 0.94)
+        light: UIColor(red: 0/255, green: 123/255, blue: 255/255, alpha: 0.95),
+        dark: UIColor(red: 22/255, green: 106/255, blue: 228/255, alpha: 0.92)
     )
     static let heroEndColor = dynamic(
-        light: UIColor(red: 111/255, green: 66/255, blue: 193/255, alpha: 0.88),
-        dark: UIColor(red: 88/255, green: 48/255, blue: 172/255, alpha: 0.92)
+        light: UIColor(red: 111/255, green: 66/255, blue: 193/255, alpha: 0.92),
+        dark: UIColor(red: 98/255, green: 54/255, blue: 184/255, alpha: 0.90)
     )
     static let heroActionBg = dynamic(
         light: .white,
-        dark: UIColor(red: 27/255, green: 31/255, blue: 48/255, alpha: 0.90)
+        dark: UIColor(red: 27/255, green: 31/255, blue: 48/255, alpha: 0.92)
     )
     static let cardShadow = dynamic(
         light: UIColor(red: 0/255, green: 123/255, blue: 255/255, alpha: 1.0),

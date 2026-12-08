@@ -8,31 +8,149 @@
 import CoreData
 @preconcurrency import Nuke
 
+private enum FeaturedThemeManager {
+    static let modeKey = "SideStore.AppThemeMode"
+    static let didChangeNotification = Notification.Name("SideStore.AppThemeModeDidChange")
+
+    static var currentInterfaceStyle: UIUserInterfaceStyle {
+        let raw = UserDefaults.standard.integer(forKey: modeKey)
+        switch raw {
+        case 1: return .light
+        case 2: return .dark
+        default: return .unspecified
+        }
+    }
+
+    static func isDark(for traitCollection: UITraitCollection? = nil) -> Bool {
+        let mode = currentInterfaceStyle
+        if mode == .dark { return true }
+        if mode == .light { return false }
+        let style = traitCollection?.userInterfaceStyle ?? UIScreen.main.traitCollection.userInterfaceStyle
+        return style == .dark
+    }
+}
+
 private struct FeaturedCSSTheme {
-    static let primary = UIColor(red: 44/255, green: 62/255, blue: 80/255, alpha: 1.0)
-    static let secondary = UIColor(red: 52/255, green: 73/255, blue: 94/255, alpha: 1.0)
-    static let white = UIColor.white
-    static let pureBlack = UIColor.black
-    static let darkGray = UIColor(red: 55/255, green: 65/255, blue: 81/255, alpha: 1.0)
-    static let light = UIColor(red: 245/255, green: 248/255, blue: 255/255, alpha: 1.0)
-    static let border = UIColor(red: 220/255, green: 226/255, blue: 236/255, alpha: 1.0)
-    static let cardBorder = UIColor(red: 230/255, green: 235/255, blue: 242/255, alpha: 1.0)
-    static let innerBorder = UIColor(red: 222/255, green: 229/255, blue: 240/255, alpha: 1.0)
-    static let blue = UIColor(red: 0/255, green: 123/255, blue: 255/255, alpha: 1.0)
-    static let purple = UIColor(red: 111/255, green: 66/255, blue: 193/255, alpha: 1.0)
-    static let green = UIColor(red: 40/255, green: 167/255, blue: 69/255, alpha: 1.0)
-    static let red = UIColor(red: 220/255, green: 53/255, blue: 69/255, alpha: 1.0)
-    static let infoBg = UIColor(red: 238/255, green: 245/255, blue: 255/255, alpha: 1.0)
-    static let purplePillBg = UIColor(red: 243/255, green: 232/255, blue: 255/255, alpha: 1.0)
+    private static func dynamic(light: UIColor, dark: UIColor) -> UIColor {
+        UIColor { traits in
+            FeaturedThemeManager.isDark(for: traits) ? dark : light
+        }
+    }
+
+    static var isDark: Bool {
+        FeaturedThemeManager.isDark()
+    }
+
+    static let pureWhite = UIColor.white
+
+    static let primary = dynamic(
+        light: UIColor(red: 44/255, green: 62/255, blue: 80/255, alpha: 1.0),
+        dark: UIColor(red: 222/255, green: 232/255, blue: 250/255, alpha: 1.0)
+    )
+    static let secondary = dynamic(
+        light: UIColor(red: 52/255, green: 73/255, blue: 94/255, alpha: 1.0),
+        dark: UIColor(red: 176/255, green: 190/255, blue: 216/255, alpha: 1.0)
+    )
+    static let white = dynamic(
+        light: UIColor.white,
+        dark: UIColor(red: 22/255, green: 27/255, blue: 40/255, alpha: 0.95)
+    )
+    static let floatingBg = dynamic(
+        light: UIColor.white.withAlphaComponent(0.96),
+        dark: UIColor(red: 25/255, green: 32/255, blue: 48/255, alpha: 0.96)
+    )
+    static let pureBlack = dynamic(
+        light: UIColor(red: 18/255, green: 24/255, blue: 34/255, alpha: 1.0),
+        dark: UIColor(red: 242/255, green: 246/255, blue: 255/255, alpha: 1.0)
+    )
+    static let darkGray = dynamic(
+        light: UIColor(red: 55/255, green: 65/255, blue: 81/255, alpha: 1.0),
+        dark: UIColor(red: 158/255, green: 172/255, blue: 199/255, alpha: 1.0)
+    )
+    static let light = dynamic(
+        light: UIColor(red: 245/255, green: 248/255, blue: 255/255, alpha: 1.0),
+        dark: UIColor(red: 31/255, green: 38/255, blue: 56/255, alpha: 1.0)
+    )
+    static let border = dynamic(
+        light: UIColor(red: 220/255, green: 226/255, blue: 236/255, alpha: 1.0),
+        dark: UIColor(red: 58/255, green: 71/255, blue: 102/255, alpha: 0.72)
+    )
+    static let cardBorder = dynamic(
+        light: UIColor(red: 230/255, green: 235/255, blue: 242/255, alpha: 1.0),
+        dark: UIColor(red: 58/255, green: 71/255, blue: 102/255, alpha: 0.68)
+    )
+    static let innerBorder = dynamic(
+        light: UIColor(red: 222/255, green: 229/255, blue: 240/255, alpha: 1.0),
+        dark: UIColor(red: 66/255, green: 80/255, blue: 114/255, alpha: 0.62)
+    )
+    static let blue = dynamic(
+        light: UIColor(red: 0/255, green: 123/255, blue: 255/255, alpha: 1.0),
+        dark: UIColor(red: 64/255, green: 156/255, blue: 255/255, alpha: 1.0)
+    )
+    static let purple = dynamic(
+        light: UIColor(red: 111/255, green: 66/255, blue: 193/255, alpha: 1.0),
+        dark: UIColor(red: 175/255, green: 135/255, blue: 255/255, alpha: 1.0)
+    )
+    static let green = dynamic(
+        light: UIColor(red: 40/255, green: 167/255, blue: 69/255, alpha: 1.0),
+        dark: UIColor(red: 46/255, green: 196/255, blue: 98/255, alpha: 1.0)
+    )
+    static let red = dynamic(
+        light: UIColor(red: 220/255, green: 53/255, blue: 69/255, alpha: 1.0),
+        dark: UIColor(red: 248/255, green: 81/255, blue: 96/255, alpha: 1.0)
+    )
+    static let infoBg = dynamic(
+        light: UIColor(red: 238/255, green: 245/255, blue: 255/255, alpha: 1.0),
+        dark: UIColor(red: 26/255, green: 44/255, blue: 78/255, alpha: 0.90)
+    )
+    static let purplePillBg = dynamic(
+        light: UIColor(red: 243/255, green: 232/255, blue: 255/255, alpha: 1.0),
+        dark: UIColor(red: 46/255, green: 34/255, blue: 78/255, alpha: 0.92)
+    )
+
+    static var heroPillBg: UIColor {
+        isDark
+            ? UIColor(red: 16/255, green: 24/255, blue: 42/255, alpha: 0.92)
+            : UIColor.white
+    }
+
+    static var heroPillText: UIColor {
+        isDark
+            ? UIColor(red: 112/255, green: 186/255, blue: 255/255, alpha: 1.0)
+            : UIColor(red: 0/255, green: 123/255, blue: 255/255, alpha: 1.0)
+    }
 
     static let pinkGradientStart = UIColor(red: 255/255, green: 90/255, blue: 165/255, alpha: 1.0).cgColor
     static let pinkGradientEnd = UIColor(red: 236/255, green: 38/255, blue: 143/255, alpha: 1.0).cgColor
 
-    static let bgGradientStart = UIColor(red: 243/255, green: 224/255, blue: 255/255, alpha: 1.0).cgColor
-    static let bgGradientEnd = UIColor(red: 224/255, green: 247/255, blue: 255/255, alpha: 1.0).cgColor
+    static var bgGradientColors: [CGColor] {
+        if isDark {
+            return [
+                UIColor(red: 11/255, green: 14/255, blue: 23/255, alpha: 1.0).cgColor,
+                UIColor(red: 17/255, green: 23/255, blue: 39/255, alpha: 1.0).cgColor,
+                UIColor(red: 13/255, green: 18/255, blue: 31/255, alpha: 1.0).cgColor
+            ]
+        } else {
+            return [
+                UIColor(red: 243/255, green: 224/255, blue: 255/255, alpha: 1.0).cgColor,
+                UIColor(red: 224/255, green: 247/255, blue: 255/255, alpha: 1.0).cgColor
+            ]
+        }
+    }
 
-    static let heroStart = UIColor(red: 0/255, green: 123/255, blue: 255/255, alpha: 0.92).cgColor
-    static let heroEnd = UIColor(red: 111/255, green: 66/255, blue: 193/255, alpha: 0.90).cgColor
+    static var heroGradientColors: [CGColor] {
+        if isDark {
+            return [
+                UIColor(red: 18/255, green: 84/255, blue: 204/255, alpha: 0.96).cgColor,
+                UIColor(red: 88/255, green: 44/255, blue: 176/255, alpha: 0.94).cgColor
+            ]
+        } else {
+            return [
+                UIColor(red: 0/255, green: 123/255, blue: 255/255, alpha: 0.92).cgColor,
+                UIColor(red: 111/255, green: 66/255, blue: 193/255, alpha: 0.90).cgColor
+            ]
+        }
+    }
 }
 
 private final class FeaturedPinkGradientIconBadgeView: UIView {
@@ -108,9 +226,22 @@ private final class FeaturedGradientBackgroundView: UIView {
 
     private func setupGradient() {
         guard let gradientLayer = self.layer as? CAGradientLayer else { return }
-        gradientLayer.colors = [FeaturedCSSTheme.bgGradientStart, FeaturedCSSTheme.bgGradientEnd]
         gradientLayer.startPoint = CGPoint(x: 0.0, y: 0.0)
         gradientLayer.endPoint = CGPoint(x: 1.0, y: 1.0)
+        refreshColors()
+    }
+
+    func refreshColors() {
+        self.overrideUserInterfaceStyle = FeaturedThemeManager.currentInterfaceStyle
+        guard let gradientLayer = self.layer as? CAGradientLayer else { return }
+        gradientLayer.colors = FeaturedCSSTheme.bgGradientColors
+    }
+
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        if previousTraitCollection?.userInterfaceStyle != traitCollection.userInterfaceStyle {
+            refreshColors()
+        }
     }
 }
 
@@ -1406,19 +1537,21 @@ private final class FeaturedWebScrollHeaderView: UIView, UITextFieldDelegate {
         heroCard.layer.shadowRadius = 14
         heroCard.layer.shadowOpacity = 0.22
 
-        heroGradient.colors = [FeaturedCSSTheme.heroStart, FeaturedCSSTheme.heroEnd]
+        heroGradient.colors = FeaturedCSSTheme.heroGradientColors
         heroGradient.startPoint = CGPoint(x: 0.0, y: 0.0)
         heroGradient.endPoint = CGPoint(x: 1.0, y: 1.0)
         heroGradient.cornerRadius = 16
+        heroGradient.borderWidth = 1.1
+        heroGradient.borderColor = UIColor.white.withAlphaComponent(FeaturedCSSTheme.isDark ? 0.24 : 0.34).cgColor
         heroCard.layer.insertSublayer(heroGradient, at: 0)
         addSubview(heroCard)
 
         downloadedPillButton.translatesAutoresizingMaskIntoConstraints = false
         downloadedPillButton.setTitle("📥 Đã tải", for: .normal)
-        downloadedPillButton.setTitleColor(FeaturedCSSTheme.blue, for: .normal)
+        downloadedPillButton.setTitleColor(FeaturedCSSTheme.heroPillText, for: .normal)
         downloadedPillButton.titleLabel?.font = UIFont.systemFont(ofSize: 12.5, weight: .heavy)
         downloadedPillButton.titleLabel?.lineBreakMode = .byClipping
-        downloadedPillButton.backgroundColor = FeaturedCSSTheme.white
+        downloadedPillButton.backgroundColor = FeaturedCSSTheme.heroPillBg
         downloadedPillButton.layer.cornerRadius = 15
         downloadedPillButton.contentEdgeInsets = UIEdgeInsets(top: 5, left: 10, bottom: 5, right: 10)
         downloadedPillButton.setContentCompressionResistancePriority(.required, for: .horizontal)
@@ -1428,10 +1561,10 @@ private final class FeaturedWebScrollHeaderView: UIView, UITextFieldDelegate {
 
         sourcesPillButton.translatesAutoresizingMaskIntoConstraints = false
         sourcesPillButton.setTitle("➕ Nguồn", for: .normal)
-        sourcesPillButton.setTitleColor(FeaturedCSSTheme.blue, for: .normal)
+        sourcesPillButton.setTitleColor(FeaturedCSSTheme.heroPillText, for: .normal)
         sourcesPillButton.titleLabel?.font = UIFont.systemFont(ofSize: 12.5, weight: .heavy)
         sourcesPillButton.titleLabel?.lineBreakMode = .byClipping
-        sourcesPillButton.backgroundColor = FeaturedCSSTheme.white
+        sourcesPillButton.backgroundColor = FeaturedCSSTheme.heroPillBg
         sourcesPillButton.layer.cornerRadius = 15
         sourcesPillButton.contentEdgeInsets = UIEdgeInsets(top: 5, left: 10, bottom: 5, right: 10)
         sourcesPillButton.setContentCompressionResistancePriority(.required, for: .horizontal)
@@ -1649,6 +1782,54 @@ private final class FeaturedWebScrollHeaderView: UIView, UITextFieldDelegate {
 
     @objc private func handleSourcesTap() {
         onOpenSourcesTapped?()
+    }
+
+    func refreshTheme() {
+        let style = FeaturedThemeManager.currentInterfaceStyle
+        let isDark = FeaturedCSSTheme.isDark
+        self.overrideUserInterfaceStyle = style
+
+        heroGradient.colors = FeaturedCSSTheme.heroGradientColors
+        heroGradient.borderColor = UIColor.white.withAlphaComponent(isDark ? 0.24 : 0.34).cgColor
+        heroCard.layer.shadowColor = (isDark ? UIColor.black : FeaturedCSSTheme.blue).cgColor
+        heroCard.layer.shadowOpacity = isDark ? 0.45 : 0.22
+
+        for pill in [downloadedPillButton, sourcesPillButton] {
+            pill.backgroundColor = FeaturedCSSTheme.heroPillBg
+            pill.setTitleColor(FeaturedCSSTheme.heroPillText, for: .normal)
+            pill.layer.borderWidth = isDark ? 1.0 : 0.0
+            pill.layer.borderColor = UIColor.white.withAlphaComponent(0.24).cgColor
+        }
+
+        filterStatusPillButton.backgroundColor = UIColor.white.withAlphaComponent(isDark ? 0.14 : 0.18)
+        filterStatusPillButton.layer.borderColor = UIColor.white.withAlphaComponent(isDark ? 0.30 : 0.35).cgColor
+
+        searchBoxView.backgroundColor = FeaturedCSSTheme.white
+        searchBoxView.layer.borderColor = FeaturedCSSTheme.cardBorder.cgColor
+        searchBoxView.layer.shadowColor = (isDark ? UIColor.black : FeaturedCSSTheme.blue).cgColor
+        searchBoxView.layer.shadowOpacity = isDark ? 0.28 : 0.04
+
+        searchTextField.textColor = FeaturedCSSTheme.pureBlack
+        searchTextField.keyboardAppearance = isDark ? .dark : .default
+        searchTextField.attributedPlaceholder = NSAttributedString(
+            string: "Tìm tên App, Game, tác giả, Bundle ID...",
+            attributes: [.foregroundColor: FeaturedCSSTheme.darkGray.withAlphaComponent(isDark ? 0.72 : 0.6)]
+        )
+
+        sectionIconBox.backgroundColor = FeaturedCSSTheme.blue.withAlphaComponent(isDark ? 0.18 : 0.14)
+        sectionIconImageView.tintColor = FeaturedCSSTheme.blue
+        sectionTitleLabel.textColor = FeaturedCSSTheme.blue
+
+        quickSwitchSourceButton.setTitleColor(FeaturedCSSTheme.purple, for: .normal)
+        quickSwitchSourceButton.backgroundColor = FeaturedCSSTheme.purplePillBg
+        quickSwitchSourceButton.layer.borderColor = FeaturedCSSTheme.purple.withAlphaComponent(isDark ? 0.42 : 0.28).cgColor
+    }
+
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        if previousTraitCollection?.userInterfaceStyle != traitCollection.userInterfaceStyle {
+            refreshTheme()
+        }
     }
 
     @objc private func handleFilterPillTap() {
@@ -1969,6 +2150,42 @@ private final class FeaturedCompactFloatingBarView: UIView, UITextFieldDelegate 
         refreshActiveQueryDot()
     }
 
+    func refreshTheme() {
+        let style = FeaturedThemeManager.currentInterfaceStyle
+        let isDark = FeaturedCSSTheme.isDark
+        self.overrideUserInterfaceStyle = style
+
+        for container in [downloadButtonContainer, searchButtonContainer, searchContainer] {
+            container.backgroundColor = FeaturedCSSTheme.floatingBg
+            container.layer.borderColor = FeaturedCSSTheme.cardBorder.cgColor
+            container.layer.shadowColor = (isDark ? UIColor.black : FeaturedCSSTheme.primary).cgColor
+            container.layer.shadowOpacity = isDark ? 0.38 : 0.14
+        }
+
+        downloadIconButton.tintColor = FeaturedCSSTheme.blue
+        searchIconButton.tintColor = FeaturedCSSTheme.blue
+        searchIconView.tintColor = FeaturedCSSTheme.blue
+
+        badgeLabel.backgroundColor = FeaturedCSSTheme.blue
+        badgeLabel.layer.borderColor = FeaturedCSSTheme.white.cgColor
+        activeQueryDot.backgroundColor = FeaturedCSSTheme.blue
+        activeQueryDot.layer.borderColor = FeaturedCSSTheme.white.cgColor
+
+        searchTextField.textColor = FeaturedCSSTheme.pureBlack
+        searchTextField.keyboardAppearance = isDark ? .dark : .default
+        searchTextField.attributedPlaceholder = NSAttributedString(
+            string: "Tìm tên App, Game, tác giả, Bundle ID...",
+            attributes: [.foregroundColor: FeaturedCSSTheme.darkGray.withAlphaComponent(isDark ? 0.72 : 0.6)]
+        )
+    }
+
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        if previousTraitCollection?.userInterfaceStyle != traitCollection.userInterfaceStyle {
+            refreshTheme()
+        }
+    }
+
     func textFieldShouldReturn(_ textField: UITextField) -> Bool {
         textField.resignFirstResponder()
         return true
@@ -1978,12 +2195,12 @@ private final class FeaturedCompactFloatingBarView: UIView, UITextFieldDelegate 
 private final class FeaturedHubAppCollectionViewCell: UICollectionViewCell {
     static let reuseIdentifier = "FeaturedHubAppCollectionViewCell"
 
-    private static let placeholderIconImage: UIImage? = {
+    private static var placeholderIconImage: UIImage? {
         UIImage(systemName: "app.badge.fill")?.withTintColor(
-            FeaturedCSSTheme.blue.withAlphaComponent(0.35),
+            FeaturedCSSTheme.blue.withAlphaComponent(FeaturedCSSTheme.isDark ? 0.50 : 0.35),
             renderingMode: .alwaysOriginal
         )
-    }()
+    }
 
     private static let summaryAttributes: [NSAttributedString.Key: Any] = {
         let paragraphStyle = NSMutableParagraphStyle()
@@ -2182,7 +2399,39 @@ private final class FeaturedHubAppCollectionViewCell: UICollectionViewCell {
         onActionTapped?()
     }
 
+    private func refreshCardDynamicLayers() {
+        let style = FeaturedThemeManager.currentInterfaceStyle
+        let isDark = FeaturedCSSTheme.isDark
+        self.overrideUserInterfaceStyle = style
+        self.contentView.overrideUserInterfaceStyle = style
+
+        cardView.backgroundColor = FeaturedCSSTheme.white
+        cardView.layer.borderColor = FeaturedCSSTheme.cardBorder.cgColor
+
+        iconImageView.backgroundColor = FeaturedCSSTheme.light
+        iconImageView.layer.borderColor = FeaturedCSSTheme.innerBorder.cgColor
+
+        sourceBadgeView.backgroundColor = FeaturedCSSTheme.infoBg
+        sourceBadgeView.layer.borderColor = FeaturedCSSTheme.blue.withAlphaComponent(isDark ? 0.36 : 0.22).cgColor
+        sourceBadgeLabel.textColor = FeaturedCSSTheme.blue
+
+        nameLabel.textColor = FeaturedCSSTheme.pureBlack
+        bundleIDLabel.textColor = FeaturedCSSTheme.blue
+        metaLabel.textColor = FeaturedCSSTheme.darkGray
+
+        progressBarBg.backgroundColor = FeaturedCSSTheme.blue.withAlphaComponent(isDark ? 0.20 : 0.12)
+        progressBarFill.backgroundColor = FeaturedCSSTheme.blue
+    }
+
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        if previousTraitCollection?.userInterfaceStyle != traitCollection.userInterfaceStyle {
+            refreshCardDynamicLayers()
+        }
+    }
+
     func configure(with app: FeaturedAppItem, isDownloaded: Bool, activeProgress: Double?) {
+        refreshCardDynamicLayers()
         imageLoadTask?.cancel()
         let targetKey = app.downloadURL.absoluteString
         currentDownloadKey = targetKey
@@ -2220,11 +2469,12 @@ private final class FeaturedHubAppCollectionViewCell: UICollectionViewCell {
     }
 
     func updateDownloadState(isDownloaded: Bool, activeProgress: Double?) {
+        let isDark = FeaturedCSSTheme.isDark
         if let progress = activeProgress {
             let percent = Int((progress * 100).rounded())
             actionButton.setTitle("⏳ \(percent)%", for: .normal)
             actionButton.setTitleColor(FeaturedCSSTheme.blue, for: .normal)
-            actionButton.backgroundColor = FeaturedCSSTheme.blue.withAlphaComponent(0.14)
+            actionButton.backgroundColor = FeaturedCSSTheme.blue.withAlphaComponent(isDark ? 0.20 : 0.14)
             actionButton.layer.borderWidth = 1.2
             actionButton.layer.borderColor = FeaturedCSSTheme.blue.withAlphaComponent(0.45).cgColor
 
@@ -2233,15 +2483,17 @@ private final class FeaturedHubAppCollectionViewCell: UICollectionViewCell {
             progressWidthConstraint.constant = maxWidth * CGFloat(min(max(progress, 0.03), 1.0))
         } else if isDownloaded {
             actionButton.setTitle("✍️ KÝ APP", for: .normal)
-            actionButton.setTitleColor(FeaturedCSSTheme.white, for: .normal)
+            actionButton.setTitleColor(FeaturedCSSTheme.pureWhite, for: .normal)
             actionButton.backgroundColor = FeaturedCSSTheme.green
-            actionButton.layer.borderWidth = 0
+            actionButton.layer.borderWidth = isDark ? 0.8 : 0
+            actionButton.layer.borderColor = UIColor.white.withAlphaComponent(0.18).cgColor
             progressBarBg.isHidden = true
         } else {
             actionButton.setTitle("⬇️ TẢI VỀ", for: .normal)
-            actionButton.setTitleColor(FeaturedCSSTheme.white, for: .normal)
+            actionButton.setTitleColor(FeaturedCSSTheme.pureWhite, for: .normal)
             actionButton.backgroundColor = FeaturedCSSTheme.blue
-            actionButton.layer.borderWidth = 0
+            actionButton.layer.borderWidth = isDark ? 0.8 : 0
+            actionButton.layer.borderColor = UIColor.white.withAlphaComponent(0.18).cgColor
             progressBarBg.isHidden = true
         }
     }
@@ -2309,14 +2561,52 @@ private final class FeaturedAppFullInfoPopupViewController: UIViewController {
     }
 
     deinit {
+        NotificationCenter.default.removeObserver(self)
         iconLoadTask?.cancel()
     }
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        overrideUserInterfaceStyle = .light
+        overrideUserInterfaceStyle = FeaturedThemeManager.currentInterfaceStyle
         setupViews()
         populateAppData()
+        applyPopupTheme()
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(handlePopupThemeChanged),
+            name: FeaturedThemeManager.didChangeNotification,
+            object: nil
+        )
+    }
+
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        if previousTraitCollection?.userInterfaceStyle != traitCollection.userInterfaceStyle {
+            applyPopupTheme()
+        }
+    }
+
+    @objc private func handlePopupThemeChanged() {
+        applyPopupTheme()
+    }
+
+    private func applyPopupTheme() {
+        let isDark = FeaturedCSSTheme.isDark
+        overrideUserInterfaceStyle = FeaturedThemeManager.currentInterfaceStyle
+        dimView.backgroundColor = UIColor.black.withAlphaComponent(isDark ? 0.65 : 0.45)
+        containerCard.backgroundColor = FeaturedCSSTheme.white
+        containerCard.layer.borderColor = FeaturedCSSTheme.cardBorder.cgColor
+        containerCard.layer.shadowOpacity = isDark ? 0.50 : 0.22
+        iconImageView.backgroundColor = FeaturedCSSTheme.light
+        iconImageView.layer.borderColor = FeaturedCSSTheme.innerBorder.cgColor
+        infoBoxView.backgroundColor = FeaturedCSSTheme.light
+        infoBoxView.layer.borderColor = FeaturedCSSTheme.innerBorder.cgColor
+        descriptionTextView.backgroundColor = FeaturedCSSTheme.infoBg.withAlphaComponent(isDark ? 0.72 : 0.55)
+        descriptionTextView.layer.borderColor = FeaturedCSSTheme.innerBorder.cgColor
+        descriptionTextView.textColor = FeaturedCSSTheme.darkGray
+        closeButton.backgroundColor = FeaturedCSSTheme.light
+        closeButton.setTitleColor(FeaturedCSSTheme.darkGray, for: .normal)
+        closeButton.layer.borderColor = FeaturedCSSTheme.border.cgColor
     }
 
     override func viewWillDisappear(_ animated: Bool) {
@@ -2527,6 +2817,7 @@ private final class FeaturedDownloadedIPAsManagerViewController: UIViewControlle
     private let emptyLabel = UILabel()
     private let heroGradientLayer = CAGradientLayer()
     private weak var heroCardRef: UIView?
+    private weak var closeBtnRef: UIButton?
     private weak var clearAllBtnRef: UIButton?
     private var entries: [FeaturedDownloadedIPAEntry] = []
 
@@ -2536,7 +2827,8 @@ private final class FeaturedDownloadedIPAsManagerViewController: UIViewControlle
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        overrideUserInterfaceStyle = .light
+        overrideUserInterfaceStyle = FeaturedThemeManager.currentInterfaceStyle
+        navigationController?.overrideUserInterfaceStyle = FeaturedThemeManager.currentInterfaceStyle
         navigationController?.setNavigationBarHidden(true, animated: false)
 
         backgroundView.translatesAutoresizingMaskIntoConstraints = false
@@ -2586,7 +2878,40 @@ private final class FeaturedDownloadedIPAsManagerViewController: UIViewControlle
             name: FeaturedIPADownloadCenter.stateDidChangeNotification,
             object: nil
         )
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(refreshModalTheme),
+            name: FeaturedThemeManager.didChangeNotification,
+            object: nil
+        )
+        refreshModalTheme()
         reloadDataEntries()
+    }
+
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        if previousTraitCollection?.userInterfaceStyle != traitCollection.userInterfaceStyle {
+            refreshModalTheme()
+        }
+    }
+
+    @objc private func refreshModalTheme() {
+        let style = FeaturedThemeManager.currentInterfaceStyle
+        let isDark = FeaturedCSSTheme.isDark
+        overrideUserInterfaceStyle = style
+        navigationController?.overrideUserInterfaceStyle = style
+        backgroundView.refreshColors()
+        heroGradientLayer.colors = FeaturedCSSTheme.heroGradientColors
+        heroGradientLayer.borderWidth = 1.1
+        heroGradientLayer.borderColor = UIColor.white.withAlphaComponent(isDark ? 0.24 : 0.34).cgColor
+        heroCardRef?.layer.shadowColor = (isDark ? UIColor.black : FeaturedCSSTheme.blue).cgColor
+        heroCardRef?.layer.shadowOpacity = isDark ? 0.42 : 0.20
+        closeBtnRef?.backgroundColor = FeaturedCSSTheme.heroPillBg
+        closeBtnRef?.setTitleColor(FeaturedCSSTheme.heroPillText, for: .normal)
+        closeBtnRef?.layer.borderWidth = isDark ? 1.0 : 0.0
+        closeBtnRef?.layer.borderColor = UIColor.white.withAlphaComponent(0.24).cgColor
+        emptyLabel.textColor = FeaturedCSSTheme.darkGray
+        tableView.reloadData()
     }
 
     override func viewDidLayoutSubviews() {
@@ -2611,7 +2936,7 @@ private final class FeaturedDownloadedIPAsManagerViewController: UIViewControlle
         heroCard.layer.shadowRadius = 12
         heroCard.layer.shadowOpacity = 0.20
 
-        heroGradientLayer.colors = [FeaturedCSSTheme.heroStart, FeaturedCSSTheme.heroEnd]
+        heroGradientLayer.colors = FeaturedCSSTheme.heroGradientColors
         heroGradientLayer.startPoint = CGPoint(x: 0, y: 0)
         heroGradientLayer.endPoint = CGPoint(x: 1, y: 1)
         heroGradientLayer.cornerRadius = 16
@@ -2622,13 +2947,14 @@ private final class FeaturedDownloadedIPAsManagerViewController: UIViewControlle
         let closeBtn = UIButton(type: .system)
         closeBtn.translatesAutoresizingMaskIntoConstraints = false
         closeBtn.setTitle("Đóng", for: .normal)
-        closeBtn.setTitleColor(FeaturedCSSTheme.blue, for: .normal)
+        closeBtn.setTitleColor(FeaturedCSSTheme.heroPillText, for: .normal)
         closeBtn.titleLabel?.font = UIFont.systemFont(ofSize: 13, weight: .bold)
-        closeBtn.backgroundColor = FeaturedCSSTheme.white
+        closeBtn.backgroundColor = FeaturedCSSTheme.heroPillBg
         closeBtn.layer.cornerRadius = 14
         closeBtn.contentEdgeInsets = UIEdgeInsets(top: 5, left: 12, bottom: 5, right: 12)
         closeBtn.addTarget(self, action: #selector(closeTapped), for: .touchUpInside)
         heroCard.addSubview(closeBtn)
+        self.closeBtnRef = closeBtn
 
         let titleStack = UIStackView()
         titleStack.translatesAutoresizingMaskIntoConstraints = false
@@ -2792,12 +3118,13 @@ private final class FeaturedDownloadedIPAsManagerViewController: UIViewControlle
         let fileURL = FeaturedIPADownloadCenter.shared.localFileURL(for: entry)
 
         let modalVC = UIViewController()
+        modalVC.overrideUserInterfaceStyle = FeaturedThemeManager.currentInterfaceStyle
         modalVC.modalPresentationStyle = .overFullScreen
         modalVC.modalTransitionStyle = .crossDissolve
 
         let dim = UIView()
         dim.translatesAutoresizingMaskIntoConstraints = false
-        dim.backgroundColor = UIColor.black.withAlphaComponent(0.4)
+        dim.backgroundColor = UIColor.black.withAlphaComponent(FeaturedCSSTheme.isDark ? 0.65 : 0.40)
         modalVC.view.addSubview(dim)
 
         let card = UIView()

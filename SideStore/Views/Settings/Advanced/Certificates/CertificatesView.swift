@@ -5,29 +5,94 @@
 //
 
 import SwiftUI
+import UIKit
 import SideSign
 import UniformTypeIdentifiers
 
 private enum CertCSSTheme {
     static let white = Color.white
-    static let pureBlack = Color.black
-    static let light = Color(red: 245/255, green: 248/255, blue: 255/255)
-    static let border = Color(red: 220/255, green: 226/255, blue: 236/255)
-    static let innerBorder = Color(red: 222/255, green: 229/255, blue: 240/255)
-    static let blue = Color(red: 0/255, green: 123/255, blue: 255/255)
-    static let purple = Color(red: 111/255, green: 66/255, blue: 193/255)
-    static let green = Color(red: 40/255, green: 167/255, blue: 69/255)
-    static let magenta = Color(red: 255/255, green: 0/255, blue: 255/255)
-    static let dark = Color.black
+    static let cardBackground = Color(UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor(red: 26/255, green: 30/255, blue: 44/255, alpha: 1.0)
+            : UIColor.white
+    })
+    static let floatingPillBg = Color(UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor(red: 28/255, green: 33/255, blue: 48/255, alpha: 0.94)
+            : UIColor.white.withAlphaComponent(0.95)
+    })
+    static let pureBlack = Color(UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor(red: 242/255, green: 245/255, blue: 252/255, alpha: 1.0)
+            : UIColor.black
+    })
+    static let subText = Color(UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor(red: 160/255, green: 172/255, blue: 196/255, alpha: 1.0)
+            : UIColor(red: 95/255, green: 106/255, blue: 125/255, alpha: 1.0)
+    })
+    static let light = Color(UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor(red: 34/255, green: 40/255, blue: 58/255, alpha: 1.0)
+            : UIColor(red: 245/255, green: 248/255, blue: 255/255, alpha: 1.0)
+    })
+    static let border = Color(UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor(red: 52/255, green: 60/255, blue: 84/255, alpha: 1.0)
+            : UIColor(red: 220/255, green: 226/255, blue: 236/255, alpha: 1.0)
+    })
+    static let innerBorder = Color(UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor(red: 58/255, green: 67/255, blue: 94/255, alpha: 1.0)
+            : UIColor(red: 222/255, green: 229/255, blue: 240/255, alpha: 1.0)
+    })
+    static let blue = Color(UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor(red: 56/255, green: 152/255, blue: 255/255, alpha: 1.0)
+            : UIColor(red: 0/255, green: 123/255, blue: 255/255, alpha: 1.0)
+    })
+    static let heroBlue = Color(red: 0/255, green: 123/255, blue: 255/255)
+    static let purple = Color(UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor(red: 152/255, green: 112/255, blue: 240/255, alpha: 1.0)
+            : UIColor(red: 111/255, green: 66/255, blue: 193/255, alpha: 1.0)
+    })
+    static let green = Color(UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor(red: 50/255, green: 205/255, blue: 90/255, alpha: 1.0)
+            : UIColor(red: 40/255, green: 167/255, blue: 69/255, alpha: 1.0)
+    })
+    static let magenta = Color(UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor(red: 255/255, green: 105/255, blue: 225/255, alpha: 1.0)
+            : UIColor(red: 220/255, green: 53/255, blue: 145/255, alpha: 1.0)
+    })
+    static let dark = pureBlack
 
-    static let bgGradient = LinearGradient(
-        gradient: Gradient(colors: [
-            Color(red: 243/255, green: 224/255, blue: 255/255),
-            Color(red: 224/255, green: 247/255, blue: 255/255)
-        ]),
-        startPoint: .topLeading,
-        endPoint: .bottomTrailing
-    )
+    static let bgGradientStart = Color(UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor(red: 13/255, green: 15/255, blue: 24/255, alpha: 1.0)
+            : UIColor(red: 243/255, green: 224/255, blue: 255/255, alpha: 1.0)
+    })
+    static let bgGradientEnd = Color(UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor(red: 19/255, green: 24/255, blue: 38/255, alpha: 1.0)
+            : UIColor(red: 224/255, green: 247/255, blue: 255/255, alpha: 1.0)
+    })
+
+    static var bgGradient: LinearGradient {
+        LinearGradient(
+            gradient: Gradient(colors: [bgGradientStart, bgGradientEnd]),
+            startPoint: .topLeading,
+            endPoint: .bottomTrailing
+        )
+    }
+
+    static let cardShadow = Color(UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor.black.withAlphaComponent(0.32)
+            : UIColor(red: 0/255, green: 123/255, blue: 255/255, alpha: 0.09)
+    })
 
     static let heroGradient = LinearGradient(
         gradient: Gradient(colors: [
@@ -38,11 +103,13 @@ private enum CertCSSTheme {
         endPoint: .bottomTrailing
     )
 
-    static let accentUnderlineGradient = LinearGradient(
-        gradient: Gradient(colors: [blue, purple]),
-        startPoint: .leading,
-        endPoint: .trailing
-    )
+    static var accentUnderlineGradient: LinearGradient {
+        LinearGradient(
+            gradient: Gradient(colors: [blue, purple]),
+            startPoint: .leading,
+            endPoint: .trailing
+        )
+    }
 
     static let cornerRadius: CGFloat = 18.0
     static let innerCornerRadius: CGFloat = 14.0
@@ -119,7 +186,7 @@ struct CertificatesView: View {
                         onDeactivate: { showDeactivateConfirmation = true }
                     )
                     .foregroundColor(CertCSSTheme.pureBlack)
-                    .listRowBackground(CertCSSTheme.white)
+                    .listRowBackground(CertCSSTheme.cardBackground)
                     
                     CertificatesListView(
                         viewModel: viewModel,
@@ -143,7 +210,7 @@ struct CertificatesView: View {
                         onDelete: { certificateToDelete = $0; showDeleteConfirmation = true }
                     )
                     .foregroundColor(CertCSSTheme.pureBlack)
-                    .listRowBackground(CertCSSTheme.white)
+                    .listRowBackground(CertCSSTheme.cardBackground)
                 }
                 #if !os(tvOS)
                 .listStyle(.insetGrouped)
@@ -160,8 +227,6 @@ struct CertificatesView: View {
             
             if viewModel.isLoading { LoadingOverlay() }
         }
-        .environment(\.colorScheme, .light)
-        .preferredColorScheme(.light)
         .navigationTitle("Chứng chỉ")
         #if !os(tvOS)
         .navigationBarTitleDisplayMode(.inline)
@@ -261,7 +326,7 @@ struct CertificatesView: View {
                                 .font(.system(size: 12.5, weight: .semibold, design: .monospaced))
                                 .foregroundColor(CertCSSTheme.magenta)
                                 .padding(.vertical, 6)
-                                .listRowBackground(CertCSSTheme.white)
+                                .listRowBackground(CertCSSTheme.cardBackground)
                         }
                     }
                     .modifier(ClearListBackgroundModifier())
@@ -280,7 +345,6 @@ struct CertificatesView: View {
                     }
                 }
             }
-            .preferredColorScheme(.light)
         }
         .alert("Đặt mật khẩu xuất chứng chỉ", isPresented: $showExportPasswordPrompt) {
             SecureField("Nhập mật khẩu bảo vệ...", text: $exportPasswordInput)
@@ -377,13 +441,13 @@ struct CertificatesView: View {
                 .foregroundColor(viewModel.isGlobalHideActive ? CertCSSTheme.purple : CertCSSTheme.blue)
                 .padding(.horizontal, 12)
                 .frame(height: 34)
-                .background(CertCSSTheme.white.opacity(0.95))
+                .background(CertCSSTheme.floatingPillBg)
                 .cornerRadius(17)
                 .overlay(
                     RoundedRectangle(cornerRadius: 17)
                         .stroke(CertCSSTheme.border, lineWidth: 1)
                 )
-                .shadow(color: Color.black.opacity(0.12), radius: 6, x: 0, y: 2)
+                .shadow(color: CertCSSTheme.cardShadow, radius: 6, x: 0, y: 2)
             }
             .buttonStyle(.plain)
             
@@ -394,13 +458,13 @@ struct CertificatesView: View {
                     .font(.system(size: 15, weight: .bold))
                     .foregroundColor(viewModel.team == nil ? Color.gray.opacity(0.5) : CertCSSTheme.blue)
                     .frame(width: 34, height: 34)
-                    .background(CertCSSTheme.white.opacity(0.95))
+                    .background(CertCSSTheme.floatingPillBg)
                     .cornerRadius(17)
                     .overlay(
                         RoundedRectangle(cornerRadius: 17)
                             .stroke(CertCSSTheme.border, lineWidth: 1)
                     )
-                    .shadow(color: Color.black.opacity(0.12), radius: 6, x: 0, y: 2)
+                    .shadow(color: CertCSSTheme.cardShadow, radius: 6, x: 0, y: 2)
             }
             .buttonStyle(.plain)
             .disabled(viewModel.team == nil)
@@ -412,13 +476,13 @@ struct CertificatesView: View {
                     .font(.system(size: 14, weight: .bold))
                     .foregroundColor(CertCSSTheme.purple)
                     .frame(width: 34, height: 34)
-                    .background(CertCSSTheme.white.opacity(0.95))
+                    .background(CertCSSTheme.floatingPillBg)
                     .cornerRadius(17)
                     .overlay(
                         RoundedRectangle(cornerRadius: 17)
                             .stroke(CertCSSTheme.border, lineWidth: 1)
                     )
-                    .shadow(color: Color.black.opacity(0.12), radius: 6, x: 0, y: 2)
+                    .shadow(color: CertCSSTheme.cardShadow, radius: 6, x: 0, y: 2)
             }
             .buttonStyle(.plain)
         }
@@ -467,7 +531,7 @@ struct CertificatesView: View {
                             Text("Tạo mới")
                                 .font(.system(size: 12.5, weight: .bold))
                         }
-                        .foregroundColor(CertCSSTheme.blue)
+                        .foregroundColor(CertCSSTheme.heroBlue)
                         .padding(.horizontal, 15)
                         .padding(.vertical, 8)
                         .background(CertCSSTheme.white)
@@ -538,10 +602,7 @@ struct CertificatesView: View {
         )
         let detailVC = UIHostingController(
             rootView: CertificateDetailView(certificate: cert, portalMetadata: metadata, viewModel: viewModel)
-                .environment(\.colorScheme, .light)
-                .preferredColorScheme(.light)
         )
-        detailVC.overrideUserInterfaceStyle = .light
         #if !os(tvOS)
         let appearance = UINavigationBarAppearance()
         appearance.configureWithDefaultBackground()
@@ -619,7 +680,7 @@ struct CertificatesView: View {
 private struct LoadingOverlay: View {
     var body: some View {
         ZStack {
-            Color.black.opacity(0.24).ignoresSafeArea()
+            Color.black.opacity(0.32).ignoresSafeArea()
             VStack(spacing: 12) {
                 ProgressView()
                     .tint(CertCSSTheme.blue)
@@ -630,13 +691,13 @@ private struct LoadingOverlay: View {
             }
             .padding(.horizontal, 28)
             .padding(.vertical, 22)
-            .background(CertCSSTheme.white)
+            .background(CertCSSTheme.cardBackground)
             .clipShape(RoundedRectangle(cornerRadius: CertCSSTheme.cornerRadius, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: CertCSSTheme.cornerRadius, style: .continuous)
                     .stroke(CertCSSTheme.border, lineWidth: 1.1)
             )
-            .shadow(color: CertCSSTheme.blue.opacity(0.22), radius: 14, x: 0, y: 6)
+            .shadow(color: CertCSSTheme.cardShadow, radius: 14, x: 0, y: 6)
         }
     }
 }
@@ -811,19 +872,19 @@ private struct CreateCertificateSheetView: View {
                                 )
                             }
                             .padding(14)
-                            .background(CertCSSTheme.white)
+                            .background(CertCSSTheme.cardBackground)
                             .clipShape(RoundedRectangle(cornerRadius: CertCSSTheme.cornerRadius, style: .continuous))
                             .overlay(
                                 RoundedRectangle(cornerRadius: CertCSSTheme.cornerRadius, style: .continuous)
                                     .stroke(CertCSSTheme.border, lineWidth: 1.1)
                             )
-                            .shadow(color: CertCSSTheme.blue.opacity(0.09), radius: 14, x: 0, y: 6)
+                            .shadow(color: CertCSSTheme.cardShadow, radius: 14, x: 0, y: 6)
                             
                             Text(isPaidWarningVisible
                                 ? "⚠️ Loại chứng chỉ này yêu cầu Tài khoản Nhà phát triển Apple trả phí (Paid Developer Account)."
                                 : "Chạm vào tên loại chứng chỉ màu tím để đổi loại khác và đặt tên thiết bị dễ nhớ để quản lý.")
                                 .font(.system(size: 12.5, weight: .semibold))
-                                .foregroundColor(isPaidWarningVisible ? CertCSSTheme.magenta : CertCSSTheme.pureBlack)
+                                .foregroundColor(isPaidWarningVisible ? CertCSSTheme.magenta : CertCSSTheme.subText)
                                 .padding(.horizontal, 4)
                                 .padding(.top, 2)
                         }
@@ -860,7 +921,5 @@ private struct CreateCertificateSheetView: View {
                 }
             }
         }
-        .environment(\.colorScheme, .light)
-        .preferredColorScheme(.light)
     }
 }

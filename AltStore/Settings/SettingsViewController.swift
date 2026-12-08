@@ -1551,26 +1551,23 @@ extension SettingsViewController
         }
 
         var originalIndexPath: IndexPath {
-            let storyboardTechyThingsSection = 5
-            let storyboardAdvancedSettingsSection = 8
-
             switch self {
             case .anisetteServers:
-                return IndexPath(row: AdvancedSettingsRow.anisetteServers.rawValue, section: storyboardAdvancedSettingsSection)
+                return IndexPath(row: AdvancedSettingsRow.anisetteServers.rawValue, section: Section.advancedSettings.rawValue)
             case .pairingAndDevices:
-                return IndexPath(row: AdvancedSettingsRow.pairingFileManagement.rawValue, section: storyboardAdvancedSettingsSection)
+                return IndexPath(row: AdvancedSettingsRow.pairingFileManagement.rawValue, section: Section.advancedSettings.rawValue)
             case .refreshAttempts:
-                return IndexPath(row: AdvancedSettingsRow.refreshAttempts.rawValue, section: storyboardAdvancedSettingsSection)
+                return IndexPath(row: AdvancedSettingsRow.refreshAttempts.rawValue, section: Section.advancedSettings.rawValue)
             case .refreshSideJITServer:
-                return IndexPath(row: AdvancedSettingsRow.refreshSideJITServer.rawValue, section: storyboardAdvancedSettingsSection)
+                return IndexPath(row: AdvancedSettingsRow.refreshSideJITServer.rawValue, section: Section.advancedSettings.rawValue)
             case .certificateManagement:
-                return IndexPath(row: AdvancedSettingsRow.certificateManagement.rawValue, section: storyboardAdvancedSettingsSection)
+                return IndexPath(row: AdvancedSettingsRow.certificateManagement.rawValue, section: Section.advancedSettings.rawValue)
             case .userCustomizations:
-                return IndexPath(row: AdvancedSettingsRow.userCustomizations.rawValue, section: storyboardAdvancedSettingsSection)
+                return IndexPath(row: AdvancedSettingsRow.userCustomizations.rawValue, section: Section.advancedSettings.rawValue)
             case .errorLog:
-                return IndexPath(row: TechyThingsRow.errorLog.rawValue, section: storyboardTechyThingsSection)
+                return IndexPath(row: TechyThingsRow.errorLog.rawValue, section: Section.techyThings.rawValue)
             case .clearCache:
-                return IndexPath(row: TechyThingsRow.clearCache.rawValue, section: storyboardTechyThingsSection)
+                return IndexPath(row: TechyThingsRow.clearCache.rawValue, section: Section.techyThings.rawValue)
             }
         }
     }
@@ -1659,6 +1656,11 @@ final class SettingsViewController: UITableViewController
     {
         super.viewDidLoad()
 
+        let nib = UINib(nibName: "SettingsHeaderFooterView", bundle: nil)
+        self.prototypeHeaderFooterView = nib.instantiate(withOwner: nil, options: nil)[0] as? SettingsHeaderFooterView
+        self.tableView.register(nib, forHeaderFooterViewReuseIdentifier: "HeaderFooterView")
+        self.tableView.register(AppearanceSelectorTableViewCell.self, forCellReuseIdentifier: AppearanceSelectorTableViewCell.reuseIdentifier)
+
         SettingsAppearanceMode.applyToAllWindows(SettingsAppearanceMode.current, animated: false)
         self.overrideUserInterfaceStyle = SettingsAppearanceMode.current.interfaceStyle
         self.tableView.overrideUserInterfaceStyle = SettingsAppearanceMode.current.interfaceStyle
@@ -1674,11 +1676,6 @@ final class SettingsViewController: UITableViewController
         self.navigationController?.interactivePopGestureRecognizer?.delegate = self
         self.navigationController?.interactivePopGestureRecognizer?.isEnabled = true
         #endif
-
-        let nib = UINib(nibName: "SettingsHeaderFooterView", bundle: nil)
-        self.prototypeHeaderFooterView = nib.instantiate(withOwner: nil, options: nil)[0] as? SettingsHeaderFooterView
-        self.tableView.register(nib, forHeaderFooterViewReuseIdentifier: "HeaderFooterView")
-        self.tableView.register(AppearanceSelectorTableViewCell.self, forCellReuseIdentifier: AppearanceSelectorTableViewCell.reuseIdentifier)
 
         self.versionLabel.attributedText = getVersionAttributedString()
         self.versionLabel.isUserInteractionEnabled = true
@@ -1842,6 +1839,7 @@ private extension SettingsViewController {
     }
 
     private func refreshDynamicCGColorsAndReload() {
+        guard self.isViewLoaded, self.prototypeHeaderFooterView != nil else { return }
         (self.tableView.backgroundView as? CSSGradientBackgroundView)?.refreshGradientColors()
 
         self.heroGradientLayer?.colors = [

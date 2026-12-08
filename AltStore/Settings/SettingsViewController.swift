@@ -36,7 +36,15 @@ private enum SettingsAppearanceMode: Int, CaseIterable {
         }
         set {
             UserDefaults.standard.set(newValue.rawValue, forKey: defaultsKey)
-            applyToAllWindows(newValue, animated: true)
+            if Thread.isMainThread {
+                MainActor.assumeIsolated {
+                    applyToAllWindows(newValue, animated: true)
+                }
+            } else {
+                Task { @MainActor in
+                    applyToAllWindows(newValue, animated: true)
+                }
+            }
         }
     }
 

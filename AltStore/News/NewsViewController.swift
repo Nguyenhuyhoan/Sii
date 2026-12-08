@@ -136,72 +136,72 @@ fileprivate enum GmailDisplayNameFormatter {
 fileprivate enum CSSTheme {
     static let uiWhite = UIColor { trait in
         trait.userInterfaceStyle == .dark
-            ? UIColor(red: 26/255, green: 30/255, blue: 44/255, alpha: 1.0)
+            ? UIColor(red: 27/255, green: 31/255, blue: 48/255, alpha: 1.0)
             : UIColor.white
     }
     static let uiBorder = UIColor { trait in
         trait.userInterfaceStyle == .dark
-            ? UIColor(red: 52/255, green: 60/255, blue: 84/255, alpha: 1.0)
+            ? UIColor(white: 1.0, alpha: 0.11)
             : UIColor(red: 220/255, green: 226/255, blue: 236/255, alpha: 1.0)
     }
     static let uiBlue = UIColor { trait in
         trait.userInterfaceStyle == .dark
-            ? UIColor(red: 56/255, green: 152/255, blue: 255/255, alpha: 1.0)
-            : UIColor(red: 0/255, green: 123/255, blue: 255/255, alpha: 1.0)
+            ? UIColor(red: 64/255, green: 156/255, blue: 255/255, alpha: 1.0)
+            : UIColor(red: 0/255, green: 122/255, blue: 255/255, alpha: 1.0)
     }
     static let uiDarkText = UIColor { trait in
         trait.userInterfaceStyle == .dark
-            ? UIColor(red: 242/255, green: 245/255, blue: 252/255, alpha: 1.0)
-            : UIColor(red: 18/255, green: 24/255, blue: 38/255, alpha: 1.0)
+            ? UIColor(red: 243/255, green: 246/255, blue: 252/255, alpha: 1.0)
+            : UIColor(red: 15/255, green: 20/255, blue: 32/255, alpha: 1.0)
     }
     static let uiPlaceholderText = UIColor { trait in
         trait.userInterfaceStyle == .dark
-            ? UIColor(red: 142/255, green: 154/255, blue: 178/255, alpha: 1.0)
+            ? UIColor(red: 148/255, green: 160/255, blue: 186/255, alpha: 1.0)
             : UIColor(red: 140/255, green: 150/255, blue: 168/255, alpha: 1.0)
     }
     static let uiBgGradientStart = UIColor { trait in
         trait.userInterfaceStyle == .dark
-            ? UIColor(red: 13/255, green: 15/255, blue: 24/255, alpha: 1.0)
-            : UIColor(red: 243/255, green: 224/255, blue: 255/255, alpha: 1.0)
+            ? UIColor(red: 17/255, green: 19/255, blue: 31/255, alpha: 1.0)
+            : UIColor(red: 243/255, green: 226/255, blue: 255/255, alpha: 1.0)
     }
     static let uiBgGradientEnd = UIColor { trait in
         trait.userInterfaceStyle == .dark
-            ? UIColor(red: 19/255, green: 24/255, blue: 38/255, alpha: 1.0)
-            : UIColor(red: 224/255, green: 247/255, blue: 255/255, alpha: 1.0)
+            ? UIColor(red: 12/255, green: 23/255, blue: 38/255, alpha: 1.0)
+            : UIColor(red: 224/255, green: 246/255, blue: 255/255, alpha: 1.0)
     }
 
     static let primary = SwiftUI.Color(uiBlue)
     static let secondary = SwiftUI.Color(UIColor { trait in
         trait.userInterfaceStyle == .dark
-            ? UIColor(red: 152/255, green: 112/255, blue: 240/255, alpha: 1.0)
+            ? UIColor(red: 162/255, green: 120/255, blue: 248/255, alpha: 1.0)
             : UIColor(red: 111/255, green: 66/255, blue: 193/255, alpha: 1.0)
     })
     static let darkAccent = secondary
     static let green = SwiftUI.Color(UIColor { trait in
         trait.userInterfaceStyle == .dark
-            ? UIColor(red: 50/255, green: 205/255, blue: 90/255, alpha: 1.0)
-            : UIColor(red: 40/255, green: 167/255, blue: 69/255, alpha: 1.0)
+            ? UIColor(red: 56/255, green: 212/255, blue: 96/255, alpha: 1.0)
+            : UIColor(red: 36/255, green: 162/255, blue: 68/255, alpha: 1.0)
     })
     static let red = SwiftUI.Color(UIColor { trait in
         trait.userInterfaceStyle == .dark
-            ? UIColor(red: 255/255, green: 85/255, blue: 102/255, alpha: 1.0)
+            ? UIColor(red: 255/255, green: 88/255, blue: 104/255, alpha: 1.0)
             : UIColor(red: 220/255, green: 53/255, blue: 69/255, alpha: 1.0)
     })
-    static let magenta = SwiftUI.Color(red: 255/255, green: 0/255, blue: 255/255)
+    static let magenta = SwiftUI.Color(UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor(red: 255/255, green: 82/255, blue: 142/255, alpha: 1.0)
+            : UIColor(red: 228/255, green: 30/255, blue: 99/255, alpha: 1.0)
+    })
 
     static let pinkGradientStart = SwiftUI.Color(red: 255/255, green: 90/255, blue: 165/255)
     static let pinkGradientEnd = SwiftUI.Color(red: 236/255, green: 38/255, blue: 143/255)
 
-    static let pureBlack = SwiftUI.Color(UIColor { trait in
-        trait.userInterfaceStyle == .dark
-            ? UIColor(red: 242/255, green: 245/255, blue: 252/255, alpha: 1.0)
-            : UIColor(red: 0/255, green: 0/255, blue: 0/255, alpha: 1.0)
-    })
+    static let pureBlack = SwiftUI.Color(uiDarkText)
     static let darkText = SwiftUI.Color(uiDarkText)
     static let subText = SwiftUI.Color(UIColor { trait in
         trait.userInterfaceStyle == .dark
-            ? UIColor(red: 160/255, green: 172/255, blue: 196/255, alpha: 1.0)
-            : UIColor(red: 95/255, green: 106/255, blue: 125/255, alpha: 1.0)
+            ? UIColor(red: 175/255, green: 186/255, blue: 210/255, alpha: 1.0)
+            : UIColor(red: 82/255, green: 92/255, blue: 112/255, alpha: 1.0)
     })
 
     static let bgGradientStart = SwiftUI.Color(uiBgGradientStart)
@@ -215,8 +215,16 @@ fileprivate enum CSSTheme {
         )
     }
 
-    static let heroStart = SwiftUI.Color(red: 0/255, green: 123/255, blue: 255/255).opacity(0.96)
-    static let heroEnd = SwiftUI.Color(red: 111/255, green: 66/255, blue: 193/255).opacity(0.94)
+    static let heroStart = SwiftUI.Color(UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor(red: 22/255, green: 106/255, blue: 228/255, alpha: 0.92)
+            : UIColor(red: 0/255, green: 123/255, blue: 255/255, alpha: 0.95)
+    })
+    static let heroEnd = SwiftUI.Color(UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor(red: 98/255, green: 54/255, blue: 184/255, alpha: 0.90)
+            : UIColor(red: 111/255, green: 66/255, blue: 193/255, alpha: 0.92)
+    })
 
     static var heroGradient: LinearGradient {
         LinearGradient(
@@ -266,18 +274,18 @@ fileprivate enum CSSTheme {
     static let cardBackground = SwiftUI.Color(uiWhite)
     static let cardHeaderBackground = SwiftUI.Color(UIColor { trait in
         trait.userInterfaceStyle == .dark
-            ? UIColor(red: 32/255, green: 37/255, blue: 54/255, alpha: 0.95)
+            ? UIColor(red: 33/255, green: 38/255, blue: 58/255, alpha: 0.95)
             : UIColor(red: 248/255, green: 249/255, blue: 250/255, alpha: 0.95)
     })
     static let innerRowBackground = SwiftUI.Color(UIColor { trait in
         trait.userInterfaceStyle == .dark
-            ? UIColor(red: 34/255, green: 40/255, blue: 58/255, alpha: 1.0)
-            : UIColor(red: 244/255, green: 247/255, blue: 254/255, alpha: 1.0)
+            ? UIColor(red: 36/255, green: 42/255, blue: 62/255, alpha: 1.0)
+            : UIColor(red: 245/255, green: 248/255, blue: 255/255, alpha: 1.0)
     })
     static let border = SwiftUI.Color(uiBorder)
     static let innerBorder = SwiftUI.Color(UIColor { trait in
         trait.userInterfaceStyle == .dark
-            ? UIColor(red: 58/255, green: 67/255, blue: 94/255, alpha: 1.0)
+            ? UIColor(white: 1.0, alpha: 0.09)
             : UIColor(red: 222/255, green: 229/255, blue: 240/255, alpha: 1.0)
     })
     static let shadow = SwiftUI.Color(UIColor { trait in
@@ -1035,7 +1043,7 @@ class NewsViewController: UICollectionViewController {
 
     #if !os(tvOS)
     override var preferredStatusBarStyle: UIStatusBarStyle {
-        return .default
+        return self.traitCollection.userInterfaceStyle == .dark ? .lightContent : .darkContent
     }
     #endif
 
@@ -1108,7 +1116,13 @@ class NewsViewController: UICollectionViewController {
     override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
         super.traitCollectionDidChange(previousTraitCollection)
         if traitCollection.hasDifferentColorAppearance(comparedTo: previousTraitCollection) {
+            #if !os(tvOS)
+            self.setNeedsStatusBarAppearanceUpdate()
+            #endif
+            let isDark = traitCollection.userInterfaceStyle == .dark
+            floatingBackButton?.backgroundColor = CSSTheme.uiWhite.withAlphaComponent(0.95)
             floatingBackButton?.layer.borderColor = CSSTheme.uiBorder.resolvedColor(with: traitCollection).cgColor
+            floatingBackButton?.layer.shadowOpacity = isDark ? 0.35 : 0.14
         }
     }
 }

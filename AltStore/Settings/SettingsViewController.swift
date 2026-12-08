@@ -1551,23 +1551,26 @@ extension SettingsViewController
         }
 
         var originalIndexPath: IndexPath {
+            let storyboardTechyThingsSection = 5
+            let storyboardAdvancedSettingsSection = 8
+
             switch self {
             case .anisetteServers:
-                return IndexPath(row: AdvancedSettingsRow.anisetteServers.rawValue, section: Section.advancedSettings.rawValue)
+                return IndexPath(row: AdvancedSettingsRow.anisetteServers.rawValue, section: storyboardAdvancedSettingsSection)
             case .pairingAndDevices:
-                return IndexPath(row: AdvancedSettingsRow.pairingFileManagement.rawValue, section: Section.advancedSettings.rawValue)
+                return IndexPath(row: AdvancedSettingsRow.pairingFileManagement.rawValue, section: storyboardAdvancedSettingsSection)
             case .refreshAttempts:
-                return IndexPath(row: AdvancedSettingsRow.refreshAttempts.rawValue, section: Section.advancedSettings.rawValue)
+                return IndexPath(row: AdvancedSettingsRow.refreshAttempts.rawValue, section: storyboardAdvancedSettingsSection)
             case .refreshSideJITServer:
-                return IndexPath(row: AdvancedSettingsRow.refreshSideJITServer.rawValue, section: Section.advancedSettings.rawValue)
+                return IndexPath(row: AdvancedSettingsRow.refreshSideJITServer.rawValue, section: storyboardAdvancedSettingsSection)
             case .certificateManagement:
-                return IndexPath(row: AdvancedSettingsRow.certificateManagement.rawValue, section: Section.advancedSettings.rawValue)
+                return IndexPath(row: AdvancedSettingsRow.certificateManagement.rawValue, section: storyboardAdvancedSettingsSection)
             case .userCustomizations:
-                return IndexPath(row: AdvancedSettingsRow.userCustomizations.rawValue, section: Section.advancedSettings.rawValue)
+                return IndexPath(row: AdvancedSettingsRow.userCustomizations.rawValue, section: storyboardAdvancedSettingsSection)
             case .errorLog:
-                return IndexPath(row: TechyThingsRow.errorLog.rawValue, section: Section.techyThings.rawValue)
+                return IndexPath(row: TechyThingsRow.errorLog.rawValue, section: storyboardTechyThingsSection)
             case .clearCache:
-                return IndexPath(row: TechyThingsRow.clearCache.rawValue, section: Section.techyThings.rawValue)
+                return IndexPath(row: TechyThingsRow.clearCache.rawValue, section: storyboardTechyThingsSection)
             }
         }
     }
@@ -3130,6 +3133,26 @@ extension SettingsViewController
     override func numberOfSections(in tableView: UITableView) -> Int
     {
         return Section.allCases.count
+    }
+
+    override func tableView(_ tableView: UITableView, titleForHeaderInSection section: Int) -> String?
+    {
+        return nil
+    }
+
+    override func tableView(_ tableView: UITableView, titleForFooterInSection section: Int) -> String?
+    {
+        return nil
+    }
+
+    override func tableView(_ tableView: UITableView, canEditRowAt indexPath: IndexPath) -> Bool
+    {
+        return false
+    }
+
+    override func tableView(_ tableView: UITableView, canMoveRowAt indexPath: IndexPath) -> Bool
+    {
+        return false
     }
 
     override func tableView(_ tableView: UITableView, heightForRowAt indexPath: IndexPath) -> CGFloat

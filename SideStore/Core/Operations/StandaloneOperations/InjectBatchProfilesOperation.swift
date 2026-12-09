@@ -33,6 +33,7 @@ final class InjectBatchProfilesOperation: BaseStandaloneOperation<StandaloneOper
             debugLog("[InjectBatchProfilesOperation] execute() took: \(String(format: "%.3fs", elapsed))")
         }
         try await super.executePreconditionCheck(parentProgress: parentProgress)
+        try Task.checkCancellation()
 
         guard !self.batches.isEmpty else {
             debugLog("[InjectBatchProfilesOperation] No pending profiles collected across batch, skipping")
@@ -57,36 +58,52 @@ final class InjectBatchProfilesOperation: BaseStandaloneOperation<StandaloneOper
         
         if !didTurnOffAndReset {
             // Trường hợp chạy qua Shortcut 2 giai đoạn (4G đã tắt sẵn từ bên ngoài) hoặc Wi-Fi:
-            // Reset sạch Minimuxer (Stop -> Sleep -> Start -> Wait) để tránh lỗi MinimuxerError 35
-            let isReady = await CellularRefreshManager.shared.resetAndPrepareMinimuxer(timeout: 6.0)
-            if !isReady {
+            // Làm mới endpoint và reset sạch Minimuxer với timeout gọn (3.8s) để đảm bảo tổng thời gian luôn nằm sâu dưới trần 30s của iOS.
+            await minimuxer.network.refreshEndpoint()
+            let isReady = await CellularRefreshManager.shared.resetAndPrepareMinimuxer(timeout: 3.8)
+            if !isReady && !Task.isCancelled {
                 try? await ensureMinimuxerReady()
             }
         }
         
+        let maxAttempts = 3
+
         do {
             for batch in sortedBatches {
+                try Task.checkCancellation()
                 debugLog("[InjectBatchProfilesOperation] Installing \(batch.profiles.count) profile(s) for \(batch.bundleID)...")
                 var mainProfile: ALTProvisioningProfile?
                 
                 for profileData in batch.profiles {
+                    try Task.checkCancellation()
+
                     if mainProfile == nil, let parsed = try? ALTProvisioningProfile(data: profileData) {
                         mainProfile = parsed
                     }
                     
                     var lastError: Error?
-                    for attempt in 1...3 {
+                    for attempt in 1...maxAttempts {
+                        try Task.checkCancellation()
                         do {
                             try await installProvisioningProfiles(profileData)
                             lastError = nil
                             break
                         } catch {
                             lastError = error
-                            debugLog("[InjectBatchProfilesOperation] Attempt \(attempt) failed for \(batch.bundleID), resetting muxer & retrying: \(error)")
-                            try? await Task.sleep(nanoseconds: 600_000_000)
-                            _ = await CellularRefreshManager.shared.resetAndPrepareMinimuxer(timeout: 6.0)
+                            debugLog("[InjectBatchProfilesOperation] Attempt \(attempt)/\(maxAttempts) failed for \(batch.bundleID): \(error)")
+
+                            // Chỉ sleep và reset Minimuxer khi VẪN CÒN lượt thử tiếp theo (không lãng phí 6s sau lần thử cuối!)
+                            if attempt < maxAttempts {
+                                let backoffNanoseconds: UInt64 = (attempt == 1) ? 350_000_000 : 500_000_000
+                                try? await Task.sleep(nanoseconds: backoffNanoseconds)
+                                try Task.checkCancellation()
+
+                                await minimuxer.network.refreshEndpoint()
+                                _ = await CellularRefreshManager.shared.resetAndPrepareMinimuxer(timeout: 3.0)
+                            }
                         }
                     }
+
                     if let error = lastError {
                         throw error
                     }

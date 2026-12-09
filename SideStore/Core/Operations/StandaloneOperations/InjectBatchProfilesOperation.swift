@@ -14,17 +14,14 @@ import Minimuxer
 
 final class InjectBatchProfilesOperation: BaseStandaloneOperation<StandaloneOperationContext, Void>, @unchecked Sendable {
     let batches: [PendingProfileBatch]
-    let skipInitialMinimuxerReset: Bool
     var onAppCompleted: (@Sendable (String) -> Void)?
 
     init(
         batches: [PendingProfileBatch],
         context: StandaloneOperationContext,
-        skipInitialMinimuxerReset: Bool = false,
         onAppCompleted: (@Sendable (String) -> Void)? = nil
     ) throws {
         self.batches = batches
-        self.skipInitialMinimuxerReset = skipInitialMinimuxerReset
         self.onAppCompleted = onAppCompleted
         try super.init(context: context)
     }
@@ -36,7 +33,6 @@ final class InjectBatchProfilesOperation: BaseStandaloneOperation<StandaloneOper
             let elapsed = CFAbsoluteTimeGetCurrent() - startTime
             debugLog("[InjectBatchProfilesOperation] execute() took: \(String(format: "%.3fs", elapsed))")
         }
-
         try await super.executePreconditionCheck(parentProgress: parentProgress)
         try Task.checkCancellation()
 
@@ -55,30 +51,25 @@ final class InjectBatchProfilesOperation: BaseStandaloneOperation<StandaloneOper
             return false
         }
 
-        debugLog("[InjectBatchProfilesOperation] Running batch injection for \(sortedBatches.count) app(s) (skipInitialReset=\(self.skipInitialMinimuxerReset))")
+        debugLog("[InjectBatchProfilesOperation] Running batch injection for \(sortedBatches.count) app(s)")
 
-        // Tắt 4G đúng 1 lần duy nhất (chỉ tác dụng khi làm mới trực tiếp trong App).
+        // Tắt 4G đúng 1 lần duy nhất.
         // Lưu ý: Nếu hàm này trả về true, nó ĐÃ tự gọi resetAndPrepareMinimuxer() bên trong.
         let didTurnOffAndReset = await CellularRefreshManager.shared.turnOffDataIfNeeded()
-
+        
         if !didTurnOffAndReset {
-            if self.skipInitialMinimuxerReset {
-                // Luồng Phím tắt Giai đoạn 2: Bên ngoài đã đợi VPN ổn định, gọi performBootSequence() và refreshEndpoint() mới tinh.
-                // Không đập đi reset lại lần 2 để tiết kiệm ~4s và tránh xung đột C-FFI; chỉ kiểm tra kết nối sẵn sàng.
-                let isReady = await CellularRefreshManager.shared.waitForMinimuxerReady(timeout: 3.0)
-                if !isReady && !Task.isCancelled {
-                    try? await ensureMinimuxerReady()
-                }
-            } else {
-                // Luồng chạy thông thường trong App (Wi-Fi hoặc chưa qua bước chuẩn bị trước):
-                await minimuxer.network.refreshEndpoint()
-                let isReady = await CellularRefreshManager.shared.resetAndPrepareMinimuxer(timeout: 3.8)
-                if !isReady && !Task.isCancelled {
-                    try? await ensureMinimuxerReady()
-                }
+            // Trường hợp chạy qua Shortcut 2 giai đoạn (4G đã tắt sẵn từ bên ngoài) hoặc Wi-Fi:
+            // Làm mới endpoint và reset sạch Minimuxer đúng 1 lần với timeout gọn (3.8s).
+            await minimuxer.network.refreshEndpoint()
+            let isReady = await CellularRefreshManager.shared.resetAndPrepareMinimuxer(timeout: 3.8)
+            if !isReady {
+                try Task.checkCancellation()
+                // Dùng `try` (không dùng `try?`): Nếu quên bật LocalDevVPN hoặc tunnel lỗi hẳn,
+                // thoát sớm ngay lập tức để Phím tắt bật lại 4G và tắt VPN, không giam máy chờ 24s.
+                try await ensureMinimuxerReady()
             }
         }
-
+        
         let maxAttempts = 3
 
         do {
@@ -86,14 +77,14 @@ final class InjectBatchProfilesOperation: BaseStandaloneOperation<StandaloneOper
                 try Task.checkCancellation()
                 debugLog("[InjectBatchProfilesOperation] Installing \(batch.profiles.count) profile(s) for \(batch.bundleID)...")
                 var mainProfile: ALTProvisioningProfile?
-
+                
                 for profileData in batch.profiles {
                     try Task.checkCancellation()
 
                     if mainProfile == nil, let parsed = try? ALTProvisioningProfile(data: profileData) {
                         mainProfile = parsed
                     }
-
+                    
                     var lastError: Error?
                     for attempt in 1...maxAttempts {
                         try Task.checkCancellation()
@@ -122,7 +113,8 @@ final class InjectBatchProfilesOperation: BaseStandaloneOperation<StandaloneOper
                     }
                 }
 
-                // Cập nhật Database ngay cho từng app (hỗ trợ cả chạy trong App lẫn chạy từ Phím tắt Giai đoạn 2)
+                // Cập nhật Database cho cả trường hợp chạy trong App (batch.app != nil)
+                // VÀ trường hợp chạy từ Shortcut Giai đoạn 2 đọc từ JSON (batch.app == nil)
                 let dbContext = batch.app?.managedObjectContext ?? self.context.dbBackgroundContext
                 let targetBundleID = batch.bundleID
                 let certStatus = batch.certStatus
@@ -143,7 +135,7 @@ final class InjectBatchProfilesOperation: BaseStandaloneOperation<StandaloneOper
                         )
                         appToUpdate = InstalledApp.first(satisfying: predicate, in: dbContext)
                     }
-
+                    
                     if let installedApp = appToUpdate {
                         if let certStatus = certStatus {
                             installedApp.certificateStatus = certStatus
@@ -158,15 +150,14 @@ final class InjectBatchProfilesOperation: BaseStandaloneOperation<StandaloneOper
                     }
                 }
 
-                // Báo hoàn tất ngay sau khi lưu DB từng app để bên ngoài rút dần danh sách stagedBatches tức thì
                 self.onAppCompleted?(batch.bundleID)
                 debugLog("[InjectBatchProfilesOperation] Successfully processed \(batch.bundleID)")
             }
-
-            // Bật lại 4G nếu trước đó App tự tắt nội bộ
+            
+            // Bật lại 4G ngay sau khi tiêm xong tất cả (nếu tắt nội bộ từ trong App)
             await CellularRefreshManager.shared.turnOnDataIfNeeded()
         } catch {
-            // Đảm bảo luôn bật lại 4G nội bộ nếu có lỗi bất ngờ
+            // Đảm bảo luôn bật lại 4G nếu có lỗi bất ngờ
             await CellularRefreshManager.shared.turnOnDataIfNeeded()
             throw error
         }

@@ -1,3 +1,4 @@
+
 //
 //  InjectBatchProfilesOperation.swift
 //  SideStore
@@ -13,14 +14,17 @@ import Minimuxer
 
 final class InjectBatchProfilesOperation: BaseStandaloneOperation<StandaloneOperationContext, Void>, @unchecked Sendable {
     let batches: [PendingProfileBatch]
+    let skipInitialMinimuxerReset: Bool
     var onAppCompleted: (@Sendable (String) -> Void)?
 
     init(
         batches: [PendingProfileBatch],
         context: StandaloneOperationContext,
+        skipInitialMinimuxerReset: Bool = false,
         onAppCompleted: (@Sendable (String) -> Void)? = nil
     ) throws {
         self.batches = batches
+        self.skipInitialMinimuxerReset = skipInitialMinimuxerReset
         self.onAppCompleted = onAppCompleted
         try super.init(context: context)
     }
@@ -32,6 +36,7 @@ final class InjectBatchProfilesOperation: BaseStandaloneOperation<StandaloneOper
             let elapsed = CFAbsoluteTimeGetCurrent() - startTime
             debugLog("[InjectBatchProfilesOperation] execute() took: \(String(format: "%.3fs", elapsed))")
         }
+
         try await super.executePreconditionCheck(parentProgress: parentProgress)
         try Task.checkCancellation()
 
@@ -50,22 +55,30 @@ final class InjectBatchProfilesOperation: BaseStandaloneOperation<StandaloneOper
             return false
         }
 
-        debugLog("[InjectBatchProfilesOperation] Running batch injection for \(sortedBatches.count) app(s)")
+        debugLog("[InjectBatchProfilesOperation] Running batch injection for \(sortedBatches.count) app(s) (skipInitialReset=\(self.skipInitialMinimuxerReset))")
 
-        // Tắt 4G đúng 1 lần duy nhất.
+        // Tắt 4G đúng 1 lần duy nhất (chỉ tác dụng khi làm mới trực tiếp trong App).
         // Lưu ý: Nếu hàm này trả về true, nó ĐÃ tự gọi resetAndPrepareMinimuxer() bên trong.
         let didTurnOffAndReset = await CellularRefreshManager.shared.turnOffDataIfNeeded()
-        
+
         if !didTurnOffAndReset {
-            // Trường hợp chạy qua Shortcut 2 giai đoạn (4G đã tắt sẵn từ bên ngoài) hoặc Wi-Fi:
-            // Làm mới endpoint và reset sạch Minimuxer với timeout gọn (3.8s) để đảm bảo tổng thời gian luôn nằm sâu dưới trần 30s của iOS.
-            await minimuxer.network.refreshEndpoint()
-            let isReady = await CellularRefreshManager.shared.resetAndPrepareMinimuxer(timeout: 3.8)
-            if !isReady && !Task.isCancelled {
-                try? await ensureMinimuxerReady()
+            if self.skipInitialMinimuxerReset {
+                // Luồng Phím tắt Giai đoạn 2: Bên ngoài đã đợi VPN ổn định, gọi performBootSequence() và refreshEndpoint() mới tinh.
+                // Không đập đi reset lại lần 2 để tiết kiệm ~4s và tránh xung đột C-FFI; chỉ kiểm tra kết nối sẵn sàng.
+                let isReady = await CellularRefreshManager.shared.waitForMinimuxerReady(timeout: 3.0)
+                if !isReady && !Task.isCancelled {
+                    try? await ensureMinimuxerReady()
+                }
+            } else {
+                // Luồng chạy thông thường trong App (Wi-Fi hoặc chưa qua bước chuẩn bị trước):
+                await minimuxer.network.refreshEndpoint()
+                let isReady = await CellularRefreshManager.shared.resetAndPrepareMinimuxer(timeout: 3.8)
+                if !isReady && !Task.isCancelled {
+                    try? await ensureMinimuxerReady()
+                }
             }
         }
-        
+
         let maxAttempts = 3
 
         do {
@@ -73,14 +86,14 @@ final class InjectBatchProfilesOperation: BaseStandaloneOperation<StandaloneOper
                 try Task.checkCancellation()
                 debugLog("[InjectBatchProfilesOperation] Installing \(batch.profiles.count) profile(s) for \(batch.bundleID)...")
                 var mainProfile: ALTProvisioningProfile?
-                
+
                 for profileData in batch.profiles {
                     try Task.checkCancellation()
 
                     if mainProfile == nil, let parsed = try? ALTProvisioningProfile(data: profileData) {
                         mainProfile = parsed
                     }
-                    
+
                     var lastError: Error?
                     for attempt in 1...maxAttempts {
                         try Task.checkCancellation()
@@ -92,7 +105,7 @@ final class InjectBatchProfilesOperation: BaseStandaloneOperation<StandaloneOper
                             lastError = error
                             debugLog("[InjectBatchProfilesOperation] Attempt \(attempt)/\(maxAttempts) failed for \(batch.bundleID): \(error)")
 
-                            // Chỉ sleep và reset Minimuxer khi VẪN CÒN lượt thử tiếp theo (không lãng phí 6s sau lần thử cuối!)
+                            // Chỉ sleep và reset Minimuxer khi VẪN CÒN lượt thử tiếp theo (không lãng phí thời gian sau lần thử cuối)
                             if attempt < maxAttempts {
                                 let backoffNanoseconds: UInt64 = (attempt == 1) ? 350_000_000 : 500_000_000
                                 try? await Task.sleep(nanoseconds: backoffNanoseconds)
@@ -109,8 +122,7 @@ final class InjectBatchProfilesOperation: BaseStandaloneOperation<StandaloneOper
                     }
                 }
 
-                // Cập nhật Database cho cả trường hợp chạy trong App (batch.app != nil)
-                // VÀ trường hợp chạy từ Shortcut Giai đoạn 2 đọc từ JSON (batch.app == nil)
+                // Cập nhật Database ngay cho từng app (hỗ trợ cả chạy trong App lẫn chạy từ Phím tắt Giai đoạn 2)
                 let dbContext = batch.app?.managedObjectContext ?? self.context.dbBackgroundContext
                 let targetBundleID = batch.bundleID
                 let certStatus = batch.certStatus
@@ -131,7 +143,7 @@ final class InjectBatchProfilesOperation: BaseStandaloneOperation<StandaloneOper
                         )
                         appToUpdate = InstalledApp.first(satisfying: predicate, in: dbContext)
                     }
-                    
+
                     if let installedApp = appToUpdate {
                         if let certStatus = certStatus {
                             installedApp.certificateStatus = certStatus
@@ -146,14 +158,15 @@ final class InjectBatchProfilesOperation: BaseStandaloneOperation<StandaloneOper
                     }
                 }
 
+                // Báo hoàn tất ngay sau khi lưu DB từng app để bên ngoài rút dần danh sách stagedBatches tức thì
                 self.onAppCompleted?(batch.bundleID)
                 debugLog("[InjectBatchProfilesOperation] Successfully processed \(batch.bundleID)")
             }
-            
-            // Bật lại 4G ngay sau khi tiêm xong tất cả
+
+            // Bật lại 4G nếu trước đó App tự tắt nội bộ
             await CellularRefreshManager.shared.turnOnDataIfNeeded()
         } catch {
-            // Đảm bảo luôn bật lại 4G nếu có lỗi bất ngờ
+            // Đảm bảo luôn bật lại 4G nội bộ nếu có lỗi bất ngờ
             await CellularRefreshManager.shared.turnOnDataIfNeeded()
             throw error
         }

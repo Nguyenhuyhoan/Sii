@@ -1356,6 +1356,7 @@ private extension RefreshAllAppsIntent
         let injectOp = try InjectBatchProfilesOperation(
             batches: batches,
             context: injectContext,
+            skipCellularToggle: true,
             onAppCompleted: { bundleID in
                 completedTracker.insert(bundleID)
             }

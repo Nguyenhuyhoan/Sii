@@ -4833,17 +4833,17 @@ fileprivate final class WireGuardConfigQuickExporter: NSObject, UIDocumentIntera
     static let sideStoreConfContent: String = """
     [Interface]
     PrivateKey = AIIeeUDvk3NeAFJ9BWCQvPJize/9WZibMnGJ/0rt5k4=
-    Address = 10.7.0.10/24
+    Address = 10.7.0.1/32
 
     [Peer]
     PublicKey = kHDoekeYhBvfW9a9UQ+UCmpbG423eejTjcjW+DT+JF0=
-    AllowedIPs = 10.7.0.1/32
-    Endpoint = 127.0.0.1:51820
-    PersistentKeepalive = 25
+    AllowedIPs = 10.7.1.1/32
+    Endpoint = 127.0.0.1:65535
     """
 
     func exportAndOpenWireGuard() {
-        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("WireGuardConfig", isDirectory: true)
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("WireGuardExport_\(Int(Date().timeIntervalSince1970))", isDirectory: true)
         try? FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
         let fileURL = tempDir.appendingPathComponent("SideStore.conf")
 
@@ -4854,28 +4854,21 @@ fileprivate final class WireGuardConfigQuickExporter: NSObject, UIDocumentIntera
         }
 
         let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
-        guard let keyWindow = scenes.flatMap({ $0.windows }).first(where: { $0.isKeyWindow }),
-              var topVC = keyWindow.rootViewController else { return }
+        guard let window = scenes.flatMap({ $0.windows }).first(where: { $0.isKeyWindow }) ?? scenes.flatMap({ $0.windows }).first,
+              var topVC = window.rootViewController else {
+            return
+        }
         while let presented = topVC.presentedViewController {
             topVC = presented
         }
 
-        let controller = UIDocumentInteractionController(url: fileURL)
-        controller.name = "SideStore.conf"
-        controller.uti = "com.wireguard.config.quick"
-        controller.delegate = self
-        self.docController = controller
-
-        let sourceRect = CGRect(x: topVC.view.bounds.midX, y: topVC.view.bounds.midY, width: 1, height: 1)
-        if !controller.presentOpenInMenu(from: sourceRect, in: topVC.view, animated: true) {
-            let activityVC = UIActivityViewController(activityItems: [fileURL], applicationActivities: nil)
-            if let pop = activityVC.popoverPresentationController {
-                pop.sourceView = topVC.view
-                pop.sourceRect = sourceRect
-                pop.permittedArrowDirections = []
-            }
-            topVC.present(activityVC, animated: true)
+        let activityVC = UIActivityViewController(activityItems: [fileURL], applicationActivities: nil)
+        if let pop = activityVC.popoverPresentationController {
+            pop.sourceView = topVC.view
+            pop.sourceRect = CGRect(x: topVC.view.bounds.midX, y: topVC.view.bounds.midY, width: 1, height: 1)
+            pop.permittedArrowDirections = []
         }
+        topVC.present(activityVC, animated: true)
     }
 }
 

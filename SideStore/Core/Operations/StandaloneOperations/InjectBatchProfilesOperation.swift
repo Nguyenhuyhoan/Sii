@@ -13,6 +13,10 @@ import SideSign
 import Minimuxer
 
 final class InjectBatchProfilesOperation: BaseStandaloneOperation<StandaloneOperationContext, Void>, @unchecked Sendable {
+    static let failingBundleIDErrorKey = "SideStoreFailingBundleID"
+    static let failingAppNameErrorKey = "SideStoreFailingAppName"
+    static let errorDomain = "SideStore.ProfileInjectionError"
+
     let batches: [PendingProfileBatch]
     var onAppCompleted: (@Sendable (String) -> Void)?
 
@@ -53,38 +57,53 @@ final class InjectBatchProfilesOperation: BaseStandaloneOperation<StandaloneOper
 
         debugLog("[InjectBatchProfilesOperation] Running batch injection for \(sortedBatches.count) app(s)")
 
-        // Tắt 4G đúng 1 lần duy nhất.
+        // Tắt 4G đúng 1 lần duy nhất (nếu chạy nội bộ trong App).
         // Lưu ý: Nếu hàm này trả về true, nó ĐÃ tự gọi resetAndPrepareMinimuxer() bên trong.
         let didTurnOffAndReset = await CellularRefreshManager.shared.turnOffDataIfNeeded()
-        
-        if !didTurnOffAndReset {
-            // Trường hợp chạy qua Shortcut 2 giai đoạn (4G đã tắt sẵn từ bên ngoài) hoặc Wi-Fi:
-            // Làm mới endpoint và reset sạch Minimuxer đúng 1 lần với timeout gọn (3.8s).
-            await minimuxer.network.refreshEndpoint()
-            let isReady = await CellularRefreshManager.shared.resetAndPrepareMinimuxer(timeout: 3.8)
-            if !isReady {
-                try Task.checkCancellation()
-                // Dùng `try` (không dùng `try?`): Nếu quên bật LocalDevVPN hoặc tunnel lỗi hẳn,
-                // thoát sớm ngay lập tức để Phím tắt bật lại 4G và tắt VPN, không giam máy chờ 24s.
-                try await ensureMinimuxerReady()
-            }
-        }
-        
-        let maxAttempts = 3
 
         do {
+            if !didTurnOffAndReset {
+                // Trường hợp chạy qua Shortcut 2 giai đoạn (4G đã tắt sẵn từ bên ngoài) hoặc Wi-Fi:
+                // Làm mới endpoint và reset sạch Minimuxer với nhịp thử kép gọn gàng trước khi fallback.
+                await minimuxer.network.refreshEndpoint()
+                var isReady = await CellularRefreshManager.shared.resetAndPrepareMinimuxer(timeout: 3.5)
+
+                if !isReady {
+                    try Task.checkCancellation()
+                    try? await Task.sleep(nanoseconds: 250_000_000)
+                    try Task.checkCancellation()
+                    await minimuxer.network.refreshEndpoint()
+                    isReady = await CellularRefreshManager.shared.resetAndPrepareMinimuxer(timeout: 2.8)
+                }
+
+                if !isReady {
+                    try Task.checkCancellation()
+                    do {
+                        try await ensureMinimuxerReady()
+                    } catch {
+                        throw self.enrichMinimuxerConnectionError(error)
+                    }
+                }
+            }
+
+            let maxAttempts = 3
+
             for batch in sortedBatches {
                 try Task.checkCancellation()
                 debugLog("[InjectBatchProfilesOperation] Installing \(batch.profiles.count) profile(s) for \(batch.bundleID)...")
                 var mainProfile: ALTProvisioningProfile?
-                
+
+                let dbContext = batch.app?.managedObjectContext ?? self.context.dbBackgroundContext
+                let targetBundleID = batch.bundleID
+                let existingAppObjectID = batch.app?.objectID
+
                 for profileData in batch.profiles {
                     try Task.checkCancellation()
 
                     if mainProfile == nil, let parsed = try? ALTProvisioningProfile(data: profileData) {
                         mainProfile = parsed
                     }
-                    
+
                     var lastError: Error?
                     for attempt in 1...maxAttempts {
                         try Task.checkCancellation()
@@ -93,36 +112,49 @@ final class InjectBatchProfilesOperation: BaseStandaloneOperation<StandaloneOper
                             lastError = nil
                             break
                         } catch {
+                            if error is CancellationError {
+                                throw error
+                            }
                             lastError = error
                             debugLog("[InjectBatchProfilesOperation] Attempt \(attempt)/\(maxAttempts) failed for \(batch.bundleID): \(error)")
 
-                            // Chỉ sleep và reset Minimuxer khi VẪN CÒN lượt thử tiếp theo (không lãng phí thời gian sau lần thử cuối)
+                            // Chỉ sleep và reset Minimuxer khi VẪN CÒN lượt thử tiếp theo
                             if attempt < maxAttempts {
                                 let backoffNanoseconds: UInt64 = (attempt == 1) ? 350_000_000 : 500_000_000
                                 try? await Task.sleep(nanoseconds: backoffNanoseconds)
                                 try Task.checkCancellation()
 
                                 await minimuxer.network.refreshEndpoint()
-                                _ = await CellularRefreshManager.shared.resetAndPrepareMinimuxer(timeout: 3.0)
+                                _ = await CellularRefreshManager.shared.resetAndPrepareMinimuxer(timeout: 2.8)
                             }
                         }
                     }
 
                     if let error = lastError {
-                        throw error
+                        let resolvedAppName = await self.resolveAppName(
+                            bundleID: targetBundleID,
+                            existingObjectID: existingAppObjectID,
+                            in: dbContext
+                        )
+                        throw self.enrichAppInjectionError(
+                            error,
+                            bundleID: targetBundleID,
+                            appName: resolvedAppName
+                        )
                     }
                 }
 
                 // Cập nhật Database cho cả trường hợp chạy trong App (batch.app != nil)
                 // VÀ trường hợp chạy từ Shortcut Giai đoạn 2 đọc từ JSON (batch.app == nil)
-                let dbContext = batch.app?.managedObjectContext ?? self.context.dbBackgroundContext
-                let targetBundleID = batch.bundleID
                 let certStatus = batch.certStatus
                 let parsedCreationDate = mainProfile?.creationDate
                 let parsedExpirationDate = mainProfile?.expirationDate
-                let existingAppObjectID = batch.app?.objectID
 
-                try? await dbContext.perform {
+                await dbContext.perform {
+                    if (dbContext.mergePolicy as AnyObject) === (NSErrorMergePolicy as AnyObject) {
+                        dbContext.mergePolicy = NSMergeByPropertyObjectTrumpMergePolicy
+                    }
+
                     let appToUpdate: InstalledApp?
                     if let objectID = existingAppObjectID,
                        let existingApp = try? dbContext.existingObject(with: objectID) as? InstalledApp {
@@ -135,7 +167,7 @@ final class InjectBatchProfilesOperation: BaseStandaloneOperation<StandaloneOper
                         )
                         appToUpdate = InstalledApp.first(satisfying: predicate, in: dbContext)
                     }
-                    
+
                     if let installedApp = appToUpdate {
                         if let certStatus = certStatus {
                             installedApp.certificateStatus = certStatus
@@ -145,7 +177,11 @@ final class InjectBatchProfilesOperation: BaseStandaloneOperation<StandaloneOper
                             installedApp.expirationDate = expirationDate
                         }
                         if dbContext.hasChanges {
-                            try dbContext.save()
+                            do {
+                                try dbContext.save()
+                            } catch {
+                                debugLog("[InjectBatchProfilesOperation] Failed to save DB for \(targetBundleID): \(error)")
+                            }
                         }
                     }
                 }
@@ -153,7 +189,7 @@ final class InjectBatchProfilesOperation: BaseStandaloneOperation<StandaloneOper
                 self.onAppCompleted?(batch.bundleID)
                 debugLog("[InjectBatchProfilesOperation] Successfully processed \(batch.bundleID)")
             }
-            
+
             // Bật lại 4G ngay sau khi tiêm xong tất cả (nếu tắt nội bộ từ trong App)
             await CellularRefreshManager.shared.turnOnDataIfNeeded()
         } catch {
@@ -164,5 +200,79 @@ final class InjectBatchProfilesOperation: BaseStandaloneOperation<StandaloneOper
 
         debugLog("[InjectBatchProfilesOperation] Batch profile injection completed for all \(sortedBatches.count) app(s)")
         self.setProgress(100)
+    }
+
+    private func resolveAppName(
+        bundleID: String,
+        existingObjectID: NSManagedObjectID?,
+        in dbContext: NSManagedObjectContext
+    ) async -> String? {
+        await dbContext.perform {
+            let app: InstalledApp?
+            if let objectID = existingObjectID,
+               let existing = try? dbContext.existingObject(with: objectID) as? InstalledApp {
+                app = existing
+            } else {
+                let predicate = NSPredicate(
+                    format: "%K == %@ OR %K == %@",
+                    #keyPath(InstalledApp.bundleIdentifier), bundleID,
+                    #keyPath(InstalledApp.resignedBundleIdentifier), bundleID
+                )
+                app = InstalledApp.first(satisfying: predicate, in: dbContext)
+            }
+            let rawName = (app?.value(forKey: "name") as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            return (rawName?.isEmpty == false) ? rawName : nil
+        }
+    }
+
+    private func enrichMinimuxerConnectionError(_ underlying: Error) -> NSError {
+        let nsError = underlying as NSError
+        let domain = nsError.domain.isEmpty ? Self.errorDomain : nsError.domain
+        let code = (nsError.code == 0) ? 2001 : nsError.code
+        let detail = nsError.localizedDescription.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        let description: String
+        if detail.isEmpty {
+            description = "Không thể kết nối với thiết bị qua LocalDevVPN."
+        } else {
+            description = "Không thể kết nối với thiết bị qua LocalDevVPN (\(detail))."
+        }
+
+        let userInfo: [String: Any] = [
+            NSLocalizedFailureErrorKey: "Failed to Refresh Apps",
+            NSLocalizedDescriptionKey: description,
+            NSLocalizedRecoverySuggestionErrorKey: "Hãy đảm bảo LocalDevVPN (hoặc StosVPN) đã bật kết nối và tệp ghép đôi (Pairing file) vẫn còn hợp lệ."
+        ]
+        return NSError(domain: domain, code: code, userInfo: userInfo)
+    }
+
+    private func enrichAppInjectionError(
+        _ underlying: Error,
+        bundleID: String,
+        appName: String?
+    ) -> NSError {
+        let nsError = underlying as NSError
+        let domain = nsError.domain.isEmpty ? Self.errorDomain : nsError.domain
+        let code = (nsError.code == 0) ? 2004 : nsError.code
+        let displayName = appName ?? bundleID
+        let rawDetail = nsError.localizedDescription.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        let description: String
+        if rawDetail.isEmpty {
+            description = "Không thể tiêm chứng chỉ gia hạn cho ứng dụng \"\(displayName)\"."
+        } else {
+            description = "Không thể tiêm chứng chỉ gia hạn cho \"\(displayName)\": \(rawDetail)"
+        }
+
+        var userInfo: [String: Any] = [
+            Self.failingBundleIDErrorKey: bundleID,
+            NSLocalizedFailureErrorKey: "Failed to Refresh \(displayName)",
+            NSLocalizedDescriptionKey: description,
+            NSLocalizedRecoverySuggestionErrorKey: "Hãy kiểm tra kết nối LocalDevVPN và đảm bảo tệp ghép đôi (Pairing file) chưa hết hạn."
+        ]
+        if let appName, !appName.isEmpty {
+            userInfo[Self.failingAppNameErrorKey] = appName
+        }
+        return NSError(domain: domain, code: code, userInfo: userInfo)
     }
 }

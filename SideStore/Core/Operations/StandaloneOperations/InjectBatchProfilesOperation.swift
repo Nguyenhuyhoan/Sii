@@ -18,14 +18,17 @@ final class InjectBatchProfilesOperation: BaseStandaloneOperation<StandaloneOper
     static let errorDomain = "SideStore.ProfileInjectionError"
 
     let batches: [PendingProfileBatch]
+    let skipCellularToggle: Bool
     var onAppCompleted: (@Sendable (String) -> Void)?
 
     init(
         batches: [PendingProfileBatch],
         context: StandaloneOperationContext,
+        skipCellularToggle: Bool = false,
         onAppCompleted: (@Sendable (String) -> Void)? = nil
     ) throws {
         self.batches = batches
+        self.skipCellularToggle = skipCellularToggle
         self.onAppCompleted = onAppCompleted
         try super.init(context: context)
     }
@@ -59,7 +62,9 @@ final class InjectBatchProfilesOperation: BaseStandaloneOperation<StandaloneOper
 
         // Tắt 4G đúng 1 lần duy nhất (nếu chạy nội bộ trong App).
         // Lưu ý: Nếu hàm này trả về true, nó ĐÃ tự gọi resetAndPrepareMinimuxer() bên trong.
-        let didTurnOffAndReset = await CellularRefreshManager.shared.turnOffDataIfNeeded()
+        let didTurnOffAndReset = self.skipCellularToggle
+            ? false
+            : await CellularRefreshManager.shared.turnOffDataIfNeeded()
 
         do {
             if !didTurnOffAndReset {
@@ -191,10 +196,14 @@ final class InjectBatchProfilesOperation: BaseStandaloneOperation<StandaloneOper
             }
 
             // Bật lại 4G ngay sau khi tiêm xong tất cả (nếu tắt nội bộ từ trong App)
-            await CellularRefreshManager.shared.turnOnDataIfNeeded()
+            if !self.skipCellularToggle {
+                await CellularRefreshManager.shared.turnOnDataIfNeeded()
+            }
         } catch {
             // Đảm bảo luôn bật lại 4G nếu có lỗi bất ngờ
-            await CellularRefreshManager.shared.turnOnDataIfNeeded()
+            if !self.skipCellularToggle {
+                await CellularRefreshManager.shared.turnOnDataIfNeeded()
+            }
             throw error
         }
 

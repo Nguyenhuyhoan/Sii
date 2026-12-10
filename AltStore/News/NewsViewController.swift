@@ -4278,6 +4278,35 @@ struct SystemCheckDashboardView: SwiftUI.View {
         }
     }
 
+    private func pushWireGuardGuidePage() {
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        let vc = UIHostingController(rootView: WireGuardSetupGuidePageView())
+        vc.view.backgroundColor = .clear
+
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        guard let window = scenes.flatMap({ $0.windows }).first(where: { $0.isKeyWindow }) else { return }
+
+        func findNav(from root: UIViewController?) -> UINavigationController? {
+            guard let root = root else { return nil }
+            if let tab = root as? UITabBarController {
+                return findNav(from: tab.selectedViewController)
+            }
+            if let nav = root as? UINavigationController {
+                return nav
+            }
+            for child in root.children {
+                if let found = findNav(from: child) { return found }
+            }
+            return root.navigationController
+        }
+
+        if let nav = findNav(from: window.rootViewController) {
+            nav.pushViewController(vc, animated: true)
+        } else {
+            window.rootViewController?.present(vc, animated: true)
+        }
+    }
+
     private var shortcutsSection: some SwiftUI.View {
         SkySectionCard(
             title: "CÁC PHÍM TẮT CẦN THIẾT",
@@ -4302,11 +4331,22 @@ struct SystemCheckDashboardView: SwiftUI.View {
 
             ShortcutLinkRow(
                 title: "Làm mới 4g 6h",
-                subtitle: "Tự động làm mới all app qua 4g lúc 6h sáng hằng ngày",
+                subtitle: "Tự động làm mới all app qua 4g lúc 6h sáng hằng ngày LocalDevVPN",
                 buttonTitle: "Nhận",
                 icon: "clock.arrow.2.circlepath",
                 color: CSSTheme.green,
                 urlString: "https://www.icloud.com/shortcuts/56b0ab8cb0984d0b9a98543ac879eeec"
+            )
+
+            ShortcutActionRow(
+                title: "WireGuard VPN",
+                subtitle: "Hướng dẫn cài đặt & Phím tắt thay thế LocalDevVPN (đã bị xoá khỏi App Store)",
+                buttonTitle: "Xem",
+                icon: "network.badge.shield.half.filled",
+                color: CSSTheme.magenta,
+                action: {
+                    pushWireGuardGuidePage()
+                }
             )
         }
     }
@@ -4699,20 +4739,16 @@ struct SectionHeaderView: SwiftUI.View {
     }
 }
 
-struct ShortcutLinkRow: SwiftUI.View {
+struct ShortcutActionRow: SwiftUI.View {
     let title: String
     var subtitle: String? = nil
     let buttonTitle: String
     let icon: String
     let color: SwiftUI.Color
-    let urlString: String
+    let action: () -> Void
 
     var body: some SwiftUI.View {
-        SwiftUI.Button(action: {
-            if let url = URL(string: urlString) {
-                UIApplication.shared.open(url)
-            }
-        }) {
+        SwiftUI.Button(action: action) {
             HStack(spacing: 8) {
                 ZStack {
                     RoundedRectangle(cornerRadius: 12, style: .continuous)
@@ -4764,6 +4800,316 @@ struct ShortcutLinkRow: SwiftUI.View {
             )
         }
         .buttonStyle(CSSBounceButtonStyle())
+    }
+}
+
+struct ShortcutLinkRow: SwiftUI.View {
+    let title: String
+    var subtitle: String? = nil
+    let buttonTitle: String
+    let icon: String
+    let color: SwiftUI.Color
+    let urlString: String
+
+    var body: some SwiftUI.View {
+        ShortcutActionRow(
+            title: title,
+            subtitle: subtitle,
+            buttonTitle: buttonTitle,
+            icon: icon,
+            color: color
+        ) {
+            if let url = URL(string: urlString) {
+                UIApplication.shared.open(url)
+            }
+        }
+    }
+}
+
+fileprivate final class WireGuardConfigQuickExporter: NSObject, UIDocumentInteractionControllerDelegate {
+    static let shared = WireGuardConfigQuickExporter()
+    private var docController: UIDocumentInteractionController?
+
+    static let sideStoreConfContent: String = """
+    [Interface]
+    PrivateKey = AIIeeUDvk3NeAFJ9BWCQvPJize/9WZibMnGJ/0rt5k4=
+    Address = 10.7.0.10/24
+
+    [Peer]
+    PublicKey = kHDoekeYhBvfW9a9UQ+UCmpbG423eejTjcjW+DT+JF0=
+    AllowedIPs = 10.7.0.1/32
+    Endpoint = 127.0.0.1:51820
+    PersistentKeepalive = 25
+    """
+
+    func exportAndOpenWireGuard() {
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("WireGuardConfig", isDirectory: true)
+        try? FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        let fileURL = tempDir.appendingPathComponent("SideStore.conf")
+
+        do {
+            try Self.sideStoreConfContent.write(to: fileURL, atomically: true, encoding: .utf8)
+        } catch {
+            return
+        }
+
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        guard let keyWindow = scenes.flatMap({ $0.windows }).first(where: { $0.isKeyWindow }),
+              var topVC = keyWindow.rootViewController else { return }
+        while let presented = topVC.presentedViewController {
+            topVC = presented
+        }
+
+        let controller = UIDocumentInteractionController(url: fileURL)
+        controller.name = "SideStore.conf"
+        controller.uti = "com.wireguard.config.quick"
+        controller.delegate = self
+        self.docController = controller
+
+        let sourceRect = CGRect(x: topVC.view.bounds.midX, y: topVC.view.bounds.midY, width: 1, height: 1)
+        if !controller.presentOpenInMenu(from: sourceRect, in: topVC.view, animated: true) {
+            let activityVC = UIActivityViewController(activityItems: [fileURL], applicationActivities: nil)
+            if let pop = activityVC.popoverPresentationController {
+                pop.sourceView = topVC.view
+                pop.sourceRect = sourceRect
+                pop.permittedArrowDirections = []
+            }
+            topVC.present(activityVC, animated: true)
+        }
+    }
+}
+
+struct WireGuardSetupGuidePageView: SwiftUI.View {
+    private let appStoreURL = "https://apps.apple.com/vn/app/wireguard/id1441195209"
+    private let wireGuardShortcutURL = "https://www.icloud.com/shortcuts/8888de523149432baced51ab23c406db"
+    @State private var didCopyConfig = false
+
+    var body: some SwiftUI.View {
+        ZStack {
+            CSSTheme.pageBackgroundGradient
+                .ignoresSafeArea()
+
+            ScrollView(showsIndicators: false) {
+                VStack(spacing: 20) {
+                    headerBanner
+                    whyWireGuardCard
+                    step1DownloadCard
+                    step2InstallConfigCard
+                    step3ShortcutCard
+                }
+                .padding(.top, 50)
+                .padding(.horizontal, 14)
+                .padding(.bottom, 50)
+            }
+        }
+    }
+
+    private var headerBanner: some SwiftUI.View {
+        VStack(alignment: .leading, spacing: 7) {
+            HStack(spacing: 8) {
+                ZStack {
+                    Circle()
+                        .fill(CSSTheme.pinkOrbGradient)
+                        .frame(width: 28, height: 28)
+                        .overlay(Circle().stroke(SwiftUI.Color.white.opacity(0.68), lineWidth: 1.1))
+
+                    SwiftUI.Image(systemName: "network.badge.shield.half.filled")
+                        .font(.system(size: 13, weight: .bold))
+                        .foregroundColor(.white)
+                }
+
+                SwiftUI.Text("Hướng dẫn WireGuard VPN")
+                    .font(.system(size: 18, weight: .heavy, design: .rounded))
+                    .foregroundColor(.white)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+
+                Spacer(minLength: 0)
+            }
+
+            SwiftUI.Text("Giải pháp thay thế chính thức cho LocalDevVPN để làm mới ứng dụng qua 4G")
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundColor(.white.opacity(0.95))
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 13)
+        .background(
+            RoundedRectangle(cornerRadius: CSSTheme.cornerRadius, style: .continuous)
+                .fill(CSSTheme.heroGradient)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: CSSTheme.cornerRadius, style: .continuous)
+                .stroke(SwiftUI.Color.white.opacity(0.34), lineWidth: 1.15)
+        )
+        .shadow(color: CSSTheme.primary.opacity(0.24), radius: 12, x: 0, y: 6)
+    }
+
+    private var whyWireGuardCard: some SwiftUI.View {
+        SkySectionCard(
+            title: "VÌ SAO DÙNG WIREGUARD VPN?",
+            icon: "info.circle.fill",
+            color: CSSTheme.magenta
+        ) {
+            VStack(alignment: .leading, spacing: 8) {
+                SwiftUI.Text("Hiện tại ứng dụng **LocalDevVPN đã bị xoá khỏi App Store**, nên những máy mới cài hoặc lỡ xoá sẽ không thể tải lại được nữa.")
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundColor(CSSTheme.pureBlack)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                SwiftUI.Text("Vì vậy, chúng ta sử dụng **WireGuard VPN** kết hợp tệp cấu hình **SideStore.conf** để tạo kết nối nội bộ giúp SideStore làm mới ứng dụng qua Wi-Fi và 4G ổn định tương đương LocalDevVPN.")
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundColor(CSSTheme.subText)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(CSSTheme.innerRowBackground)
+            .cornerRadius(CSSTheme.innerCornerRadius)
+            .overlay(
+                RoundedRectangle(cornerRadius: CSSTheme.innerCornerRadius, style: .continuous)
+                    .stroke(CSSTheme.innerBorder, lineWidth: 1)
+            )
+        }
+    }
+
+    private var step1DownloadCard: some SwiftUI.View {
+        SkySectionCard(
+            title: "BƯỚC 1: TẢI ỨNG DỤNG",
+            icon: "1.circle.fill",
+            color: CSSTheme.primary
+        ) {
+            VStack(alignment: .leading, spacing: 11) {
+                HStack(spacing: 4) {
+                    SwiftUI.Text("Tải")
+                        .font(.system(size: 14.5, weight: .semibold))
+                        .foregroundColor(CSSTheme.pureBlack)
+
+                    SwiftUI.Button {
+                        if let url = URL(string: appStoreURL) {
+                            UIApplication.shared.open(url)
+                        }
+                    } label: {
+                        SwiftUI.Text("WireGuard VPN")
+                            .font(.system(size: 14.5, weight: .heavy))
+                            .foregroundColor(CSSTheme.primary)
+                            .underline()
+                    }
+
+                    SwiftUI.Text("trên App Store.")
+                        .font(.system(size: 14.5, weight: .semibold))
+                        .foregroundColor(CSSTheme.pureBlack)
+                }
+
+                ShortcutLinkRow(
+                    title: "WireGuard VPN",
+                    subtitle: "Nhấn để mở trực tiếp trang tải trên App Store",
+                    buttonTitle: "Tải về",
+                    icon: "arrow.down.app.fill",
+                    color: CSSTheme.primary,
+                    urlString: appStoreURL
+                )
+            }
+        }
+    }
+
+    private var step2InstallConfigCard: some SwiftUI.View {
+        SkySectionCard(
+            title: "BƯỚC 2: CÀI CẤU HÌNH SIDESTORE.CONF",
+            icon: "2.circle.fill",
+            color: CSSTheme.secondary
+        ) {
+            VStack(alignment: .leading, spacing: 12) {
+                SwiftUI.Text("Nhấn nút **Cài cấu hình vào WireGuard** bên dưới -> Chọn biểu tượng **WireGuard** trên bảng hiện ra -> Nhấn **Allow (Cho phép)** để thêm cấu hình tự động.")
+                    .font(.system(size: 13.5, weight: .medium))
+                    .foregroundColor(CSSTheme.pureBlack)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack {
+                        Label("SideStore.conf", systemImage: "doc.text.fill")
+                            .font(.system(size: 13, weight: .heavy, design: .monospaced))
+                            .foregroundColor(CSSTheme.primary)
+
+                        Spacer()
+
+                        SwiftUI.Button {
+                            UIPasteboard.general.string = WireGuardConfigQuickExporter.sideStoreConfContent
+                            UINotificationFeedbackGenerator().notificationOccurred(.success)
+                            didCopyConfig = true
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 1.8) {
+                                didCopyConfig = false
+                            }
+                        } label: {
+                            SwiftUI.Text(didCopyConfig ? "Đã chép" : "Sao chép")
+                                .font(.system(size: 11.5, weight: .bold))
+                                .foregroundColor(CSSTheme.secondary)
+                                .padding(.horizontal, 9)
+                                .padding(.vertical, 4)
+                                .background(CSSTheme.secondary.opacity(0.12))
+                                .clipShape(Capsule())
+                        }
+                    }
+
+                    SwiftUI.Text(WireGuardConfigQuickExporter.sideStoreConfContent)
+                        .font(.system(size: 11.5, weight: .medium, design: .monospaced))
+                        .foregroundColor(CSSTheme.subText)
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .padding(12)
+                .background(CSSTheme.innerRowBackground)
+                .cornerRadius(CSSTheme.innerCornerRadius)
+                .overlay(
+                    RoundedRectangle(cornerRadius: CSSTheme.innerCornerRadius, style: .continuous)
+                        .stroke(CSSTheme.innerBorder, lineWidth: 1)
+                )
+
+                SwiftUI.Button {
+                    UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                    WireGuardConfigQuickExporter.shared.exportAndOpenWireGuard()
+                } label: {
+                    HStack(spacing: 8) {
+                        SwiftUI.Image(systemName: "square.and.arrow.down.on.square.fill")
+                            .font(.system(size: 15, weight: .bold))
+                        SwiftUI.Text("Cài cấu hình SideStore.conf vào WireGuard")
+                            .font(.system(size: 14.5, weight: .heavy, design: .rounded))
+                    }
+                    .foregroundColor(.white)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 12.5)
+                    .background(CSSTheme.heroGradient)
+                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .shadow(color: CSSTheme.primary.opacity(0.28), radius: 8, x: 0, y: 4)
+                }
+                .buttonStyle(CSSBounceButtonStyle())
+            }
+        }
+    }
+
+    private var step3ShortcutCard: some SwiftUI.View {
+        SkySectionCard(
+            title: "BƯỚC 3: NHẬN PHÍM TẮT WIREGUARD",
+            icon: "3.circle.fill",
+            color: CSSTheme.green
+        ) {
+            VStack(alignment: .leading, spacing: 10) {
+                SwiftUI.Text("Sau khi đã có cấu hình SideStore trong WireGuard, hãy nhận phím tắt tự động làm mới bên dưới (lưu ý cài sẵn cả Phím tắt Bật/Tắt 4G ở trang trước):")
+                    .font(.system(size: 13.5, weight: .medium))
+                    .foregroundColor(CSSTheme.pureBlack)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                ShortcutLinkRow(
+                    title: "Làm mới 4g 6h",
+                    subtitle: "Tự động làm mới all app qua 4g lúc 6h sáng hằng ngày WireGuard",
+                    buttonTitle: "Nhận",
+                    icon: "clock.arrow.2.circlepath",
+                    color: CSSTheme.green,
+                    urlString: wireGuardShortcutURL
+                )
+            }
+        }
     }
 }
 

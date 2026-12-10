@@ -1,3 +1,4 @@
+
 //
 //  RefreshAllAppsIntent.swift
 //  AltStore
@@ -83,6 +84,7 @@ struct IntentError: Error, LocalizedError, CustomLocalizedStringResourceConverti
 
 // MARK: - Thread-Safe One-Shot Continuation Gate (Chống treo FFI quá 30s & chống crash double-resume)
 
+@available(iOS 16, tvOS 16, *)
 private final class OneShotContinuationGate<T: Sendable>: @unchecked Sendable
 {
     private enum State
@@ -165,6 +167,7 @@ private final class OneShotContinuationGate<T: Sendable>: @unchecked Sendable
 
 // MARK: - Khóa bảo vệ chống Zombie Task & Set đồng bộ an toàn luồng
 
+@available(iOS 16, tvOS 16, *)
 private final class ExecutionLease: @unchecked Sendable
 {
     private let lock = NSLock()
@@ -194,6 +197,7 @@ private final class ExecutionLease: @unchecked Sendable
     }
 }
 
+@available(iOS 16, tvOS 16, *)
 private final class LockedStringSet: @unchecked Sendable
 {
     private let lock = NSLock()
@@ -216,6 +220,7 @@ private final class LockedStringSet: @unchecked Sendable
 
 // MARK: - Bộ ổn định định tuyến mạng cho cả Giai đoạn 1 (Wi-Fi -> 4G) và Giai đoạn 2 (Tắt 4G -> LocalDevVPN)
 
+@available(iOS 16, tvOS 16, *)
 private enum NetworkRouteStabilizer
 {
     private final class PathBox: @unchecked Sendable
@@ -482,6 +487,7 @@ private enum NetworkRouteStabilizer
 
 // MARK: - Bộ ghi Lịch Sử Làm Mới (RefreshAttempt), Nhật Ký Lỗi (LoggedError) & Thông Báo Đẩy Khi Lỗi
 
+@available(iOS 16, tvOS 16, *)
 private enum ShortcutRefreshAuditRecorder
 {
     private static let customErrorDomain = "SideStore.ShortcutRefresh"

@@ -78,7 +78,11 @@ public final class CellularRefreshManager: @unchecked Sendable {
     }
 
     private var stagedBatchesFileURL: URL {
-        FileManager.default.temporaryDirectory.appendingPathComponent("cellular_staged_batches.json")
+        if let cacheDir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first {
+            try? FileManager.default.createDirectory(at: cacheDir, withIntermediateDirectories: true)
+            return cacheDir.appendingPathComponent("cellular_staged_batches.json")
+        }
+        return FileManager.default.temporaryDirectory.appendingPathComponent("cellular_staged_batches.json")
     }
 
     public var hasRecentStagedBatches: Bool {

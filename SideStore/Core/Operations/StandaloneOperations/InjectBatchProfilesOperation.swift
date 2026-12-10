@@ -32,16 +32,16 @@ final class InjectBatchProfilesOperation: BaseStandaloneOperation<StandaloneOper
 
     override func execute(parentProgress: Progress?) async throws {
         let startTime = CFAbsoluteTimeGetCurrent()
-        debugLog("[InjectBatchProfilesOperation] execute() started")
+        self.debugLog("[InjectBatchProfilesOperation] execute() started")
         defer {
             let elapsed = CFAbsoluteTimeGetCurrent() - startTime
-            debugLog("[InjectBatchProfilesOperation] execute() took: \(String(format: "%.3fs", elapsed))")
+            self.debugLog("[InjectBatchProfilesOperation] execute() took: \(String(format: "%.3fs", elapsed))")
         }
         try await super.executePreconditionCheck(parentProgress: parentProgress)
         try Task.checkCancellation()
 
         guard !self.batches.isEmpty else {
-            debugLog("[InjectBatchProfilesOperation] No pending profiles collected across batch, skipping")
+            self.debugLog("[InjectBatchProfilesOperation] No pending profiles collected across batch, skipping")
             return
         }
 
@@ -55,7 +55,7 @@ final class InjectBatchProfilesOperation: BaseStandaloneOperation<StandaloneOper
             return false
         }
 
-        debugLog("[InjectBatchProfilesOperation] Running batch injection for \(sortedBatches.count) app(s)")
+        self.debugLog("[InjectBatchProfilesOperation] Running batch injection for \(sortedBatches.count) app(s)")
 
         // Tắt 4G đúng 1 lần duy nhất (nếu chạy nội bộ trong App).
         // Lưu ý: Nếu hàm này trả về true, nó ĐÃ tự gọi resetAndPrepareMinimuxer() bên trong.
@@ -90,7 +90,7 @@ final class InjectBatchProfilesOperation: BaseStandaloneOperation<StandaloneOper
 
             for batch in sortedBatches {
                 try Task.checkCancellation()
-                debugLog("[InjectBatchProfilesOperation] Installing \(batch.profiles.count) profile(s) for \(batch.bundleID)...")
+                self.debugLog("[InjectBatchProfilesOperation] Installing \(batch.profiles.count) profile(s) for \(batch.bundleID)...")
                 var mainProfile: ALTProvisioningProfile?
 
                 let dbContext = batch.app?.managedObjectContext ?? self.context.dbBackgroundContext
@@ -116,7 +116,7 @@ final class InjectBatchProfilesOperation: BaseStandaloneOperation<StandaloneOper
                                 throw error
                             }
                             lastError = error
-                            debugLog("[InjectBatchProfilesOperation] Attempt \(attempt)/\(maxAttempts) failed for \(batch.bundleID): \(error)")
+                            self.debugLog("[InjectBatchProfilesOperation] Attempt \(attempt)/\(maxAttempts) failed for \(batch.bundleID): \(error)")
 
                             // Chỉ sleep và reset Minimuxer khi VẪN CÒN lượt thử tiếp theo
                             if attempt < maxAttempts {
@@ -180,14 +180,14 @@ final class InjectBatchProfilesOperation: BaseStandaloneOperation<StandaloneOper
                             do {
                                 try dbContext.save()
                             } catch {
-                                debugLog("[InjectBatchProfilesOperation] Failed to save DB for \(targetBundleID): \(error)")
+                                self.debugLog("[InjectBatchProfilesOperation] Failed to save DB for \(targetBundleID): \(error)")
                             }
                         }
                     }
                 }
 
                 self.onAppCompleted?(batch.bundleID)
-                debugLog("[InjectBatchProfilesOperation] Successfully processed \(batch.bundleID)")
+                self.debugLog("[InjectBatchProfilesOperation] Successfully processed \(batch.bundleID)")
             }
 
             // Bật lại 4G ngay sau khi tiêm xong tất cả (nếu tắt nội bộ từ trong App)
@@ -198,7 +198,7 @@ final class InjectBatchProfilesOperation: BaseStandaloneOperation<StandaloneOper
             throw error
         }
 
-        debugLog("[InjectBatchProfilesOperation] Batch profile injection completed for all \(sortedBatches.count) app(s)")
+        self.debugLog("[InjectBatchProfilesOperation] Batch profile injection completed for all \(sortedBatches.count) app(s)")
         self.setProgress(100)
     }
 

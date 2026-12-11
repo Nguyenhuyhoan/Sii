@@ -5198,9 +5198,9 @@ struct EgernSetupGuidePageView: SwiftUI.View {
                         .foregroundColor(CSSTheme.pureBlack)
                         .fixedSize(horizontal: false, vertical: true)
 
-                    SwiftUI.Text("6. Khi hiện bảng thông báo, nhấn **Cho phép (Allow)** rồi **nhập mật khẩu màn hình** iPhone để hoàn tất nhập cấu hình VPN.\nHoàn tất. Qua lại tab Tổng quan xem hướng dẫn kích hoạt tự động cho phím tắt.")
+                    SwiftUI.Text("6. Khi hiện bảng thông báo, nhấn **Cho phép (Allow)** rồi **nhập mật khẩu màn hình** iPhone để hoàn tất nhập cấu hình VPN.\n\nHoàn tất bước cấu hình cho Egern. \n\n Bây giờ bạn tải phím tắt Egern ở phía dưới vào app Phím rắt, sau đó qua lại tab Tổng quan xem hướng dẫn kích hoạt tự động cho phím tắt. (Xong có thể chạy thử phím tắt)")
                         .font(.system(size: 13.5, weight: .medium))
-                        .foregroundColor(CSSTheme.subText)
+                        .foregroundColor(CSSTheme.pureBlack)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 .padding(12)

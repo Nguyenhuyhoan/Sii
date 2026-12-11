@@ -4826,53 +4826,66 @@ struct ShortcutLinkRow: SwiftUI.View {
     }
 }
 
-fileprivate final class EgernConfigQuickExporter: NSObject, UIDocumentInteractionControllerDelegate {
+@MainActor
+fileprivate final class EgernConfigQuickExporter: NSObject, ObservableObject {
     static let shared = EgernConfigQuickExporter()
-    private var docController: UIDocumentInteractionController?
+
+    @Published var isDownloadingYaml: Bool = false
 
     static let remoteSideStoreYamlURL: String = "https://raw.githubusercontent.com/Nguyenhuyhoan/Config/main/SideStore.yaml"
 
-    static let sideStoreYamlContent: String = """
+    static let sideStoreYamlFallbackContent: String = """
     vif_included_routes:
       - 10.7.1.1/32
     vif_hairpin_addresses:
       - 10.7.0.1
     """
 
-    private func createLocalSideStoreYamlFile() -> URL? {
+    func downloadAndSaveToFiles() {
+        guard !isDownloadingYaml else { return }
+        isDownloadingYaml = true
+
         let tempDir = FileManager.default.temporaryDirectory
-            .appendingPathComponent("EgernExport_\(Int(Date().timeIntervalSince1970))", isDirectory: true)
+            .appendingPathComponent("EgernYamlDownload_\(Int(Date().timeIntervalSince1970))", isDirectory: true)
         try? FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
-        let fileURL = tempDir.appendingPathComponent("SideStore.yaml")
+        let destinationURL = tempDir.appendingPathComponent("SideStore.yaml")
 
-        do {
-            try Self.sideStoreYamlContent.write(to: fileURL, atomically: true, encoding: .utf8)
-            return fileURL
-        } catch {
-            return nil
-        }
-    }
+        Task {
+            defer { self.isDownloadingYaml = false }
 
-    func importDirectlyIntoEgern() {
-        var allowed = CharacterSet.alphanumerics
-        allowed.insert(charactersIn: "-._~")
-        let encodedURL = Self.remoteSideStoreYamlURL.addingPercentEncoding(withAllowedCharacters: allowed) ?? Self.remoteSideStoreYamlURL
+            var readyFileURL: URL? = nil
 
-        guard let egernURL = URL(string: "egern:/configurations/new?name=SideStore&url=\(encodedURL)") else {
-            exportSideStoreYamlSheet()
-            return
-        }
-
-        UIApplication.shared.open(egernURL, options: [:]) { [weak self] success in
-            if !success {
-                self?.exportSideStoreYamlSheet()
+            if let remoteURL = URL(string: Self.remoteSideStoreYamlURL) {
+                do {
+                    var req = URLRequest(url: remoteURL)
+                    req.cachePolicy = .reloadIgnoringLocalCacheData
+                    req.timeoutInterval = 20
+                    let (data, response) = try await URLSession.shared.data(for: req)
+                    if let http = response as? HTTPURLResponse,
+                       (200...299).contains(http.statusCode),
+                       !data.isEmpty {
+                        try data.write(to: destinationURL, options: .atomic)
+                        readyFileURL = destinationURL
+                    }
+                } catch {
+                    readyFileURL = nil
+                }
             }
+
+            if readyFileURL == nil {
+                try? Self.sideStoreYamlFallbackContent.write(to: destinationURL, atomically: true, encoding: .utf8)
+                if FileManager.default.fileExists(atPath: destinationURL.path) {
+                    readyFileURL = destinationURL
+                }
+            }
+
+            guard let finalURL = readyFileURL else { return }
+            UINotificationFeedbackGenerator().notificationOccurred(.success)
+            presentSaveToFilesPicker(fileURL: finalURL)
         }
     }
 
-    func exportSideStoreYamlSheet() {
-        guard let fileURL = createLocalSideStoreYamlFile() else { return }
-
+    private func presentSaveToFilesPicker(fileURL: URL) {
         let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
         guard let window = scenes.flatMap({ $0.windows }).first(where: { $0.isKeyWindow }) ?? scenes.flatMap({ $0.windows }).first,
               var topVC = window.rootViewController else {
@@ -4882,26 +4895,23 @@ fileprivate final class EgernConfigQuickExporter: NSObject, UIDocumentInteractio
             topVC = presented
         }
 
-        let controller = UIDocumentInteractionController(url: fileURL)
-        controller.name = "SideStore.yaml"
-        controller.uti = "public.yaml"
-        controller.delegate = self
-        self.docController = controller
+        let picker = UIDocumentPickerViewController(forExporting: [fileURL], asCopy: true)
+        picker.shouldShowFileExtensions = true
+        topVC.present(picker, animated: true)
+    }
 
-        let rect = CGRect(x: topVC.view.bounds.midX, y: topVC.view.bounds.midY, width: 1, height: 1)
-        if !controller.presentOpenInMenu(from: rect, in: topVC.view, animated: true) {
-            let activityVC = UIActivityViewController(activityItems: [fileURL], applicationActivities: nil)
-            if let pop = activityVC.popoverPresentationController {
-                pop.sourceView = topVC.view
-                pop.sourceRect = rect
-                pop.permittedArrowDirections = []
+    func openEgernApp() {
+        guard let egernURL = URL(string: "egern://") else { return }
+        UIApplication.shared.open(egernURL, options: [:]) { success in
+            if !success, let storeURL = URL(string: "https://apps.apple.com/vn/app/egern/id1616105820") {
+                UIApplication.shared.open(storeURL)
             }
-            topVC.present(activityVC, animated: true)
         }
     }
 }
 
 struct EgernSetupGuidePageView: SwiftUI.View {
+    @ObservedObject private var exporter = EgernConfigQuickExporter.shared
     private let appStoreURL = "https://apps.apple.com/vn/app/egern/id1616105820"
     private let egernShortcutURL = "https://www.icloud.com/shortcuts/8888de523149432baced51ab23c406db"
 
@@ -4915,8 +4925,9 @@ struct EgernSetupGuidePageView: SwiftUI.View {
                     headerBanner
                     whyEgernCard
                     step1DownloadCard
-                    step2InstallConfigCard
-                    step3ShortcutCard
+                    step2SaveYamlFileCard
+                    step3ImportProfileCard
+                    step4ShortcutCard
                 }
                 .padding(.top, 50)
                 .padding(.horizontal, 14)
@@ -4979,7 +4990,7 @@ struct EgernSetupGuidePageView: SwiftUI.View {
                     .foregroundColor(CSSTheme.pureBlack)
                     .fixedSize(horizontal: false, vertical: true)
 
-                SwiftUI.Text("Vì vậy, chúng ta sử dụng **Egern VPN** kết hợp tệp cấu hình **SideStore.yaml** (VIF Hairpin) để tạo kết nối nội bộ giúp SideStore làm mới ứng dụng qua Wi-Fi và 4G cực kỳ ổn định tương đương LocalDevVPN.")
+                SwiftUI.Text("Vì vậy, chúng ta sử dụng **Egern VPN** kết hợp tệp cấu hình **SideStore.yaml** để tạo kết nối nội bộ giúp SideStore làm mới ứng dụng qua Wi-Fi và 4G ổn định tương đương LocalDevVPN.")
                     .font(.system(size: 14, weight: .medium))
                     .foregroundColor(CSSTheme.subText)
                     .fixedSize(horizontal: false, vertical: true)
@@ -5002,8 +5013,8 @@ struct EgernSetupGuidePageView: SwiftUI.View {
             color: CSSTheme.primary
         ) {
             VStack(alignment: .leading, spacing: 11) {
-                SwiftUI.Text("Tải Egern trên App Store.")
-                    .font(.system(size: 14.5, weight: .semibold))
+                SwiftUI.Text("Tải ứng dụng **Egern** miễn phí từ App Store về máy.")
+                    .font(.system(size: 14, weight: .medium))
                     .foregroundColor(CSSTheme.pureBlack)
 
                 ShortcutLinkRow(
@@ -5018,20 +5029,20 @@ struct EgernSetupGuidePageView: SwiftUI.View {
         }
     }
 
-    private var step2InstallConfigCard: some SwiftUI.View {
+    private var step2SaveYamlFileCard: some SwiftUI.View {
         SkySectionCard(
-            title: "BƯỚC 2: CHÈN CẤU HÌNH SIDESTORE.YAML",
+            title: "BƯỚC 2: TẢI CẤU HÌNH LƯU VÀO TỆP",
             icon: "2.circle.fill",
             color: CSSTheme.secondary
         ) {
             VStack(alignment: .leading, spacing: 12) {
                 VStack(alignment: .leading, spacing: 6) {
-                    SwiftUI.Text("• Nhấn nút **SideStore.yaml • Chèn thẳng qua Egern** bên dưới -> Chọn **Mở (Open)** khi được hỏi để tự động chuyển sang ứng dụng **Egern**.")
+                    SwiftUI.Text("• Nhấn nút bên dưới để tải tệp cấu hình **SideStore.yaml** về máy.")
                         .font(.system(size: 13.5, weight: .medium))
                         .foregroundColor(CSSTheme.pureBlack)
                         .fixedSize(horizontal: false, vertical: true)
 
-                    SwiftUI.Text("• Trong Egern: Nhấn **Lưu / Tải về (Save / Download)** cấu hình **SideStore**, sau đó gạt công tắc bật kết nối VPN và chọn **Allow (Cho phép)** thêm cấu hình VPN.")
+                    SwiftUI.Text("• Khi cửa sổ **Tệp (Files)** hiện lên, chọn thư mục bạn muốn (ví dụ: *Trên iPhone của tôi* hoặc *Tải về*) rồi nhấn **Lưu (Save)** ở góc trên cùng bên phải.")
                         .font(.system(size: 13.5, weight: .medium))
                         .foregroundColor(CSSTheme.subText)
                         .fixedSize(horizontal: false, vertical: true)
@@ -5039,12 +5050,17 @@ struct EgernSetupGuidePageView: SwiftUI.View {
 
                 SwiftUI.Button {
                     UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-                    EgernConfigQuickExporter.shared.importDirectlyIntoEgern()
+                    exporter.downloadAndSaveToFiles()
                 } label: {
                     HStack(spacing: 8) {
-                        SwiftUI.Image(systemName: "bolt.horizontal.circle.fill")
-                            .font(.system(size: 16, weight: .bold))
-                        SwiftUI.Text("SideStore.yaml • Chèn thẳng qua Egern")
+                        if exporter.isDownloadingYaml {
+                            ProgressView()
+                                .tint(.white)
+                        } else {
+                            SwiftUI.Image(systemName: "arrow.down.doc.fill")
+                                .font(.system(size: 16, weight: .bold))
+                        }
+                        SwiftUI.Text(exporter.isDownloadingYaml ? "Đang tải SideStore.yaml..." : "Tải SideStore.yaml • Lưu vào Tệp")
                             .font(.system(size: 14.5, weight: .heavy, design: .rounded))
                     }
                     .foregroundColor(.white)
@@ -5055,14 +5071,74 @@ struct EgernSetupGuidePageView: SwiftUI.View {
                     .shadow(color: CSSTheme.primary.opacity(0.28), radius: 8, x: 0, y: 4)
                 }
                 .buttonStyle(CSSBounceButtonStyle())
+                .disabled(exporter.isDownloadingYaml)
             }
         }
     }
 
-    private var step3ShortcutCard: some SwiftUI.View {
+    private var step3ImportProfileCard: some SwiftUI.View {
         SkySectionCard(
-            title: "BƯỚC 3: PHÍM TẮT TỰ ĐỘNG HÓA EGERN",
+            title: "BƯỚC 3: NHẬP HỒ SƠ & BẬT VPN TRONG EGERN",
             icon: "3.circle.fill",
+            color: CSSTheme.magenta
+        ) {
+            VStack(alignment: .leading, spacing: 12) {
+                VStack(alignment: .leading, spacing: 8) {
+                    SwiftUI.Text("1. Mở ứng dụng **Egern** lên.")
+                        .font(.system(size: 13.5, weight: .medium))
+                        .foregroundColor(CSSTheme.pureBlack)
+
+                    SwiftUI.Text("2. Nhấn vào nút dấu cộng **(+)** ở **góc dưới cùng bên phải** màn hình.")
+                        .font(.system(size: 13.5, weight: .medium))
+                        .foregroundColor(CSSTheme.pureBlack)
+                        .fixedSize(horizontal: false, vertical: true)
+
+                    SwiftUI.Text("3. Chọn mục **Nhập hồ sơ**.")
+                        .font(.system(size: 13.5, weight: .medium))
+                        .foregroundColor(CSSTheme.pureBlack)
+
+                    SwiftUI.Text("4. Tìm và chọn tệp **SideStore.yaml** vừa lưu vào **Tệp** ở Bước 2.")
+                        .font(.system(size: 13.5, weight: .medium))
+                        .foregroundColor(CSSTheme.pureBlack)
+                        .fixedSize(horizontal: false, vertical: true)
+
+                    SwiftUI.Text("5. Sau khi nhập tệp xong, chuyển qua tab **Phân tích** rồi nhấn nút **“Bắt đầu”** ở trên cùng.")
+                        .font(.system(size: 13.5, weight: .medium))
+                        .foregroundColor(CSSTheme.pureBlack)
+                        .fixedSize(horizontal: false, vertical: true)
+
+                    SwiftUI.Text("6. Khi hiện bảng thông báo, nhấn **Cho phép (Allow)** rồi **nhập mật khẩu màn hình** iPhone để hoàn tất nhập cấu hình VPN.")
+                        .font(.system(size: 13.5, weight: .medium))
+                        .foregroundColor(CSSTheme.subText)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(CSSTheme.innerRowBackground)
+                .cornerRadius(CSSTheme.innerCornerRadius)
+                .overlay(
+                    RoundedRectangle(cornerRadius: CSSTheme.innerCornerRadius, style: .continuous)
+                        .stroke(CSSTheme.innerBorder, lineWidth: 1)
+                )
+
+                ShortcutActionRow(
+                    title: "Mở ứng dụng Egern",
+                    subtitle: "Nhấn để chuyển nhanh sang Egern và thực hiện Nhập hồ sơ",
+                    buttonTitle: "Mở",
+                    icon: "arrow.up.forward.app.fill",
+                    color: CSSTheme.magenta
+                ) {
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                    exporter.openEgernApp()
+                }
+            }
+        }
+    }
+
+    private var step4ShortcutCard: some SwiftUI.View {
+        SkySectionCard(
+            title: "BƯỚC 4: PHÍM TẮT TỰ ĐỘNG HÓA EGERN",
+            icon: "4.circle.fill",
             color: CSSTheme.green
         ) {
             ShortcutLinkRow(

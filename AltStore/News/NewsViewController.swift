@@ -912,12 +912,14 @@ fileprivate final class GuideImageCacheManager: @unchecked Sendable {
     }
 
     func prefetchAllGuideImages() {
-        let urls = [
+        var urls = [
             ChatBackendConfig.guideStep1ImageURL,
-            ChatBackendConfig.guideStep2ImageURL,
-            "https://i.ytimg.com/vi/j0Ng2cYvd1o/maxresdefault.jpg",
-            "https://i.ytimg.com/vi/j0Ng2cYvd1o/hqdefault.jpg"
+            ChatBackendConfig.guideStep2ImageURL
         ]
+        for tab in ShortcutVideoGuideTab.allCases {
+            urls.append("https://i.ytimg.com/vi/\(tab.videoID)/maxresdefault.jpg")
+            urls.append("https://i.ytimg.com/vi/\(tab.videoID)/hqdefault.jpg")
+        }
         for urlString in urls where cachedImage(for: urlString) == nil {
             Task.detached(priority: .utility) {
                 _ = await Self.shared.loadAndDecodeImage(urlString: urlString)
@@ -4251,10 +4253,49 @@ final class SystemCheckViewModel: ObservableObject {
     }
 }
 
+fileprivate enum ShortcutVideoGuideTab: String, CaseIterable {
+    case localDevVPN = "LocalDevVPN"
+    case egern = "Egern"
+
+    var videoURLOrID: String {
+        switch self {
+        case .localDevVPN:
+            return "https://www.youtube.com/watch?v=j0Ng2cYvd1o"
+        case .egern:
+            return "https://youtube.com/shorts/0KIWr25Vscg?si=7Ac2drkSRPKomWdT"
+        }
+    }
+
+    var videoID: String {
+        Self.extractYouTubeID(from: videoURLOrID)
+    }
+
+    static func extractYouTubeID(from input: String) -> String {
+        let trimmed = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let comps = URLComponents(string: trimmed), comps.host != nil else {
+            return trimmed.components(separatedBy: CharacterSet(charactersIn: "?&#/")).first ?? trimmed
+        }
+        if let v = comps.queryItems?.first(where: { $0.name == "v" })?.value, !v.isEmpty {
+            return v
+        }
+        let parts = comps.path.split(separator: "/").map(String.init)
+        if let markerIndex = parts.firstIndex(where: { ["shorts", "embed", "live", "v"].contains($0.lowercased()) }),
+           parts.indices.contains(markerIndex + 1) {
+            return parts[markerIndex + 1]
+        }
+        if let host = comps.host?.lowercased(), host.contains("youtu.be"), let first = parts.first {
+            return first
+        }
+        return parts.last ?? trimmed
+    }
+}
+
 struct SystemCheckDashboardView: SwiftUI.View {
     @Binding var activeTab: NewsSegmentTab
     let isOnline: Bool
     @StateObject private var vm = SystemCheckViewModel()
+    @State private var selectedVideoTab: ShortcutVideoGuideTab = .localDevVPN
+    @Namespace private var videoTabNamespace
 
     var body: some SwiftUI.View {
         ScrollView(showsIndicators: false) {
@@ -4330,12 +4371,12 @@ struct SystemCheckDashboardView: SwiftUI.View {
             )
 
             ShortcutLinkRow(
-                title: "Làm mới 4g 6h",
+                title: "Làm mới 4g 6h Local…",
                 subtitle: "Tự động làm mới all app qua 4g lúc 6h sáng hằng ngày LocalDevVPN",
                 buttonTitle: "Nhận",
                 icon: "clock.arrow.2.circlepath",
                 color: CSSTheme.green,
-                urlString: "https://www.icloud.com/shortcuts/56b0ab8cb0984d0b9a98543ac879eeec"
+                urlString: "https://www.icloud.com/shortcuts/d6644e34ee2d4f6c9952298532993e6e"
             )
 
             ShortcutActionRow(
@@ -4360,7 +4401,7 @@ struct SystemCheckDashboardView: SwiftUI.View {
             VStack(spacing: 22) {
                 RemoteGuideImageView(
                     urlString: ChatBackendConfig.guideStep1ImageURL,
-                    caption: "Mở Phím Tắt mục Auto Refresh 4G (Auto Refresh 4G 2) và nhấn vào dấu xổ xuống:",
+                    caption: "Mở Phím Tắt mục Auto Refresh 4G Local… (Auto Refresh 4G Egern) và nhấn vào dấu xổ xuống:",
                     loadingText: "Đang tải ảnh...",
                     errorText: "Không tải được ảnh. Vui lòng kiểm tra mạng."
                 )
@@ -4395,9 +4436,59 @@ struct SystemCheckDashboardView: SwiftUI.View {
                             .stroke(CSSTheme.innerBorder, lineWidth: 1)
                     )
 
-                IPhone14VerticalVideoFrameView(
-                    videoID: "j0Ng2cYvd1o"
+                HStack(spacing: 8) {
+                    ForEach(ShortcutVideoGuideTab.allCases, id: \.self) { tab in
+                        let isSelected = (selectedVideoTab == tab)
+                        SwiftUI.Button {
+                            guard selectedVideoTab != tab else { return }
+                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                            withAnimation(.spring(response: 0.30, dampingFraction: 0.80)) {
+                                selectedVideoTab = tab
+                            }
+                        } label: {
+                            HStack(spacing: 6) {
+                                SwiftUI.Image(systemName: tab == .localDevVPN ? "network" : "network.badge.shield.half.filled")
+                                    .font(.system(size: 13.5, weight: .bold))
+                                    .foregroundColor(isSelected ? .white : CSSTheme.primary)
+
+                                SwiftUI.Text(tab.rawValue)
+                                    .font(.system(size: 14, weight: .heavy, design: .rounded))
+                                    .foregroundColor(isSelected ? .white : CSSTheme.darkText)
+                            }
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 9.5)
+                            .background(
+                                ZStack {
+                                    if isSelected {
+                                        RoundedRectangle(cornerRadius: 11, style: .continuous)
+                                            .fill(CSSTheme.heroGradient)
+                                            .matchedGeometryEffect(id: "ShortcutVideoTabActivePill", in: videoTabNamespace)
+                                            .shadow(color: CSSTheme.primary.opacity(0.26), radius: 5, x: 0, y: 2.5)
+                                    } else {
+                                        RoundedRectangle(cornerRadius: 11, style: .continuous)
+                                            .fill(CSSTheme.cardBackground)
+                                    }
+                                }
+                            )
+                            .contentShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+                        }
+                        .buttonStyle(CSSBounceButtonStyle())
+                    }
+                }
+                .padding(5)
+                .background(
+                    RoundedRectangle(cornerRadius: 15, style: .continuous)
+                        .fill(CSSTheme.innerRowBackground)
                 )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 15, style: .continuous)
+                        .stroke(CSSTheme.innerBorder, lineWidth: 1)
+                )
+
+                IPhone14VerticalVideoFrameView(
+                    videoID: selectedVideoTab.videoID
+                )
+                .id(selectedVideoTab.videoID)
             }
         }
     }
@@ -4913,7 +5004,7 @@ fileprivate final class EgernConfigQuickExporter: NSObject, ObservableObject {
 struct EgernSetupGuidePageView: SwiftUI.View {
     @ObservedObject private var exporter = EgernConfigQuickExporter.shared
     private let appStoreURL = "https://apps.apple.com/vn/app/egern/id1616105820"
-    private let egernShortcutURL = "https://www.icloud.com/shortcuts/8888de523149432baced51ab23c406db"
+    private let egernShortcutURL = "https://www.icloud.com/shortcuts/5bd6596e232944edb48b979ab2946070"
 
     var body: some SwiftUI.View {
         ZStack {
@@ -5102,12 +5193,13 @@ struct EgernSetupGuidePageView: SwiftUI.View {
                         .foregroundColor(CSSTheme.pureBlack)
                         .fixedSize(horizontal: false, vertical: true)
 
-                    SwiftUI.Text("5. Sau khi nhập tệp xong, chuyển qua tab **Phân tích** rồi nhấn nút **“Bắt đầu”** ở trên cùng.")
+                    SwiftUI.Text("5. Sau khi nhập tệp xong, tích chọn vào SideStore.yaml vừa nhập. Sau đó chuyển qua tab **Phân tích** rồi nhấn nút **“Bắt đầu”** ở trên cùng.")
                         .font(.system(size: 13.5, weight: .medium))
                         .foregroundColor(CSSTheme.pureBlack)
                         .fixedSize(horizontal: false, vertical: true)
 
-                    SwiftUI.Text("6. Khi hiện bảng thông báo, nhấn **Cho phép (Allow)** rồi **nhập mật khẩu màn hình** iPhone để hoàn tất nhập cấu hình VPN.")
+                    SwiftUI.Text("6. Khi hiện bảng thông báo, nhấn **Cho phép (Allow)** rồi **nhập mật khẩu màn hình** iPhone để hoàn tất nhập cấu hình VPN.
+Hoàn tất. Qua lại tab Tổng quan xem hướng dẫn kích hoạt tự động cho phím tắt.")
                         .font(.system(size: 13.5, weight: .medium))
                         .foregroundColor(CSSTheme.subText)
                         .fixedSize(horizontal: false, vertical: true)
@@ -5142,8 +5234,8 @@ struct EgernSetupGuidePageView: SwiftUI.View {
             color: CSSTheme.green
         ) {
             ShortcutLinkRow(
-                title: "Làm mới 4g 6h",
-                subtitle: "Phím tắt tự động làm mới all app qua 4g lúc 6h sáng hằng ngày với Egern",
+                title: "Làm mới 4g 7h Egern",
+                subtitle: "Phím tắt tự động làm mới all app qua 4g lúc 7h sáng hằng ngày với Egern",
                 buttonTitle: "Nhận",
                 icon: "clock.arrow.2.circlepath",
                 color: CSSTheme.green,

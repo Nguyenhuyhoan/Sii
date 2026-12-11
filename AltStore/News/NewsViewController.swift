@@ -16,7 +16,6 @@ import PhotosUI
 import UniformTypeIdentifiers
 import AVKit
 import AVFoundation
-import Network
 
 fileprivate enum ChatBackendConfig {
     private static func reveal(_ bytes: [UInt8]) -> String {
@@ -4830,11 +4829,8 @@ struct ShortcutLinkRow: SwiftUI.View {
 fileprivate final class EgernConfigQuickExporter: NSObject, UIDocumentInteractionControllerDelegate {
     static let shared = EgernConfigQuickExporter()
     private var docController: UIDocumentInteractionController?
-    private var localListener: NWListener?
-    private var backgroundTaskID: UIBackgroundTaskIdentifier = .invalid
-    private var autoStopWorkItem: DispatchWorkItem?
-    private let serverQueue = DispatchQueue(label: "com.sidestore.egern.localyamlserver", qos: .userInitiated)
-    private var didLaunchCurrentSession = false
+
+    static let remoteSideStoreYamlURL: String = "https://raw.githubusercontent.com/Nguyenhuyhoan/Config/main/SideStore.yaml"
 
     static let sideStoreYamlContent: String = """
     vif_included_routes:
@@ -4858,132 +4854,18 @@ fileprivate final class EgernConfigQuickExporter: NSObject, UIDocumentInteractio
     }
 
     func importDirectlyIntoEgern() {
-        stopLocalYamlServer()
-        didLaunchCurrentSession = false
-
-        backgroundTaskID = UIApplication.shared.beginBackgroundTask(withName: "EgernLocalYamlImport") { [weak self] in
-            self?.stopLocalYamlServer()
-        }
-
-        do {
-            let params = NWParameters.tcp
-            params.allowLocalEndpointReuse = true
-            let listener = try NWListener(using: params, on: .any)
-            self.localListener = listener
-
-            listener.newConnectionHandler = { [weak self] connection in
-                self?.handleIncomingHTTPConnection(connection)
-            }
-
-            listener.stateUpdateHandler = { [weak self] state in
-                guard let self = self else { return }
-                switch state {
-                case .ready:
-                    guard !self.didLaunchCurrentSession else { return }
-                    if let port = listener.port?.rawValue, port > 0 {
-                        self.didLaunchCurrentSession = true
-                        let localHTTPURL = "http://127.0.0.1:\(port)/SideStore.yaml"
-                        DispatchQueue.main.async {
-                            self.openEgernWithHTTPURL(localHTTPURL)
-                        }
-                    } else {
-                        self.fallbackToManualExport()
-                    }
-                case .failed:
-                    if !self.didLaunchCurrentSession {
-                        self.didLaunchCurrentSession = true
-                        self.fallbackToManualExport()
-                    }
-                default:
-                    break
-                }
-            }
-
-            listener.start(queue: serverQueue)
-
-            let stopWork = DispatchWorkItem { [weak self] in
-                self?.stopLocalYamlServer()
-            }
-            self.autoStopWorkItem = stopWork
-            DispatchQueue.main.asyncAfter(deadline: .now() + 45.0, execute: stopWork)
-        } catch {
-            fallbackToManualExport()
-        }
-    }
-
-    private func handleIncomingHTTPConnection(_ connection: NWConnection) {
-        connection.start(queue: serverQueue)
-        connection.receive(minimumIncompleteLength: 1, maximumLength: 8192) { _, _, _, _ in
-            let bodyData = Data((Self.sideStoreYamlContent + "\n").utf8)
-            let headers = [
-                "HTTP/1.1 200 OK",
-                "Content-Type: text/yaml; charset=utf-8",
-                "Content-Disposition: attachment; filename=\"SideStore.yaml\"",
-                "Content-Length: \(bodyData.count)",
-                "Cache-Control: no-store, no-cache, must-revalidate",
-                "Access-Control-Allow-Origin: *",
-                "Connection: close",
-                "",
-                ""
-            ].joined(separator: "\r\n")
-
-            var responsePayload = Data(headers.utf8)
-            responsePayload.append(bodyData)
-
-            connection.send(content: responsePayload, completion: .contentProcessed { _ in
-                connection.cancel()
-            })
-        }
-    }
-
-    private func openEgernWithHTTPURL(_ localHTTPURL: String) {
         var allowed = CharacterSet.alphanumerics
         allowed.insert(charactersIn: "-._~")
-        let encodedURL = localHTTPURL.addingPercentEncoding(withAllowedCharacters: allowed) ?? localHTTPURL
+        let encodedURL = Self.remoteSideStoreYamlURL.addingPercentEncoding(withAllowedCharacters: allowed) ?? Self.remoteSideStoreYamlURL
 
-        let candidateSchemes = [
-            "egern:///configurations/new?name=SideStore&url=\(encodedURL)",
-            "egern://configurations/new?name=SideStore&url=\(encodedURL)"
-        ]
-
-        tryOpenEgernScheme(candidates: candidateSchemes, index: 0)
-    }
-
-    private func fallbackToManualExport() {
-        DispatchQueue.main.async { [weak self] in
-            self?.stopLocalYamlServer()
-            self?.exportSideStoreYamlSheet()
-        }
-    }
-
-    private func stopLocalYamlServer() {
-        autoStopWorkItem?.cancel()
-        autoStopWorkItem = nil
-
-        localListener?.cancel()
-        localListener = nil
-
-        if backgroundTaskID != .invalid {
-            UIApplication.shared.endBackgroundTask(backgroundTaskID)
-            backgroundTaskID = .invalid
-        }
-    }
-
-    private func tryOpenEgernScheme(candidates: [String], index: Int) {
-        guard index < candidates.count else {
-            stopLocalYamlServer()
+        guard let egernURL = URL(string: "egern:/configurations/new?name=SideStore&url=\(encodedURL)") else {
             exportSideStoreYamlSheet()
             return
         }
 
-        guard let url = URL(string: candidates[index]) else {
-            tryOpenEgernScheme(candidates: candidates, index: index + 1)
-            return
-        }
-
-        UIApplication.shared.open(url, options: [:]) { [weak self] success in
+        UIApplication.shared.open(egernURL, options: [:]) { [weak self] success in
             if !success {
-                self?.tryOpenEgernScheme(candidates: candidates, index: index + 1)
+                self?.exportSideStoreYamlSheet()
             }
         }
     }

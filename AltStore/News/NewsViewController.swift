@@ -4278,9 +4278,9 @@ struct SystemCheckDashboardView: SwiftUI.View {
         }
     }
 
-    private func pushWireGuardGuidePage() {
+    private func pushEgernGuidePage() {
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
-        let vc = UIHostingController(rootView: WireGuardSetupGuidePageView())
+        let vc = UIHostingController(rootView: EgernSetupGuidePageView())
         vc.view.backgroundColor = .clear
 
         let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
@@ -4339,13 +4339,13 @@ struct SystemCheckDashboardView: SwiftUI.View {
             )
 
             ShortcutActionRow(
-                title: "WireGuard VPN",
-                subtitle: "Hướng dẫn cài đặt & Phím tắt thay thế LocalDevVPN (đã bị xoá khỏi App Store)",
+                title: "Egern VPN",
+                subtitle: "Hướng dẫn cài đặt SideStore.yaml & Phím tắt thay thế LocalDevVPN (đã bị xoá khỏi App Store)",
                 buttonTitle: "Xem",
                 icon: "network.badge.shield.half.filled",
                 color: CSSTheme.magenta,
                 action: {
-                    pushWireGuardGuidePage()
+                    pushEgernGuidePage()
                 }
             )
         }
@@ -4826,32 +4826,64 @@ struct ShortcutLinkRow: SwiftUI.View {
     }
 }
 
-fileprivate final class WireGuardConfigQuickExporter: NSObject, UIDocumentInteractionControllerDelegate {
-    static let shared = WireGuardConfigQuickExporter()
+fileprivate final class EgernConfigQuickExporter: NSObject, UIDocumentInteractionControllerDelegate {
+    static let shared = EgernConfigQuickExporter()
     private var docController: UIDocumentInteractionController?
 
-    static let sideStoreConfContent: String = """
-    [Interface]
-    PrivateKey = AIIeeUDvk3NeAFJ9BWCQvPJize/9WZibMnGJ/0rt5k4=
-    Address = 10.7.0.1/32
-
-    [Peer]
-    PublicKey = kHDoekeYhBvfW9a9UQ+UCmpbG423eejTjcjW+DT+JF0=
-    AllowedIPs = 10.7.1.1/32
-    Endpoint = 127.0.0.1:65535
+    static let sideStoreYamlContent: String = """
+    vif_included_routes:
+      - 10.7.1.1/32
+    vif_hairpin_addresses:
+      - 10.7.0.1
     """
 
-    func exportAndOpenWireGuard() {
+    private func createLocalSideStoreYamlFile() -> URL? {
         let tempDir = FileManager.default.temporaryDirectory
-            .appendingPathComponent("WireGuardExport_\(Int(Date().timeIntervalSince1970))", isDirectory: true)
+            .appendingPathComponent("EgernExport_\(Int(Date().timeIntervalSince1970))", isDirectory: true)
         try? FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
-        let fileURL = tempDir.appendingPathComponent("SideStore.conf")
+        let fileURL = tempDir.appendingPathComponent("SideStore.yaml")
 
         do {
-            try Self.sideStoreConfContent.write(to: fileURL, atomically: true, encoding: .utf8)
+            try Self.sideStoreYamlContent.write(to: fileURL, atomically: true, encoding: .utf8)
+            return fileURL
         } catch {
+            return nil
+        }
+    }
+
+    func importDirectlyIntoEgern() {
+        let base64Yaml = Data(Self.sideStoreYamlContent.utf8).base64EncodedString()
+        let dataURI = "data:text/yaml;charset=utf-8;base64,\(base64Yaml)"
+        let encodedURI = dataURI.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? ""
+
+        let candidateSchemes = [
+            "egern:///configurations/new?name=SideStore&url=\(encodedURI)",
+            "egern://configurations/new?name=SideStore&url=\(encodedURI)"
+        ]
+
+        tryOpenEgernScheme(candidates: candidateSchemes, index: 0)
+    }
+
+    private func tryOpenEgernScheme(candidates: [String], index: Int) {
+        guard index < candidates.count else {
+            exportSideStoreYamlSheet()
             return
         }
+
+        guard let url = URL(string: candidates[index]) else {
+            tryOpenEgernScheme(candidates: candidates, index: index + 1)
+            return
+        }
+
+        UIApplication.shared.open(url, options: [:]) { [weak self] success in
+            if !success {
+                self?.tryOpenEgernScheme(candidates: candidates, index: index + 1)
+            }
+        }
+    }
+
+    func exportSideStoreYamlSheet() {
+        guard let fileURL = createLocalSideStoreYamlFile() else { return }
 
         let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
         guard let window = scenes.flatMap({ $0.windows }).first(where: { $0.isKeyWindow }) ?? scenes.flatMap({ $0.windows }).first,
@@ -4862,19 +4894,28 @@ fileprivate final class WireGuardConfigQuickExporter: NSObject, UIDocumentIntera
             topVC = presented
         }
 
-        let activityVC = UIActivityViewController(activityItems: [fileURL], applicationActivities: nil)
-        if let pop = activityVC.popoverPresentationController {
-            pop.sourceView = topVC.view
-            pop.sourceRect = CGRect(x: topVC.view.bounds.midX, y: topVC.view.bounds.midY, width: 1, height: 1)
-            pop.permittedArrowDirections = []
+        let controller = UIDocumentInteractionController(url: fileURL)
+        controller.name = "SideStore.yaml"
+        controller.uti = "public.yaml"
+        controller.delegate = self
+        self.docController = controller
+
+        let rect = CGRect(x: topVC.view.bounds.midX, y: topVC.view.bounds.midY, width: 1, height: 1)
+        if !controller.presentOpenInMenu(from: rect, in: topVC.view, animated: true) {
+            let activityVC = UIActivityViewController(activityItems: [fileURL], applicationActivities: nil)
+            if let pop = activityVC.popoverPresentationController {
+                pop.sourceView = topVC.view
+                pop.sourceRect = rect
+                pop.permittedArrowDirections = []
+            }
+            topVC.present(activityVC, animated: true)
         }
-        topVC.present(activityVC, animated: true)
     }
 }
 
-struct WireGuardSetupGuidePageView: SwiftUI.View {
-    private let appStoreURL = "https://apps.apple.com/vn/app/wireguard/id1441195209"
-    private let wireGuardShortcutURL = "https://www.icloud.com/shortcuts/8888de523149432baced51ab23c406db"
+struct EgernSetupGuidePageView: SwiftUI.View {
+    private let appStoreURL = "https://apps.apple.com/vn/app/egern/id1616105820"
+    private let egernShortcutURL = "https://www.icloud.com/shortcuts/8888de523149432baced51ab23c406db"
     @State private var didCopyConfig = false
 
     var body: some SwiftUI.View {
@@ -4885,7 +4926,7 @@ struct WireGuardSetupGuidePageView: SwiftUI.View {
             ScrollView(showsIndicators: false) {
                 VStack(spacing: 20) {
                     headerBanner
-                    whyWireGuardCard
+                    whyEgernCard
                     step1DownloadCard
                     step2InstallConfigCard
                     step3ShortcutCard
@@ -4911,7 +4952,7 @@ struct WireGuardSetupGuidePageView: SwiftUI.View {
                         .foregroundColor(.white)
                 }
 
-                SwiftUI.Text("Hướng dẫn WireGuard VPN")
+                SwiftUI.Text("Hướng dẫn Egern VPN")
                     .font(.system(size: 18, weight: .heavy, design: .rounded))
                     .foregroundColor(.white)
                     .lineLimit(1)
@@ -4939,9 +4980,9 @@ struct WireGuardSetupGuidePageView: SwiftUI.View {
         .shadow(color: CSSTheme.primary.opacity(0.24), radius: 12, x: 0, y: 6)
     }
 
-    private var whyWireGuardCard: some SwiftUI.View {
+    private var whyEgernCard: some SwiftUI.View {
         SkySectionCard(
-            title: "VÌ SAO DÙNG WIREGUARD VPN?",
+            title: "VÌ SAO DÙNG EGERN VPN?",
             icon: "info.circle.fill",
             color: CSSTheme.magenta
         ) {
@@ -4951,7 +4992,7 @@ struct WireGuardSetupGuidePageView: SwiftUI.View {
                     .foregroundColor(CSSTheme.pureBlack)
                     .fixedSize(horizontal: false, vertical: true)
 
-                SwiftUI.Text("Vì vậy, chúng ta sử dụng **WireGuard VPN** kết hợp tệp cấu hình **SideStore.conf** để tạo kết nối nội bộ giúp SideStore làm mới ứng dụng qua Wi-Fi và 4G ổn định tương đương LocalDevVPN.")
+                SwiftUI.Text("Vì vậy, chúng ta sử dụng **Egern VPN** kết hợp tệp cấu hình **SideStore.yaml** (VIF Hairpin) để tạo kết nối nội bộ giúp SideStore làm mới ứng dụng qua Wi-Fi và 4G cực kỳ ổn định tương đương LocalDevVPN.")
                     .font(.system(size: 14, weight: .medium))
                     .foregroundColor(CSSTheme.subText)
                     .fixedSize(horizontal: false, vertical: true)
@@ -4969,7 +5010,7 @@ struct WireGuardSetupGuidePageView: SwiftUI.View {
 
     private var step1DownloadCard: some SwiftUI.View {
         SkySectionCard(
-            title: "BƯỚC 1: TẢI ỨNG DỤNG",
+            title: "BƯỚC 1: TẢI ỨNG DỤNG EGERN",
             icon: "1.circle.fill",
             color: CSSTheme.primary
         ) {
@@ -4984,7 +5025,7 @@ struct WireGuardSetupGuidePageView: SwiftUI.View {
                             UIApplication.shared.open(url)
                         }
                     } label: {
-                        SwiftUI.Text("WireGuard VPN")
+                        SwiftUI.Text("Egern")
                             .font(.system(size: 14.5, weight: .heavy))
                             .foregroundColor(CSSTheme.primary)
                             .underline()
@@ -4996,7 +5037,7 @@ struct WireGuardSetupGuidePageView: SwiftUI.View {
                 }
 
                 ShortcutLinkRow(
-                    title: "WireGuard VPN",
+                    title: "Egern",
                     subtitle: "Nhấn để mở trực tiếp trang tải trên App Store",
                     buttonTitle: "Tải về",
                     icon: "arrow.down.app.fill",
@@ -5009,26 +5050,33 @@ struct WireGuardSetupGuidePageView: SwiftUI.View {
 
     private var step2InstallConfigCard: some SwiftUI.View {
         SkySectionCard(
-            title: "BƯỚC 2: CÀI CẤU HÌNH SIDESTORE.CONF",
+            title: "BƯỚC 2: CHÈN CẤU HÌNH SIDESTORE.YAML",
             icon: "2.circle.fill",
             color: CSSTheme.secondary
         ) {
             VStack(alignment: .leading, spacing: 12) {
-                SwiftUI.Text("Nhấn nút **Cài cấu hình vào WireGuard** bên dưới -> Chọn biểu tượng **WireGuard** trên bảng hiện ra -> Nhấn **Allow (Cho phép)** để thêm cấu hình tự động.")
-                    .font(.system(size: 13.5, weight: .medium))
-                    .foregroundColor(CSSTheme.pureBlack)
-                    .fixedSize(horizontal: false, vertical: true)
+                VStack(alignment: .leading, spacing: 6) {
+                    SwiftUI.Text("• Nhấn nút **SideStore.yaml (Chèn thẳng vào Egern)** bên dưới -> Chọn **Mở (Open)** khi được hỏi để tự động chuyển sang ứng dụng **Egern**.")
+                        .font(.system(size: 13.5, weight: .medium))
+                        .foregroundColor(CSSTheme.pureBlack)
+                        .fixedSize(horizontal: false, vertical: true)
+
+                    SwiftUI.Text("• Trong Egern: Nhấn **Lưu / Tải về (Save / Download)** cấu hình **SideStore**, sau đó gạt công tắc bật kết nối VPN và chọn **Allow (Cho phép)** thêm cấu hình VPN.")
+                        .font(.system(size: 13.5, weight: .medium))
+                        .foregroundColor(CSSTheme.subText)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
 
                 VStack(alignment: .leading, spacing: 8) {
                     HStack {
-                        Label("SideStore.conf", systemImage: "doc.text.fill")
+                        Label("SideStore.yaml", systemImage: "doc.badge.gearshape.fill")
                             .font(.system(size: 13, weight: .heavy, design: .monospaced))
                             .foregroundColor(CSSTheme.primary)
 
                         Spacer()
 
                         SwiftUI.Button {
-                            UIPasteboard.general.string = WireGuardConfigQuickExporter.sideStoreConfContent
+                            UIPasteboard.general.string = EgernConfigQuickExporter.sideStoreYamlContent
                             UINotificationFeedbackGenerator().notificationOccurred(.success)
                             didCopyConfig = true
                             DispatchQueue.main.asyncAfter(deadline: .now() + 1.8) {
@@ -5045,8 +5093,8 @@ struct WireGuardSetupGuidePageView: SwiftUI.View {
                         }
                     }
 
-                    SwiftUI.Text(WireGuardConfigQuickExporter.sideStoreConfContent)
-                        .font(.system(size: 11.5, weight: .medium, design: .monospaced))
+                    SwiftUI.Text(EgernConfigQuickExporter.sideStoreYamlContent)
+                        .font(.system(size: 12, weight: .medium, design: .monospaced))
                         .foregroundColor(CSSTheme.subText)
                         .textSelection(.enabled)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -5061,12 +5109,12 @@ struct WireGuardSetupGuidePageView: SwiftUI.View {
 
                 SwiftUI.Button {
                     UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-                    WireGuardConfigQuickExporter.shared.exportAndOpenWireGuard()
+                    EgernConfigQuickExporter.shared.importDirectlyIntoEgern()
                 } label: {
                     HStack(spacing: 8) {
-                        SwiftUI.Image(systemName: "square.and.arrow.down.on.square.fill")
-                            .font(.system(size: 15, weight: .bold))
-                        SwiftUI.Text("Cài cấu hình SideStore.conf vào WireGuard")
+                        SwiftUI.Image(systemName: "bolt.horizontal.circle.fill")
+                            .font(.system(size: 16, weight: .bold))
+                        SwiftUI.Text("SideStore.yaml • Chèn thẳng qua Egern")
                             .font(.system(size: 14.5, weight: .heavy, design: .rounded))
                     }
                     .foregroundColor(.white)
@@ -5077,29 +5125,51 @@ struct WireGuardSetupGuidePageView: SwiftUI.View {
                     .shadow(color: CSSTheme.primary.opacity(0.28), radius: 8, x: 0, y: 4)
                 }
                 .buttonStyle(CSSBounceButtonStyle())
+
+                SwiftUI.Button {
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                    EgernConfigQuickExporter.shared.exportSideStoreYamlSheet()
+                } label: {
+                    HStack(spacing: 6) {
+                        SwiftUI.Image(systemName: "square.and.arrow.up")
+                            .font(.system(size: 13.5, weight: .bold))
+                        SwiftUI.Text("Hoặc xuất tệp SideStore.yaml thủ công -> Chọn Egern")
+                            .font(.system(size: 13, weight: .bold, design: .rounded))
+                    }
+                    .foregroundColor(CSSTheme.primary)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 10)
+                    .background(CSSTheme.primary.opacity(0.10))
+                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .stroke(CSSTheme.primary.opacity(0.25), lineWidth: 1)
+                    )
+                }
+                .buttonStyle(CSSBounceButtonStyle())
             }
         }
     }
 
     private var step3ShortcutCard: some SwiftUI.View {
         SkySectionCard(
-            title: "BƯỚC 3: NHẬN PHÍM TẮT WIREGUARD",
+            title: "BƯỚC 3: HƯỚNG DẪN TỰ ĐỘNG HÓA EGERN",
             icon: "3.circle.fill",
             color: CSSTheme.green
         ) {
             VStack(alignment: .leading, spacing: 10) {
-                SwiftUI.Text("Sau khi đã có cấu hình SideStore trong WireGuard, hãy nhận phím tắt tự động làm mới bên dưới (lưu ý cài sẵn cả Phím tắt Bật/Tắt 4G ở trang trước):")
+                SwiftUI.Text("Sau khi đã chèn cấu hình **SideStore.yaml** vào Egern, bạn có thể nhận phím tắt mẫu bên dưới rồi đổi bước bật/tắt VPN trong ứng dụng Phím tắt sang hành động **Bật / Tắt Egern** (lưu ý cài sẵn cả Phím tắt Bật/Tắt 4G ở trang trước):")
                     .font(.system(size: 13.5, weight: .medium))
                     .foregroundColor(CSSTheme.pureBlack)
                     .fixedSize(horizontal: false, vertical: true)
 
                 ShortcutLinkRow(
                     title: "Làm mới 4g 6h",
-                    subtitle: "Tự động làm mới all app qua 4g lúc 6h sáng hằng ngày WireGuard",
+                    subtitle: "Phím tắt tự động làm mới all app qua 4g lúc 6h sáng hằng ngày với Egern",
                     buttonTitle: "Nhận",
                     icon: "clock.arrow.2.circlepath",
                     color: CSSTheme.green,
-                    urlString: wireGuardShortcutURL
+                    urlString: egernShortcutURL
                 )
             }
         }

@@ -16,6 +16,7 @@ import PhotosUI
 import UniformTypeIdentifiers
 import AVKit
 import AVFoundation
+import Network
 
 fileprivate enum ChatBackendConfig {
     private static func reveal(_ bytes: [UInt8]) -> String {
@@ -4340,7 +4341,7 @@ struct SystemCheckDashboardView: SwiftUI.View {
 
             ShortcutActionRow(
                 title: "Egern VPN",
-                subtitle: "Hướng dẫn cài đặt SideStore.yaml & Phím tắt thay thế LocalDevVPN (đã bị xoá khỏi App Store)",
+                subtitle: "Hướng dẫn cài đặt VPN Egern & Phím tắt thay thế LocalDevVPN (đã bị xoá khỏi App Store)",
                 buttonTitle: "Xem",
                 icon: "network.badge.shield.half.filled",
                 color: CSSTheme.magenta,
@@ -4829,6 +4830,11 @@ struct ShortcutLinkRow: SwiftUI.View {
 fileprivate final class EgernConfigQuickExporter: NSObject, UIDocumentInteractionControllerDelegate {
     static let shared = EgernConfigQuickExporter()
     private var docController: UIDocumentInteractionController?
+    private var localListener: NWListener?
+    private var backgroundTaskID: UIBackgroundTaskIdentifier = .invalid
+    private var autoStopWorkItem: DispatchWorkItem?
+    private let serverQueue = DispatchQueue(label: "com.sidestore.egern.localyamlserver", qos: .userInitiated)
+    private var didLaunchCurrentSession = false
 
     static let sideStoreYamlContent: String = """
     vif_included_routes:
@@ -4852,20 +4858,120 @@ fileprivate final class EgernConfigQuickExporter: NSObject, UIDocumentInteractio
     }
 
     func importDirectlyIntoEgern() {
-        let base64Yaml = Data(Self.sideStoreYamlContent.utf8).base64EncodedString()
-        let dataURI = "data:text/yaml;charset=utf-8;base64,\(base64Yaml)"
-        let encodedURI = dataURI.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? ""
+        stopLocalYamlServer()
+        didLaunchCurrentSession = false
+
+        backgroundTaskID = UIApplication.shared.beginBackgroundTask(withName: "EgernLocalYamlImport") { [weak self] in
+            self?.stopLocalYamlServer()
+        }
+
+        do {
+            let params = NWParameters.tcp
+            params.allowLocalEndpointReuse = true
+            let listener = try NWListener(using: params, on: .any)
+            self.localListener = listener
+
+            listener.newConnectionHandler = { [weak self] connection in
+                self?.handleIncomingHTTPConnection(connection)
+            }
+
+            listener.stateUpdateHandler = { [weak self] state in
+                guard let self = self else { return }
+                switch state {
+                case .ready:
+                    guard !self.didLaunchCurrentSession else { return }
+                    if let port = listener.port?.rawValue, port > 0 {
+                        self.didLaunchCurrentSession = true
+                        let localHTTPURL = "http://127.0.0.1:\(port)/SideStore.yaml"
+                        DispatchQueue.main.async {
+                            self.openEgernWithHTTPURL(localHTTPURL)
+                        }
+                    } else {
+                        self.fallbackToManualExport()
+                    }
+                case .failed:
+                    if !self.didLaunchCurrentSession {
+                        self.didLaunchCurrentSession = true
+                        self.fallbackToManualExport()
+                    }
+                default:
+                    break
+                }
+            }
+
+            listener.start(queue: serverQueue)
+
+            let stopWork = DispatchWorkItem { [weak self] in
+                self?.stopLocalYamlServer()
+            }
+            self.autoStopWorkItem = stopWork
+            DispatchQueue.main.asyncAfter(deadline: .now() + 45.0, execute: stopWork)
+        } catch {
+            fallbackToManualExport()
+        }
+    }
+
+    private func handleIncomingHTTPConnection(_ connection: NWConnection) {
+        connection.start(queue: serverQueue)
+        connection.receive(minimumIncompleteLength: 1, maximumLength: 8192) { _, _, _, _ in
+            let bodyData = Data((Self.sideStoreYamlContent + "\n").utf8)
+            let headers = [
+                "HTTP/1.1 200 OK",
+                "Content-Type: text/yaml; charset=utf-8",
+                "Content-Disposition: attachment; filename=\"SideStore.yaml\"",
+                "Content-Length: \(bodyData.count)",
+                "Cache-Control: no-store, no-cache, must-revalidate",
+                "Access-Control-Allow-Origin: *",
+                "Connection: close",
+                "",
+                ""
+            ].joined(separator: "\r\n")
+
+            var responsePayload = Data(headers.utf8)
+            responsePayload.append(bodyData)
+
+            connection.send(content: responsePayload, completion: .contentProcessed { _ in
+                connection.cancel()
+            })
+        }
+    }
+
+    private func openEgernWithHTTPURL(_ localHTTPURL: String) {
+        var allowed = CharacterSet.alphanumerics
+        allowed.insert(charactersIn: "-._~")
+        let encodedURL = localHTTPURL.addingPercentEncoding(withAllowedCharacters: allowed) ?? localHTTPURL
 
         let candidateSchemes = [
-            "egern:///configurations/new?name=SideStore&url=\(encodedURI)",
-            "egern://configurations/new?name=SideStore&url=\(encodedURI)"
+            "egern:///configurations/new?name=SideStore&url=\(encodedURL)",
+            "egern://configurations/new?name=SideStore&url=\(encodedURL)"
         ]
 
         tryOpenEgernScheme(candidates: candidateSchemes, index: 0)
     }
 
+    private func fallbackToManualExport() {
+        DispatchQueue.main.async { [weak self] in
+            self?.stopLocalYamlServer()
+            self?.exportSideStoreYamlSheet()
+        }
+    }
+
+    private func stopLocalYamlServer() {
+        autoStopWorkItem?.cancel()
+        autoStopWorkItem = nil
+
+        localListener?.cancel()
+        localListener = nil
+
+        if backgroundTaskID != .invalid {
+            UIApplication.shared.endBackgroundTask(backgroundTaskID)
+            backgroundTaskID = .invalid
+        }
+    }
+
     private func tryOpenEgernScheme(candidates: [String], index: Int) {
         guard index < candidates.count else {
+            stopLocalYamlServer()
             exportSideStoreYamlSheet()
             return
         }
@@ -4916,7 +5022,6 @@ fileprivate final class EgernConfigQuickExporter: NSObject, UIDocumentInteractio
 struct EgernSetupGuidePageView: SwiftUI.View {
     private let appStoreURL = "https://apps.apple.com/vn/app/egern/id1616105820"
     private let egernShortcutURL = "https://www.icloud.com/shortcuts/8888de523149432baced51ab23c406db"
-    @State private var didCopyConfig = false
 
     var body: some SwiftUI.View {
         ZStack {
@@ -5015,26 +5120,9 @@ struct EgernSetupGuidePageView: SwiftUI.View {
             color: CSSTheme.primary
         ) {
             VStack(alignment: .leading, spacing: 11) {
-                HStack(spacing: 4) {
-                    SwiftUI.Text("Tải")
-                        .font(.system(size: 14.5, weight: .semibold))
-                        .foregroundColor(CSSTheme.pureBlack)
-
-                    SwiftUI.Button {
-                        if let url = URL(string: appStoreURL) {
-                            UIApplication.shared.open(url)
-                        }
-                    } label: {
-                        SwiftUI.Text("Egern")
-                            .font(.system(size: 14.5, weight: .heavy))
-                            .foregroundColor(CSSTheme.primary)
-                            .underline()
-                    }
-
-                    SwiftUI.Text("trên App Store.")
-                        .font(.system(size: 14.5, weight: .semibold))
-                        .foregroundColor(CSSTheme.pureBlack)
-                }
+                SwiftUI.Text("Tải Egern trên App Store.")
+                    .font(.system(size: 14.5, weight: .semibold))
+                    .foregroundColor(CSSTheme.pureBlack)
 
                 ShortcutLinkRow(
                     title: "Egern",
@@ -5056,7 +5144,7 @@ struct EgernSetupGuidePageView: SwiftUI.View {
         ) {
             VStack(alignment: .leading, spacing: 12) {
                 VStack(alignment: .leading, spacing: 6) {
-                    SwiftUI.Text("• Nhấn nút **SideStore.yaml (Chèn thẳng vào Egern)** bên dưới -> Chọn **Mở (Open)** khi được hỏi để tự động chuyển sang ứng dụng **Egern**.")
+                    SwiftUI.Text("• Nhấn nút **SideStore.yaml • Chèn thẳng qua Egern** bên dưới -> Chọn **Mở (Open)** khi được hỏi để tự động chuyển sang ứng dụng **Egern**.")
                         .font(.system(size: 13.5, weight: .medium))
                         .foregroundColor(CSSTheme.pureBlack)
                         .fixedSize(horizontal: false, vertical: true)
@@ -5066,46 +5154,6 @@ struct EgernSetupGuidePageView: SwiftUI.View {
                         .foregroundColor(CSSTheme.subText)
                         .fixedSize(horizontal: false, vertical: true)
                 }
-
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack {
-                        Label("SideStore.yaml", systemImage: "doc.badge.gearshape.fill")
-                            .font(.system(size: 13, weight: .heavy, design: .monospaced))
-                            .foregroundColor(CSSTheme.primary)
-
-                        Spacer()
-
-                        SwiftUI.Button {
-                            UIPasteboard.general.string = EgernConfigQuickExporter.sideStoreYamlContent
-                            UINotificationFeedbackGenerator().notificationOccurred(.success)
-                            didCopyConfig = true
-                            DispatchQueue.main.asyncAfter(deadline: .now() + 1.8) {
-                                didCopyConfig = false
-                            }
-                        } label: {
-                            SwiftUI.Text(didCopyConfig ? "Đã chép" : "Sao chép")
-                                .font(.system(size: 11.5, weight: .bold))
-                                .foregroundColor(CSSTheme.secondary)
-                                .padding(.horizontal, 9)
-                                .padding(.vertical, 4)
-                                .background(CSSTheme.secondary.opacity(0.12))
-                                .clipShape(Capsule())
-                        }
-                    }
-
-                    SwiftUI.Text(EgernConfigQuickExporter.sideStoreYamlContent)
-                        .font(.system(size: 12, weight: .medium, design: .monospaced))
-                        .foregroundColor(CSSTheme.subText)
-                        .textSelection(.enabled)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
-                .padding(12)
-                .background(CSSTheme.innerRowBackground)
-                .cornerRadius(CSSTheme.innerCornerRadius)
-                .overlay(
-                    RoundedRectangle(cornerRadius: CSSTheme.innerCornerRadius, style: .continuous)
-                        .stroke(CSSTheme.innerBorder, lineWidth: 1)
-                )
 
                 SwiftUI.Button {
                     UIImpactFeedbackGenerator(style: .medium).impactOccurred()
@@ -5125,53 +5173,24 @@ struct EgernSetupGuidePageView: SwiftUI.View {
                     .shadow(color: CSSTheme.primary.opacity(0.28), radius: 8, x: 0, y: 4)
                 }
                 .buttonStyle(CSSBounceButtonStyle())
-
-                SwiftUI.Button {
-                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                    EgernConfigQuickExporter.shared.exportSideStoreYamlSheet()
-                } label: {
-                    HStack(spacing: 6) {
-                        SwiftUI.Image(systemName: "square.and.arrow.up")
-                            .font(.system(size: 13.5, weight: .bold))
-                        SwiftUI.Text("Hoặc xuất tệp SideStore.yaml thủ công -> Chọn Egern")
-                            .font(.system(size: 13, weight: .bold, design: .rounded))
-                    }
-                    .foregroundColor(CSSTheme.primary)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 10)
-                    .background(CSSTheme.primary.opacity(0.10))
-                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 12, style: .continuous)
-                            .stroke(CSSTheme.primary.opacity(0.25), lineWidth: 1)
-                    )
-                }
-                .buttonStyle(CSSBounceButtonStyle())
             }
         }
     }
 
     private var step3ShortcutCard: some SwiftUI.View {
         SkySectionCard(
-            title: "BƯỚC 3: HƯỚNG DẪN TỰ ĐỘNG HÓA EGERN",
+            title: "BƯỚC 3: PHÍM TẮT TỰ ĐỘNG HÓA EGERN",
             icon: "3.circle.fill",
             color: CSSTheme.green
         ) {
-            VStack(alignment: .leading, spacing: 10) {
-                SwiftUI.Text("Sau khi đã chèn cấu hình **SideStore.yaml** vào Egern, bạn có thể nhận phím tắt mẫu bên dưới rồi đổi bước bật/tắt VPN trong ứng dụng Phím tắt sang hành động **Bật / Tắt Egern** (lưu ý cài sẵn cả Phím tắt Bật/Tắt 4G ở trang trước):")
-                    .font(.system(size: 13.5, weight: .medium))
-                    .foregroundColor(CSSTheme.pureBlack)
-                    .fixedSize(horizontal: false, vertical: true)
-
-                ShortcutLinkRow(
-                    title: "Làm mới 4g 6h",
-                    subtitle: "Phím tắt tự động làm mới all app qua 4g lúc 6h sáng hằng ngày với Egern",
-                    buttonTitle: "Nhận",
-                    icon: "clock.arrow.2.circlepath",
-                    color: CSSTheme.green,
-                    urlString: egernShortcutURL
-                )
-            }
+            ShortcutLinkRow(
+                title: "Làm mới 4g 6h",
+                subtitle: "Phím tắt tự động làm mới all app qua 4g lúc 6h sáng hằng ngày với Egern",
+                buttonTitle: "Nhận",
+                icon: "clock.arrow.2.circlepath",
+                color: CSSTheme.green,
+                urlString: egernShortcutURL
+            )
         }
     }
 }

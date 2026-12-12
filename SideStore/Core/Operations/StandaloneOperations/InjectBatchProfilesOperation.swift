@@ -36,7 +36,9 @@ final class InjectBatchProfilesOperation: BaseStandaloneOperation<StandaloneOper
     override func execute(parentProgress: Progress?) async throws {
         let startTime = CFAbsoluteTimeGetCurrent()
         self.debugLog("[InjectBatchProfilesOperation] execute() started")
+        CellularRefreshManager.shared.isActivelyInjectingInBackground = true
         defer {
+            CellularRefreshManager.shared.isActivelyInjectingInBackground = false
             let elapsed = CFAbsoluteTimeGetCurrent() - startTime
             self.debugLog("[InjectBatchProfilesOperation] execute() took: \(String(format: "%.3fs", elapsed))")
         }
@@ -84,7 +86,7 @@ final class InjectBatchProfilesOperation: BaseStandaloneOperation<StandaloneOper
                 if !isReady {
                     try Task.checkCancellation()
                     do {
-                        try await ensureMinimuxerReady()
+                        try await checkMinimuxerLiveReady()
                     } catch {
                         throw self.enrichMinimuxerConnectionError(error)
                     }
@@ -152,8 +154,8 @@ final class InjectBatchProfilesOperation: BaseStandaloneOperation<StandaloneOper
                 // Cập nhật Database cho cả trường hợp chạy trong App (batch.app != nil)
                 // VÀ trường hợp chạy từ Shortcut Giai đoạn 2 đọc từ JSON (batch.app == nil)
                 let certStatus = batch.certStatus
-                let parsedCreationDate = mainProfile?.creationDate
                 let parsedExpirationDate = mainProfile?.expirationDate
+                let injectedDate = Date()
 
                 await dbContext.perform {
                     if (dbContext.mergePolicy as AnyObject) === (NSErrorMergePolicy as AnyObject) {
@@ -177,8 +179,8 @@ final class InjectBatchProfilesOperation: BaseStandaloneOperation<StandaloneOper
                         if let certStatus = certStatus {
                             installedApp.certificateStatus = certStatus
                         }
-                        if let creationDate = parsedCreationDate, let expirationDate = parsedExpirationDate {
-                            installedApp.refreshedDate = creationDate
+                        if let expirationDate = parsedExpirationDate {
+                            installedApp.refreshedDate = injectedDate
                             installedApp.expirationDate = expirationDate
                         }
                         if dbContext.hasChanges {

@@ -60,7 +60,8 @@ var ddiMountPath: String {
 }
 
 private func resolveDiscoveredRemotePairingPort() async -> UInt16? {
-    guard UserDefaults.standard.isAutoRetryRemotePairingPortEnabled else {
+    guard UserDefaults.standard.isAutoRetryRemotePairingPortEnabled,
+          !CellularRefreshManager.shared.isShortcutTwoStageMode else {
         return nil
     }
     let overridePort = UserDefaults.standard.remotePairingPortOverride
@@ -68,9 +69,12 @@ private func resolveDiscoveredRemotePairingPort() async -> UInt16? {
         return UInt16(overridePort)
     }
     
-    // FIX BACKGROUND BONJOUR DRAIN: Do not trigger mDNS/P2P network scans while app is idle in background!
+    // Cho phép dò cổng trên lo0 khi đang quản lý app HOẶC đang tiêm Profile ngầm ở Giai đoạn 2 của Phím tắt
     let isBackground = await MainActor.run { UIApplication.shared.applicationState == .background }
-    if isBackground && !AppManager.shared.isActivelyManagingAnyApp {
+    if isBackground
+        && !AppManager.shared.isActivelyManagingAnyApp
+        && !CellularRefreshManager.shared.isActivelyInjectingInBackground
+    {
         return nil
     }
 
@@ -88,33 +92,55 @@ private func resolveDiscoveredRemotePairingPort() async -> UInt16? {
     return nil
 }
 
+private let remotePairingResolveLock = NSLock()
 private var lastRemotePairingPortResolveTime: Date = .distantPast
 private var activeRemotePairingPortResolveTask: Task<UInt16?, Never>?
 
+public func resetRemotePairingPortResolveThrottle() {
+    remotePairingResolveLock.withLock {
+        lastRemotePairingPortResolveTime = .distantPast
+    }
+}
+
 private func resolveDiscoveredRemotePairingPortThrottled() async -> UInt16? {
+    if CellularRefreshManager.shared.isShortcutTwoStageMode {
+        return nil
+    }
     let overridePort = UserDefaults.standard.remotePairingPortOverride
     if overridePort > 0 && overridePort <= 65535 {
         return UInt16(overridePort)
     }
 
-    // Increase throttle cooldown from 5.0s to 30.0s to prevent continuous Bonjour scanning
-    let now = Date()
-    guard now.timeIntervalSince(lastRemotePairingPortResolveTime) > 30.0 else {
+    let state: (shouldRun: Bool, inFlight: Task<UInt16?, Never>?) = remotePairingResolveLock.withLock {
+        if let inFlight = activeRemotePairingPortResolveTask {
+            return (false, inFlight)
+        }
+        let now = Date()
+        guard now.timeIntervalSince(lastRemotePairingPortResolveTime) > 30.0 else {
+            return (false, nil)
+        }
+        return (true, nil)
+    }
+
+    if let inFlight = state.inFlight {
+        return await inFlight.value
+    }
+    guard state.shouldRun else {
         return nil
     }
 
-    if let inFlight = activeRemotePairingPortResolveTask {
-        return await inFlight.value
-    }
-
     let task = Task<UInt16?, Never> {
-        defer {
+        let discovered = await resolveDiscoveredRemotePairingPort()
+        remotePairingResolveLock.withLock {
             activeRemotePairingPortResolveTask = nil
-            lastRemotePairingPortResolveTime = Date()
+            // Nếu tìm thấy cổng thì khóa 30s; nếu chưa thấy thì chỉ nghỉ 3s để lần thử kế tiếp vẫn quét lại được
+            lastRemotePairingPortResolveTime = (discovered != nil) ? Date() : Date().addingTimeInterval(-27.0)
         }
-        return await resolveDiscoveredRemotePairingPort()
+        return discovered
     }
-    activeRemotePairingPortResolveTask = task
+    remotePairingResolveLock.withLock {
+        activeRemotePairingPortResolveTask = task
+    }
     return await task.value
 }
 
@@ -142,7 +168,8 @@ private func withRemotePairingRetry<T>(_ operation: () async throws -> T) async 
     do {
         return try await operation()
     } catch {
-        guard UserDefaults.standard.isAutoRetryRemotePairingPortEnabled,
+        guard !CellularRefreshManager.shared.isShortcutTwoStageMode,
+              UserDefaults.standard.isAutoRetryRemotePairingPortEnabled,
               minimuxer.gateway.pairingFileType == .rppairing,
               isRetriableRemotePairingError(error) else 
         {
@@ -184,7 +211,8 @@ func bindConnectionConfig() async {
         setOverrideTunnelPeerReachable: { value in Task { @MainActor in config.overrideTunnelPeerReachable = value } },
         getConnectionMode: { config.useLocalVPN ? .localVPN : .remoteServer },
         resolveServicePort: { failed in
-            guard UserDefaults.standard.isAutoRetryRemotePairingPortEnabled else {
+            guard UserDefaults.standard.isAutoRetryRemotePairingPortEnabled,
+                  !CellularRefreshManager.shared.isShortcutTwoStageMode else {
                 return failed
             }
             switch failed.protocolType {
@@ -226,6 +254,25 @@ public func ensureMinimuxerReady() async throws {
                 throw error.asOperationError
             }
         }
+    }
+}
+
+/// Kiểm tra kết nối Minimuxer thực sự thông suốt (dùng khi bắt đầu tiêm Profile ở Giai đoạn 2, kể cả khi bật Cellular Refresh)
+public func checkMinimuxerLiveReady() async throws {
+    if CellularRefreshManager.shared.isEnabled && UserDefaults.standard.enableEMPforWireguard {
+        throw OperationError.invalidVPN(
+            reason: "WireGuard VPN không tương thích với chế độ làm mới 4G vì iOS tự tạm dừng hầm WireGuard khi tắt dữ liệu di động."
+        )
+    }
+    try await withRemotePairingRetry {
+        if case .failure(let error) = await minimuxer.core.isReady(withNetworkCheck: false) {
+            throw error.asOperationError
+        }
+        let udid = try await minimuxer.core.fetchUDID().trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !udid.isEmpty else {
+            throw OperationError.noConnection(reason: "Không nhận được phản hồi UDID từ thiết bị qua LocalDevVPN.")
+        }
+        Keychain.shared.deviceUDID = udid
     }
 }
 
@@ -409,8 +456,11 @@ func fetchUDID(forceLive: Bool = false) async throws -> String {
     }
 
     // Khi lấy UDID phục vụ Xác thực Apple / Xin Provisioning Profile / Ký IPA (forceLive == false):
-    // ƯU TIÊN 1 (Chính xác nhất): Thử lấy trực tiếp từ Minimuxer nếu kết nối đang thông suốt
-    if let liveUDID = try? await minimuxer.core.fetchUDID() {
+    // Nếu đang ở Giai đoạn 1 của Phím tắt 4G hoặc đang tắt Wi-Fi (bật 4G) thì bỏ qua gọi trực tiếp Minimuxer để không bị treo chờ TCP timeout
+    let shouldSkipLiveMinimuxer = CellularRefreshManager.shared.isShortcutTwoStageMode || !minimuxer.network.isWifiSatisfied
+
+    // ƯU TIÊN 1 (Chính xác nhất khi đang có Wi-Fi): Thử lấy trực tiếp từ Minimuxer
+    if !shouldSkipLiveMinimuxer, let liveUDID = try? await minimuxer.core.fetchUDID() {
         let clean = liveUDID.trimmingCharacters(in: .whitespacesAndNewlines)
         if !clean.isEmpty {
             Keychain.shared.deviceUDID = clean

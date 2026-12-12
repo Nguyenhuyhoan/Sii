@@ -77,6 +77,12 @@ public final class CellularRefreshManager: @unchecked Sendable {
         set { lock.withLock { cachedShortcutMode = newValue } }
     }
 
+    private var cachedActivelyInjectingInBackground = false
+    public var isActivelyInjectingInBackground: Bool {
+        get { lock.withLock { cachedActivelyInjectingInBackground } }
+        set { lock.withLock { cachedActivelyInjectingInBackground = newValue } }
+    }
+
     private var stagedBatchesFileURL: URL {
         if let cacheDir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first {
             try? FileManager.default.createDirectory(at: cacheDir, withIntermediateDirectories: true)
@@ -246,7 +252,7 @@ public final class CellularRefreshManager: @unchecked Sendable {
     // --- KIỂM TRA MẠNG & MINIMUXER ---
     /// Kiểm tra tầng nhân iOS xem giao diện dữ liệu di động chính (`pdp_ip0`) còn giữ IP hay đã ngắt hoàn toàn
     /// (Bỏ qua pdp_ip1, pdp_ip2... vì đó là cổng VoLTE/IMS luôn giữ IP kể cả khi đã tắt 4G)
-    private static func hasActiveCellularInterface() -> Bool {
+    public static func hasActiveCellularInterface() -> Bool {
         var ifaddr: UnsafeMutablePointer<ifaddrs>?
         guard getifaddrs(&ifaddr) == 0, let firstAddr = ifaddr else { return false }
         defer { freeifaddrs(ifaddr) }
@@ -304,6 +310,7 @@ public final class CellularRefreshManager: @unchecked Sendable {
     }
 
     public func waitForMinimuxerReady(timeout: TimeInterval) async -> Bool {
+        guard !Task.isCancelled else { return false }
         let deadline = Date().addingTimeInterval(timeout)
 
         if case .success(true) = await minimuxer.core.isReady(withNetworkCheck: false) {
@@ -312,7 +319,7 @@ public final class CellularRefreshManager: @unchecked Sendable {
             try? await AppBootManager.shared.startMinimuxer(pairingFile: pf)
         }
 
-        while Date() < deadline {
+        while !Task.isCancelled && Date() < deadline {
             await minimuxer.network.refreshEndpoint()
             if (try? await fetchUDID(forceLive: true)) != nil {
                 // Thêm đệm 0.25s sau khi lockdown thông suốt để các dịch vụ con (RwAfc/misagent) ổn định hẳn
@@ -328,13 +335,14 @@ public final class CellularRefreshManager: @unchecked Sendable {
 
     @discardableResult
     public func resetAndPrepareMinimuxer(timeout: TimeInterval = 8.0) async -> Bool {
+        guard !Task.isCancelled else { return false }
         debugLog("[CellularRefreshManager] Resetting Minimuxer session for LocalDevVPN...")
+        resetRemotePairingPortResolveThrottle()
         try? await minimuxerStop()
         // Đợi 0.35s để OS thu hồi hoàn toàn các file descriptor / socket cũ tránh lỗi MinimuxerError 35 (EAGAIN)
         await sleep(0.35)
-        if let pf = PairingFileManager.shared.fetchPairingFile() {
-            try? await AppBootManager.shared.startMinimuxer(pairingFile: pf)
-        }
+        guard !Task.isCancelled else { return false }
+        // Giao trực tiếp cho waitForMinimuxerReady gọi startMinimuxer đúng 1 lần duy nhất (tránh gọi startMinimuxer chồng chéo 2 lần)
         return await waitForMinimuxerReady(timeout: timeout)
     }
 

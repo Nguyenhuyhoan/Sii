@@ -1950,15 +1950,18 @@ final class SystemDiagnosticEngine
                 switch outcome {
                 case .deadServer, .fakeOrRejectedServer:
                     try? await Task.sleep(nanoseconds: 1_200_000_000)
-                    if !Task.isCancelled && (await DiagnosticNetworkProbe.hasActiveInternetConnection()) {
-                        outcome = await evaluateReachableRemoteServer(
-                            url: current.url,
-                            probeElapsedMs: nil,
-                            anisetteTimeout: 9.0,
-                            appleVerifyTimeout: 9.5,
-                            ignoreExistingAdiBlob: hasSavedAdiBlob,
-                            strictApplePortalVerify: false
-                        )
+                    if !Task.isCancelled {
+                        let stillOnlineForRetry = await DiagnosticNetworkProbe.hasActiveInternetConnection()
+                        if stillOnlineForRetry {
+                            outcome = await evaluateReachableRemoteServer(
+                                url: current.url,
+                                probeElapsedMs: nil,
+                                anisetteTimeout: 9.0,
+                                appleVerifyTimeout: 9.5,
+                                ignoreExistingAdiBlob: hasSavedAdiBlob,
+                                strictApplePortalVerify: false
+                            )
+                        }
                     }
                 case .healthy, .appleAccountError:
                     break
@@ -1974,7 +1977,8 @@ final class SystemDiagnosticEngine
             }
 
             // Nếu mất mạng đột ngột ngay trong lúc thử -> Bỏ qua không báo lỗi ảo
-            if !(await DiagnosticNetworkProbe.hasActiveInternetConnection()) {
+            let stillHasInternet = await DiagnosticNetworkProbe.hasActiveInternetConnection()
+            if !stillHasInternet {
                 return (
                     .warning("Thiết bị vừa mất kết nối mạng — Dừng kiểm tra máy chủ Anisette."),
                     nil,

@@ -42,6 +42,31 @@ private enum DiagnosticSerialHelper {
         }
         return trimmed
     }
+
+    static func normalizeServerURL(_ raw: String?) -> String {
+        guard let raw else { return "" }
+        var trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        while trimmed.count > 1 && trimmed.hasSuffix("/") {
+            trimmed.removeLast()
+        }
+        if let comps = URLComponents(string: trimmed),
+           let scheme = comps.scheme?.lowercased(),
+           let host = comps.host?.lowercased() {
+            var rebuilt = "\(scheme)://\(host)"
+            if let port = comps.port {
+                rebuilt += ":\(port)"
+            }
+            var path = comps.path
+            while path.count > 1 && path.hasSuffix("/") {
+                path.removeLast()
+            }
+            if path != "/" && !path.isEmpty {
+                rebuilt += path
+            }
+            return rebuilt
+        }
+        return trimmed.lowercased()
+    }
 }
 
 private enum DiagnosticNetworkProbe {
@@ -96,7 +121,11 @@ private enum DiagnosticNetworkProbe {
                 guard gate.tryEnter() else { return }
                 let currentPath = monitor.currentPath
                 monitor.cancel()
-                let satisfied = (currentPath.status == .satisfied)
+                let satisfied = (currentPath.status == .satisfied) && (
+                    currentPath.usesInterfaceType(.wifi) ||
+                    currentPath.usesInterfaceType(.cellular) ||
+                    currentPath.usesInterfaceType(.wiredEthernet)
+                )
                 continuation.resume(returning: satisfied)
             }
         }
@@ -796,7 +825,7 @@ final class SystemDiagnosticEngine
     private weak var activeStartupPopup: SystemDiagnosticStartupPopupViewController?
 
     private var isFetchingAnisetteData = false
-    private var anisetteFetchWaiters: [CheckedContinuation<Void, Never>] = []
+    private var anisetteFetchWaiters: [(id: UUID, continuation: CheckedContinuation<Void, Never>)] = []
 
     struct InstalledAppCandidate: Sendable {
         let name: String
@@ -972,9 +1001,8 @@ final class SystemDiagnosticEngine
     private func presentOrUpdateStartupAlert(summary: AnisetteScanSummary, on tabBarController: TabBarController)
     {
         guard !isRunningFullDiagnostic else { return }
-        guard UIApplication.shared.applicationState == .active else { return }
 
-        // Nếu bảng thông báo đã hiển thị sẵn (từ lúc vừa phát hiện máy chủ hiện tại lỗi), cập nhật trực tiếp nội dung dò máy chủ
+        // Nếu bảng thông báo đã hiển thị sẵn, luôn phải cập nhật kể cả khi người dùng đang kéo Control Center (.inactive)
         if let existingPopup = activeStartupPopup, existingPopup.presentingViewController != nil, !existingPopup.isBeingDismissed {
             existingPopup.updateSummary(summary)
             return
@@ -986,6 +1014,8 @@ final class SystemDiagnosticEngine
             presentedPopup.updateSummary(summary)
             return
         }
+
+        guard UIApplication.shared.applicationState == .active else { return }
         if presenter is SystemDiagnosticViewController || presenter is UIAlertController {
             return
         }
@@ -1280,26 +1310,49 @@ final class SystemDiagnosticEngine
 
     // MARK: - Chi tiết Kiểm tra & Quét siêu tốc Máy chủ Anisette (Bước 3 & Chạy ngầm)
 
+    private func wakeNextAnisetteWaiterIfIdle() {
+        guard !isFetchingAnisetteData, !anisetteFetchWaiters.isEmpty else { return }
+        let next = anisetteFetchWaiters.removeFirst()
+        next.continuation.resume()
+    }
+
     private func withSerializedAnisetteFetch<T>(
         _ body: () async throws -> T
     ) async throws -> T {
-        while isFetchingAnisetteData {
-            if Task.isCancelled {
-                throw CancellationError()
+        do {
+            try Task.checkCancellation()
+            while isFetchingAnisetteData {
+                try Task.checkCancellation()
+                let waiterID = UUID()
+                await withTaskCancellationHandler {
+                    await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+                        if Task.isCancelled {
+                            continuation.resume()
+                            return
+                        }
+                        self.anisetteFetchWaiters.append((id: waiterID, continuation: continuation))
+                    }
+                } onCancel: {
+                    Task { @MainActor [weak self] in
+                        guard let self else { return }
+                        if let idx = self.anisetteFetchWaiters.firstIndex(where: { $0.id == waiterID }) {
+                            let removed = self.anisetteFetchWaiters.remove(at: idx)
+                            removed.continuation.resume()
+                        }
+                    }
+                }
             }
-            await withCheckedContinuation { continuation in
-                anisetteFetchWaiters.append(continuation)
-            }
+            try Task.checkCancellation()
+        } catch {
+            wakeNextAnisetteWaiterIfIdle()
+            throw error
         }
+
         isFetchingAnisetteData = true
         defer {
             isFetchingAnisetteData = false
-            if !anisetteFetchWaiters.isEmpty {
-                let next = anisetteFetchWaiters.removeFirst()
-                next.resume()
-            }
+            wakeNextAnisetteWaiterIfIdle()
         }
-        try Task.checkCancellation()
         return try await body()
     }
 
@@ -1352,13 +1405,15 @@ final class SystemDiagnosticEngine
            let custom = defaults.textInputAnisetteURL?.trimmingCharacters(in: .whitespacesAndNewlines),
            !custom.isEmpty,
            let url = URL(string: custom) {
-            let name = cachedItems.first(where: { $0.address == custom })?.name ?? (url.host ?? custom)
+            let normCustom = DiagnosticSerialHelper.normalizeServerURL(custom)
+            let name = cachedItems.first(where: { DiagnosticSerialHelper.normalizeServerURL($0.address) == normCustom })?.name ?? (url.host ?? custom)
             return (name, url)
         }
         if let customURL = defaults.customAnisetteURL?.trimmingCharacters(in: .whitespacesAndNewlines),
            !customURL.isEmpty,
            let url = URL(string: customURL) {
-            let name = cachedItems.first(where: { $0.address == customURL })?.name ?? (url.host ?? customURL)
+            let normCustom = DiagnosticSerialHelper.normalizeServerURL(customURL)
+            let name = cachedItems.first(where: { DiagnosticSerialHelper.normalizeServerURL($0.address) == normCustom })?.name ?? (url.host ?? customURL)
             return (name, url)
         }
 
@@ -1366,21 +1421,74 @@ final class SystemDiagnosticEngine
         let menuURL = defaults.menuAnisetteURL.trimmingCharacters(in: .whitespacesAndNewlines)
 
         if !menuURL.isEmpty {
-            if let matched = activeItems.first(where: { $0.address == menuURL }),
-               let url = URL(string: matched.address) {
+            let normMenu = DiagnosticSerialHelper.normalizeServerURL(menuURL)
+            if let matched = activeItems.first(where: { DiagnosticSerialHelper.normalizeServerURL($0.address) == normMenu }),
+               let url = URL(string: matched.address.trimmingCharacters(in: .whitespacesAndNewlines)) {
                 return (matched.name, url)
             }
             if let direct = URL(string: menuURL) {
                 return (direct.host ?? menuURL, direct)
             }
         }
-        if let first = activeItems.first, let url = URL(string: first.address) {
+        if let first = activeItems.first, let url = URL(string: first.address.trimmingCharacters(in: .whitespacesAndNewlines)) {
             return (first.name, url)
         }
         if let fallbackURL = URL(string: AppConstants.Anisette.Servers.defaultServerURL) {
             return ("SideStore Official", fallbackURL)
         }
         return nil
+    }
+
+    private static func deduplicatedCandidateServers(
+        from items: [AnisetteServerItem],
+        excludingNormalizedURL: String
+    ) -> [AnisetteServerItem] {
+        var seen = Set<String>()
+        if !excludingNormalizedURL.isEmpty {
+            seen.insert(excludingNormalizedURL)
+        }
+        var result: [AnisetteServerItem] = []
+        for item in items where !item.isHidden {
+            let norm = DiagnosticSerialHelper.normalizeServerURL(item.address)
+            guard !norm.isEmpty, !seen.contains(norm) else { continue }
+            seen.insert(norm)
+            result.append(item)
+        }
+        return result
+    }
+
+    private nonisolated func checkCandidateAnisetteServer(
+        _ item: AnisetteServerItem
+    ) async -> (AnisetteServerItem, SingleServerCheckOutcome) {
+        if Task.isCancelled {
+            return (item, .deadServer(detail: "Đã dừng kiểm tra"))
+        }
+        guard let url = URL(string: item.address.trimmingCharacters(in: .whitespacesAndNewlines)) else {
+            return (item, .deadServer(detail: "URL không hợp lệ"))
+        }
+
+        let probeStart = Date()
+        switch await Self.probeAnisetteServerReachable(url: url, timeout: 2.0) {
+        case .failure(let err):
+            return (item, .deadServer(detail: "Không phản hồi (\(Self.conciseErrorText(err)))"))
+        case .success(let code) where (502...599).contains(code):
+            return (item, .deadServer(detail: "Sập cổng máy chủ (HTTP \(code))"))
+        case .success:
+            break
+        }
+
+        let probeMs = max(1, Int(Date().timeIntervalSince(probeStart) * 1000))
+        guard !Task.isCancelled else {
+            return (item, .deadServer(detail: "Đã dừng kiểm tra"))
+        }
+
+        let outcome = await self.evaluateReachableRemoteServer(
+            url: url,
+            probeElapsedMs: probeMs,
+            anisetteTimeout: 4.0,
+            appleVerifyTimeout: 5.0
+        )
+        return (item, outcome)
     }
 
     private nonisolated static func probeAnisetteServerReachable(url: URL, timeout: TimeInterval = 1.6) async -> Result<Int, Error>
@@ -1618,7 +1726,7 @@ final class SystemDiagnosticEngine
         activeAnisetteFetcher = { @MainActor url in
             SideSign.AnisetteDataManager.shared.clearCache()
             let existingBlob = AnisetteConfigManager.shared.anisetteAdiBlob.flatMap { Data(base64Encoded: $0) }
-            let (fetchedData, newAdiBlob) = try await SideSign.AnisetteDataManager.shared.fetchAnisetteDataWithFailover(
+            let (fetchedData, _) = try await SideSign.AnisetteDataManager.shared.fetchAnisetteDataWithFailover(
                 servers: [url],
                 startIndex: 0,
                 identifier: identifier,
@@ -1633,9 +1741,6 @@ final class SystemDiagnosticEngine
                 },
                 onSuccess: { _ in }
             )
-            if let freshBlob = newAdiBlob {
-                AnisetteConfigManager.shared.anisetteAdiBlob = freshBlob.base64EncodedString()
-            }
             return fetchedData
         }
         activeScanAuthContext = appleAuthContext
@@ -1665,8 +1770,8 @@ final class SystemDiagnosticEngine
             let outcome = await evaluateReachableRemoteServer(
                 url: current.url,
                 probeElapsedMs: nil,
-                anisetteTimeout: 2.8,
-                appleVerifyTimeout: 4.0
+                anisetteTimeout: 4.5,
+                appleVerifyTimeout: 5.5
             )
 
             if Task.isCancelled {
@@ -1734,6 +1839,12 @@ final class SystemDiagnosticEngine
             )
         }
 
+        let normalizedCurrentURL = DiagnosticSerialHelper.normalizeServerURL(currentTestedURLString)
+        let previewInitialCandidates = Self.deduplicatedCandidateServers(
+            from: initialServerItems,
+            excludingNormalizedURL: normalizedCurrentURL
+        )
+
         // 4. MÁY CHỦ HIỆN TẠI LỖI -> HIỆN BẢNG LIỀN NGAY LẬP TỨC VÀ CẬP NHẬT LUỒNG DÒ BÊN DƯỚI
         onLiveSummaryUpdate?(
             .scanningAlternativesLive(
@@ -1742,7 +1853,7 @@ final class SystemDiagnosticEngine
                 progressText: "Đang chuẩn bị dò máy chủ dự phòng...",
                 foundHealthyServers: [],
                 completedCount: 0,
-                totalOtherCount: max(0, initialServerItems.filter { !$0.isHidden && $0.address != currentTestedURLString }.count)
+                totalOtherCount: previewInitialCandidates.count
             )
         )
 
@@ -1750,7 +1861,7 @@ final class SystemDiagnosticEngine
 
         var allServerItems = initialServerItems
         if allServerItems.count <= 1 {
-            if let synced = try? await runMainActorWithTimeout(seconds: 1.8, operation: {
+            if let synced = try? await runMainActorWithTimeout(seconds: 2.2, operation: {
                 try await AnisetteServersManager.shared.syncWithRemote()
             }), !synced.isEmpty {
                 allServerItems = synced
@@ -1761,10 +1872,14 @@ final class SystemDiagnosticEngine
             }
         }
 
-        var candidateItems = allServerItems.filter { !$0.isHidden && $0.address != currentTestedURLString }
+        var candidateItems = Self.deduplicatedCandidateServers(
+            from: allServerItems,
+            excludingNormalizedURL: normalizedCurrentURL
+        )
         if candidateItems.isEmpty {
             let fallbackAddr = AppConstants.Anisette.Servers.defaultServerURL
-            if fallbackAddr != currentTestedURLString {
+            let normFallback = DiagnosticSerialHelper.normalizeServerURL(fallbackAddr)
+            if !normFallback.isEmpty && normFallback != normalizedCurrentURL {
                 candidateItems = [AnisetteServerItem(name: "SideStore Official", address: fallbackAddr, isHidden: false)]
             }
         }
@@ -1802,37 +1917,18 @@ final class SystemDiagnosticEngine
         var detectedAppleAccountIssue: (serverName: String, detail: String)? = nil
 
         await withTaskGroup(of: (AnisetteServerItem, SingleServerCheckOutcome).self) { group in
-            for item in candidateItems {
+            let maxConcurrentChecks = 3
+            var nextCandidateIndex = 0
+            let initialBatch = min(maxConcurrentChecks, candidateItems.count)
+
+            for _ in 0..<initialBatch {
+                let item = candidateItems[nextCandidateIndex]
+                nextCandidateIndex += 1
                 group.addTask { [weak self] in
-                    if Task.isCancelled {
+                    guard let self else {
                         return (item, .deadServer(detail: "Đã dừng kiểm tra"))
                     }
-                    guard let url = URL(string: item.address.trimmingCharacters(in: .whitespacesAndNewlines)) else {
-                        return (item, .deadServer(detail: "URL không hợp lệ"))
-                    }
-
-                    let probeStart = Date()
-                    switch await Self.probeAnisetteServerReachable(url: url, timeout: 1.6) {
-                    case .failure(let err):
-                        return (item, .deadServer(detail: "Không phản hồi (\(Self.conciseErrorText(err)))"))
-                    case .success(let code) where (502...599).contains(code):
-                        return (item, .deadServer(detail: "Sập cổng máy chủ (HTTP \(code))"))
-                    case .success:
-                        break
-                    }
-
-                    let probeMs = max(1, Int(Date().timeIntervalSince(probeStart) * 1000))
-                    guard !Task.isCancelled, let self else {
-                        return (item, .deadServer(detail: "Đã dừng kiểm tra"))
-                    }
-
-                    let outcome = await self.evaluateReachableRemoteServer(
-                        url: url,
-                        probeElapsedMs: probeMs,
-                        anisetteTimeout: 2.2,
-                        appleVerifyTimeout: 3.5
-                    )
-                    return (item, outcome)
+                    return await self.checkCandidateAnisetteServer(item)
                 }
             }
 
@@ -1885,6 +1981,17 @@ final class SystemDiagnosticEngine
                         totalOtherCount: totalOtherCount
                     )
                 )
+
+                if !Task.isCancelled && nextCandidateIndex < candidateItems.count {
+                    let nextItem = candidateItems[nextCandidateIndex]
+                    nextCandidateIndex += 1
+                    group.addTask { [weak self] in
+                        guard let self else {
+                            return (nextItem, .deadServer(detail: "Đã dừng kiểm tra"))
+                        }
+                        return await self.checkCandidateAnisetteServer(nextItem)
+                    }
+                }
             }
         }
 

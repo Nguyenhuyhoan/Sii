@@ -42,31 +42,6 @@ private enum DiagnosticSerialHelper {
         }
         return trimmed
     }
-
-    static func normalizeServerURL(_ raw: String?) -> String {
-        guard let raw else { return "" }
-        var trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        while trimmed.count > 1 && trimmed.hasSuffix("/") {
-            trimmed.removeLast()
-        }
-        if let comps = URLComponents(string: trimmed),
-           let scheme = comps.scheme?.lowercased(),
-           let host = comps.host?.lowercased() {
-            var rebuilt = "\(scheme)://\(host)"
-            if let port = comps.port {
-                rebuilt += ":\(port)"
-            }
-            var path = comps.path
-            while path.count > 1 && path.hasSuffix("/") {
-                path.removeLast()
-            }
-            if path != "/" && !path.isEmpty {
-                rebuilt += path
-            }
-            return rebuilt
-        }
-        return trimmed.lowercased()
-    }
 }
 
 private enum DiagnosticNetworkProbe {
@@ -121,11 +96,7 @@ private enum DiagnosticNetworkProbe {
                 guard gate.tryEnter() else { return }
                 let currentPath = monitor.currentPath
                 monitor.cancel()
-                let satisfied = (currentPath.status == .satisfied) && (
-                    currentPath.usesInterfaceType(.wifi) ||
-                    currentPath.usesInterfaceType(.cellular) ||
-                    currentPath.usesInterfaceType(.wiredEthernet)
-                )
+                let satisfied = (currentPath.status == .satisfied)
                 continuation.resume(returning: satisfied)
             }
         }
@@ -825,7 +796,7 @@ final class SystemDiagnosticEngine
     private weak var activeStartupPopup: SystemDiagnosticStartupPopupViewController?
 
     private var isFetchingAnisetteData = false
-    private var anisetteFetchWaiters: [(id: UUID, continuation: CheckedContinuation<Void, Never>)] = []
+    private var anisetteFetchWaiters: [CheckedContinuation<Void, Never>] = []
 
     struct InstalledAppCandidate: Sendable {
         let name: String
@@ -851,7 +822,7 @@ final class SystemDiagnosticEngine
     }
 
     private var activeScanAuthContext: PreparedAppleAuthContext?
-    private var activeAnisetteFetcher: (@MainActor (URL, Bool) async throws -> ALTAnisetteData)?
+    private var activeAnisetteFetcher: (@MainActor (URL) async throws -> ALTAnisetteData)?
 
     private init() {}
 
@@ -886,24 +857,19 @@ final class SystemDiagnosticEngine
         debugLog("[AutoDoctor] Switched active Anisette server to: \(server.name) (\(server.address))")
     }
 
-    /// Kiểm tra nhanh đã đăng nhập Apple ID hợp lệ hay chưa (Đọc lại token mới nhất SAU khi gọi getAuthenticatedTeam)
+    /// Kiểm tra nhanh đã đăng nhập Apple ID hợp lệ hay chưa
     private func loadPreparedAppleAuthContext(xcodeVersion: String) async -> PreparedAppleAuthContext?
     {
         guard !Task.isCancelled,
-              let initialAdsid = AuthManager.shared.adsid, !initialAdsid.isEmpty,
-              let initialToken = AuthManager.shared.xcodeToken, !initialToken.isEmpty else {
+              let adsid = AuthManager.shared.adsid, !adsid.isEmpty,
+              let xcodeToken = AuthManager.shared.xcodeToken, !xcodeToken.isEmpty,
+              let team = try? await AuthManager.shared.getAuthenticatedTeam() else {
             return nil
         }
-        guard let team = try? await AuthManager.shared.getAuthenticatedTeam(),
-              !Task.isCancelled else {
-            return nil
-        }
-        let freshAdsid = (AuthManager.shared.adsid?.isEmpty == false) ? AuthManager.shared.adsid! : initialAdsid
-        let freshXcodeToken = (AuthManager.shared.xcodeToken?.isEmpty == false) ? AuthManager.shared.xcodeToken! : initialToken
         let cands = self.loadInstalledAppCandidates(preferredTeamID: team.identifier)
         return PreparedAppleAuthContext(
-            adsid: freshAdsid,
-            xcodeToken: freshXcodeToken,
+            adsid: adsid,
+            xcodeToken: xcodeToken,
             team: team,
             xcodeVersion: xcodeVersion,
             candidates: cands
@@ -911,10 +877,9 @@ final class SystemDiagnosticEngine
     }
 
     /// Chạy ngầm khi mở App: Chỉ kiểm tra chuyên biệt Máy chủ Anisette từ xa
-    /// - Dừng ngay nếu đang dùng On-Device Anisette
     /// - Dừng ngay nếu Mất mạng / Chế độ máy bay
     /// - Dừng ngay nếu chưa đăng nhập Apple ID
-    /// - Nếu máy chủ hiện tại thực sự lỗi: Hiện bảng & cập nhật luồng đang dò trực tiếp phía dưới
+    /// - Nếu máy chủ hiện tại lỗi: Hiện bảng liền lập tức & cập nhật luồng đang dò trực tiếp phía dưới
     func runBackgroundStartupCheckIfNeeded(on tabBarController: TabBarController)
     {
         cancelBackgroundStartupCheck()
@@ -924,17 +889,9 @@ final class SystemDiagnosticEngine
         backgroundStartupTask = Task { @MainActor [weak self, weak tabBarController] in
             guard let self else { return }
 
-            // Chờ 1.8s để SideStore hoàn tất tải giao diện, nguồn app & ổn định định tuyến mạng sau khi mở
-            try? await Task.sleep(nanoseconds: 1_800_000_000)
+            try? await Task.sleep(nanoseconds: 350_000_000)
             guard !Task.isCancelled, self.backgroundStartupTaskID == taskID, !self.isRunningFullDiagnostic else { return }
             guard let tabBarController else { return }
-
-            if UserDefaults.standard.useOnDeviceAnisette {
-                debugLog("[AutoDoctor] On-Device Anisette is enabled. Skipping remote Anisette startup check.")
-                self.backgroundStartupTask = nil
-                self.backgroundStartupTaskID = nil
-                return
-            }
 
             var waitCycles = 0
             while (tabBarController.presentedViewController != nil || AppBootManager.shared.needsPairingPrompt) && waitCycles < 45 {
@@ -1015,8 +972,9 @@ final class SystemDiagnosticEngine
     private func presentOrUpdateStartupAlert(summary: AnisetteScanSummary, on tabBarController: TabBarController)
     {
         guard !isRunningFullDiagnostic else { return }
+        guard UIApplication.shared.applicationState == .active else { return }
 
-        // Nếu bảng thông báo đã hiển thị sẵn, luôn phải cập nhật kể cả khi người dùng đang kéo Control Center (.inactive)
+        // Nếu bảng thông báo đã hiển thị sẵn (từ lúc vừa phát hiện máy chủ hiện tại lỗi), cập nhật trực tiếp nội dung dò máy chủ
         if let existingPopup = activeStartupPopup, existingPopup.presentingViewController != nil, !existingPopup.isBeingDismissed {
             existingPopup.updateSummary(summary)
             return
@@ -1028,8 +986,6 @@ final class SystemDiagnosticEngine
             presentedPopup.updateSummary(summary)
             return
         }
-
-        guard UIApplication.shared.applicationState == .active else { return }
         if presenter is SystemDiagnosticViewController || presenter is UIAlertController {
             return
         }
@@ -1324,49 +1280,26 @@ final class SystemDiagnosticEngine
 
     // MARK: - Chi tiết Kiểm tra & Quét siêu tốc Máy chủ Anisette (Bước 3 & Chạy ngầm)
 
-    private func wakeNextAnisetteWaiterIfIdle() {
-        guard !isFetchingAnisetteData, !anisetteFetchWaiters.isEmpty else { return }
-        let next = anisetteFetchWaiters.removeFirst()
-        next.continuation.resume()
-    }
-
     private func withSerializedAnisetteFetch<T>(
         _ body: () async throws -> T
     ) async throws -> T {
-        do {
-            try Task.checkCancellation()
-            while isFetchingAnisetteData {
-                try Task.checkCancellation()
-                let waiterID = UUID()
-                await withTaskCancellationHandler {
-                    await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-                        if Task.isCancelled {
-                            continuation.resume()
-                            return
-                        }
-                        self.anisetteFetchWaiters.append((id: waiterID, continuation: continuation))
-                    }
-                } onCancel: {
-                    Task { @MainActor [weak self] in
-                        guard let self else { return }
-                        if let idx = self.anisetteFetchWaiters.firstIndex(where: { $0.id == waiterID }) {
-                            let removed = self.anisetteFetchWaiters.remove(at: idx)
-                            removed.continuation.resume()
-                        }
-                    }
-                }
+        while isFetchingAnisetteData {
+            if Task.isCancelled {
+                throw CancellationError()
             }
-            try Task.checkCancellation()
-        } catch {
-            wakeNextAnisetteWaiterIfIdle()
-            throw error
+            await withCheckedContinuation { continuation in
+                anisetteFetchWaiters.append(continuation)
+            }
         }
-
         isFetchingAnisetteData = true
         defer {
             isFetchingAnisetteData = false
-            wakeNextAnisetteWaiterIfIdle()
+            if !anisetteFetchWaiters.isEmpty {
+                let next = anisetteFetchWaiters.removeFirst()
+                next.resume()
+            }
         }
+        try Task.checkCancellation()
         return try await body()
     }
 
@@ -1379,7 +1312,7 @@ final class SystemDiagnosticEngine
         let workTask = Task { @MainActor in
             box.value = try await operation()
         }
-        let timeoutTask = Task.detached(priority: .userInitiated) {
+        let timeoutTask = Task { @MainActor in
             let ns = UInt64(max(0.1, seconds) * 1_000_000_000)
             try await Task.sleep(nanoseconds: ns)
             workTask.cancel()
@@ -1403,9 +1336,6 @@ final class SystemDiagnosticEngine
             if Task.isCancelled {
                 throw CancellationError()
             }
-            if let completedResult = box.value {
-                return completedResult
-            }
             let nsErr = error as NSError
             if error is CancellationError || (nsErr.domain == NSURLErrorDomain && nsErr.code == NSURLErrorCancelled) {
                 throw ServerCheckTimeoutError()
@@ -1418,106 +1348,39 @@ final class SystemDiagnosticEngine
     {
         let defaults = UserDefaults.standard
 
-        // Chỉ ưu tiên URL tự nhập khi công tắc Custom Text Server thực sự đang BẬT
-        if defaults.textServer {
-            let typedURL = defaults.textInputAnisetteURL?.trimmingCharacters(in: .whitespacesAndNewlines)
-            let legacyCustomURL = defaults.customAnisetteURL?.trimmingCharacters(in: .whitespacesAndNewlines)
-            let chosenCustom = (typedURL?.isEmpty == false) ? typedURL : ((legacyCustomURL?.isEmpty == false) ? legacyCustomURL : nil)
-
-            if let custom = chosenCustom, let url = URL(string: custom) {
-                let normCustom = DiagnosticSerialHelper.normalizeServerURL(custom)
-                let name = cachedItems.first(where: { DiagnosticSerialHelper.normalizeServerURL($0.address) == normCustom })?.name ?? (url.host ?? custom)
-                return (name, url)
-            }
+        if defaults.textServer,
+           let custom = defaults.textInputAnisetteURL?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !custom.isEmpty,
+           let url = URL(string: custom) {
+            let name = cachedItems.first(where: { $0.address == custom })?.name ?? (url.host ?? custom)
+            return (name, url)
+        }
+        if let customURL = defaults.customAnisetteURL?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !customURL.isEmpty,
+           let url = URL(string: customURL) {
+            let name = cachedItems.first(where: { $0.address == customURL })?.name ?? (url.host ?? customURL)
+            return (name, url)
         }
 
         let activeItems = cachedItems.filter { !$0.isHidden }
         let menuURL = defaults.menuAnisetteURL.trimmingCharacters(in: .whitespacesAndNewlines)
 
         if !menuURL.isEmpty {
-            let normMenu = DiagnosticSerialHelper.normalizeServerURL(menuURL)
-            if let matched = activeItems.first(where: { DiagnosticSerialHelper.normalizeServerURL($0.address) == normMenu }),
-               let url = URL(string: matched.address.trimmingCharacters(in: .whitespacesAndNewlines)) {
+            if let matched = activeItems.first(where: { $0.address == menuURL }),
+               let url = URL(string: matched.address) {
                 return (matched.name, url)
-            }
-            if let matchedAny = cachedItems.first(where: { DiagnosticSerialHelper.normalizeServerURL($0.address) == normMenu }),
-               let url = URL(string: matchedAny.address.trimmingCharacters(in: .whitespacesAndNewlines)) {
-                return (matchedAny.name, url)
             }
             if let direct = URL(string: menuURL) {
                 return (direct.host ?? menuURL, direct)
             }
         }
-
-        if let customURL = defaults.customAnisetteURL?.trimmingCharacters(in: .whitespacesAndNewlines),
-           !customURL.isEmpty,
-           let url = URL(string: customURL) {
-            let normCustom = DiagnosticSerialHelper.normalizeServerURL(customURL)
-            let name = cachedItems.first(where: { DiagnosticSerialHelper.normalizeServerURL($0.address) == normCustom })?.name ?? (url.host ?? customURL)
-            return (name, url)
-        }
-
-        if let first = activeItems.first, let url = URL(string: first.address.trimmingCharacters(in: .whitespacesAndNewlines)) {
+        if let first = activeItems.first, let url = URL(string: first.address) {
             return (first.name, url)
         }
         if let fallbackURL = URL(string: AppConstants.Anisette.Servers.defaultServerURL) {
             return ("SideStore Official", fallbackURL)
         }
         return nil
-    }
-
-    private static func deduplicatedCandidateServers(
-        from items: [AnisetteServerItem],
-        excludingNormalizedURL: String
-    ) -> [AnisetteServerItem] {
-        var seen = Set<String>()
-        if !excludingNormalizedURL.isEmpty {
-            seen.insert(excludingNormalizedURL)
-        }
-        var result: [AnisetteServerItem] = []
-        for item in items where !item.isHidden {
-            let norm = DiagnosticSerialHelper.normalizeServerURL(item.address)
-            guard !norm.isEmpty, !seen.contains(norm) else { continue }
-            seen.insert(norm)
-            result.append(item)
-        }
-        return result
-    }
-
-    private nonisolated func checkCandidateAnisetteServer(
-        _ item: AnisetteServerItem
-    ) async -> (AnisetteServerItem, SingleServerCheckOutcome) {
-        if Task.isCancelled {
-            return (item, .deadServer(detail: "Đã dừng kiểm tra"))
-        }
-        guard let url = URL(string: item.address.trimmingCharacters(in: .whitespacesAndNewlines)) else {
-            return (item, .deadServer(detail: "URL không hợp lệ"))
-        }
-
-        let probeStart = Date()
-        switch await Self.probeAnisetteServerReachable(url: url, timeout: 2.0) {
-        case .failure(let err):
-            return (item, .deadServer(detail: "Không phản hồi (\(Self.conciseErrorText(err)))"))
-        case .success(let code) where (502...599).contains(code):
-            return (item, .deadServer(detail: "Sập cổng máy chủ (HTTP \(code))"))
-        case .success:
-            break
-        }
-
-        let probeMs = max(1, Int(Date().timeIntervalSince(probeStart) * 1000))
-        guard !Task.isCancelled else {
-            return (item, .deadServer(detail: "Đã dừng kiểm tra"))
-        }
-
-        let outcome = await self.evaluateReachableRemoteServer(
-            url: url,
-            probeElapsedMs: probeMs,
-            anisetteTimeout: 4.5,
-            appleVerifyTimeout: 6.0,
-            ignoreExistingAdiBlob: false,
-            strictApplePortalVerify: true
-        )
-        return (item, outcome)
     }
 
     private nonisolated static func probeAnisetteServerReachable(url: URL, timeout: TimeInterval = 1.6) async -> Result<Int, Error>
@@ -1536,131 +1399,28 @@ final class SystemDiagnosticEngine
         }
     }
 
-    /// Thu thập toàn bộ chuỗi NSError lồng nhau (bao gồm cả lỗi gốc của Apple bên trong AltSign)
-    private nonisolated static func collectErrorChain(_ error: Error) -> [NSError]
-    {
-        var result: [NSError] = []
-        var queue: [NSError] = [error as NSError]
-        while !queue.isEmpty && result.count < 10 {
-            let current = queue.removeFirst()
-            result.append(current)
-            if let underlying = current.userInfo[NSUnderlyingErrorKey] as? NSError {
-                queue.append(underlying)
-            }
-            if #available(iOS 14.5, *),
-               let multi = current.userInfo[NSMultipleUnderlyingErrorsKey] as? [NSError] {
-                queue.append(contentsOf: multi)
-            }
-        }
-        return result
-    }
-
-    private nonisolated static func combinedLowercasedText(of chain: [NSError]) -> String
-    {
-        return chain.map { err in
-            [
-                err.localizedDescription,
-                err.localizedFailureReason ?? "",
-                err.localizedRecoverySuggestion ?? ""
-            ].joined(separator: " ")
-        }.joined(separator: " | ").lowercased()
-    }
-
-    /// Chỉ trả về TRUE khi Apple thực sự từ chối dữ liệu Anisette (ví dụ mã -22411, -36607, ALTAppleAPIError.invalidAnisetteData = 19)
-    private nonisolated static func isGenuineAnisetteRejectionError(_ error: Error) -> Bool
-    {
-        let chain = collectErrorChain(error)
-        let anisetteCodes: Set<Int> = [-22411, -36607, -29004, -45061]
-
-        for nsErr in chain {
-            if anisetteCodes.contains(nsErr.code) {
-                return true
-            }
-            let domainLower = nsErr.domain.lowercased()
-            if (domainLower.contains("appleapi") || domainLower.contains("altsign")) && (nsErr.code == 19 || nsErr.code == 20) {
-                return true
-            }
-        }
-
-        let fullText = combinedLowercasedText(of: chain)
-        let anisetteKeywords = [
-            "anisette",
-            "x-apple-i-md",
-            "machineid",
-            "machine id",
-            "one-time password",
-            "-22411",
-            "-36607",
-            "-29004"
-        ]
-        return anisetteKeywords.contains { fullText.contains($0) }
-    }
-
-    /// Phiên xcodeToken tạm hết hạn theo chu kỳ tự nhiên (mã 1100) hoặc giới hạn 10 App ID — SideStore tự động xin lại khi Làm mới app, máy chủ Anisette hoàn toàn TỐT
-    private nonisolated static func isTransientAppleSessionExpiredOrQuotaError(_ error: Error) -> Bool
-    {
-        let chain = collectErrorChain(error)
-        let sessionCodes: Set<Int> = [1100, -20209, -22412]
-
-        for nsErr in chain {
-            if sessionCodes.contains(nsErr.code) {
-                return true
-            }
-            let domainLower = nsErr.domain.lowercased()
-            if (domainLower.contains("appleapi") || domainLower.contains("altsign")) && nsErr.code == 13 {
-                return true
-            }
-        }
-
-        let fullText = combinedLowercasedText(of: chain)
-        let benignKeywords = [
-            "session has expired",
-            "session expired",
-            "please log in",
-            "sign in again",
-            "log in again",
-            "token expired",
-            "phiên đăng nhập",
-            "đã hết hạn",
-            "maximum number of app ids",
-            "10 app ids"
-        ]
-        return benignKeywords.contains { fullText.contains($0) }
-    }
-
-    /// Lỗi thực sự từ tài khoản Apple ID cần người dùng thao tác (sai mật khẩu, khóa 2FA, chưa đồng ý điều khoản...)
     private nonisolated static func isAppleAccountSpecificError(_ error: Error) -> Bool
     {
-        let chain = collectErrorChain(error)
-        let accountCodes: Set<Int> = [-22406, -22421, -20101, 7460, 9129, -22420, -20283]
+        let nsErr = error as NSError
+        let code = nsErr.code
+        let desc = nsErr.localizedDescription.lowercased()
 
-        for nsErr in chain {
-            if accountCodes.contains(nsErr.code) {
-                return true
-            }
-            let domainLower = nsErr.domain.lowercased()
-            if (domainLower.contains("appleapi") || domainLower.contains("altsign")) && [2, 3, 4, 18].contains(nsErr.code) {
-                return true
-            }
-        }
+        let accountCodes: Set<Int> = [-22406, -22421, -20101, -20209, -29004, 1100, 7460, 9129]
+        if accountCodes.contains(code) { return true }
 
-        let fullText = combinedLowercasedText(of: chain)
         let accountKeywords = [
-            "incorrect credentials",
-            "invalid username",
+            "maximum number of app ids",
+            "10 app ids",
+            "7 days",
+            "sign in again",
             "password",
             "locked",
-            "disabled",
             "two-factor",
-            "two factor",
-            "verification code",
+            "maintenance",
             "program license agreement",
-            "update your account",
-            "no teams",
-            "bị khóa",
-            "xác thực hai yếu tố"
+            "update your account"
         ]
-        return accountKeywords.contains { fullText.contains($0) }
+        return accountKeywords.contains { desc.contains($0) }
     }
 
     private nonisolated static func conciseErrorText(_ error: Error) -> String
@@ -1739,9 +1499,7 @@ final class SystemDiagnosticEngine
         url: URL,
         probeElapsedMs: Int? = nil,
         anisetteTimeout: TimeInterval,
-        appleVerifyTimeout: TimeInterval,
-        ignoreExistingAdiBlob: Bool = false,
-        strictApplePortalVerify: Bool = false
+        appleVerifyTimeout: TimeInterval
     ) async -> SingleServerCheckOutcome
     {
         guard !Task.isCancelled else {
@@ -1758,19 +1516,13 @@ final class SystemDiagnosticEngine
         do {
             anisetteData = try await withSerializedAnisetteFetch {
                 try await self.runMainActorWithTimeout(seconds: anisetteTimeout) {
-                    try await fetcher(url, ignoreExistingAdiBlob)
+                    try await fetcher(url)
                 }
             }
         } catch is CancellationError {
             return .deadServer(detail: "Đã dừng kiểm tra")
         } catch {
             return .deadServer(detail: "Không cấp được mã bảo mật (\(Self.conciseErrorText(error)))")
-        }
-
-        let machineID: String = anisetteData.machineID.trimmingCharacters(in: .whitespacesAndNewlines)
-        let otp: String = anisetteData.oneTimePassword.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard machineID.count >= 8 && otp.count >= 8 else {
-            return .fakeOrRejectedServer(pingMs: 1, detail: "Máy chủ trả về mã Anisette rỗng hoặc không hợp lệ")
         }
 
         let anisetteFetchMs = max(1, Int(Date().timeIntervalSince(fetchStart) * 1000))
@@ -1807,28 +1559,11 @@ final class SystemDiagnosticEngine
         } catch is CancellationError {
             return .deadServer(detail: "Đã dừng kiểm tra")
         } catch is ServerCheckTimeoutError {
-            // Nếu đang kiểm tra máy chủ hiện tại và máy chủ Anisette đã cấp xong OTP V3 hợp lệ,
-            // việc cổng developerservices2.apple.com phản hồi chậm không phải lỗi của máy chủ Anisette!
-            if !strictApplePortalVerify {
-                let totalMs = max(pingMs, Int(Date().timeIntervalSince(overallStart) * 1000) + (probeElapsedMs ?? 0))
-                return .healthy(pingMs: pingMs, totalMs: totalMs, testedAppName: auth.candidates.first?.name ?? "Anisette Hợp lệ")
-            }
-            return .fakeOrRejectedServer(pingMs: pingMs, detail: "Quá thời gian xác thực với cổng Apple")
+            return .fakeOrRejectedServer(pingMs: pingMs, detail: "Quá thời gian xác thực với Apple")
         } catch {
             let errDetail = Self.conciseErrorText(error)
-            if Self.isGenuineAnisetteRejectionError(error) {
-                return .fakeOrRejectedServer(pingMs: pingMs, detail: errDetail)
-            }
-            if Self.isTransientAppleSessionExpiredOrQuotaError(error) {
-                let totalMs = max(pingMs, Int(Date().timeIntervalSince(overallStart) * 1000) + (probeElapsedMs ?? 0))
-                return .healthy(pingMs: pingMs, totalMs: totalMs, testedAppName: auth.candidates.first?.name ?? "Anisette Hợp lệ")
-            }
             if Self.isAppleAccountSpecificError(error) {
                 return .appleAccountError(pingMs: pingMs, detail: errDetail)
-            }
-            if !strictApplePortalVerify {
-                let totalMs = max(pingMs, Int(Date().timeIntervalSince(overallStart) * 1000) + (probeElapsedMs ?? 0))
-                return .healthy(pingMs: pingMs, totalMs: totalMs, testedAppName: auth.candidates.first?.name ?? "Anisette Hợp lệ")
             }
             return .fakeOrRejectedServer(pingMs: pingMs, detail: errDetail)
         }
@@ -1845,14 +1580,6 @@ final class SystemDiagnosticEngine
                 .idle,
                 nil,
                 .allServersFailed(failedServerLabel: "Đã hủy", totalScannedCount: 0, lastErrorDetail: "Đã dừng kiểm tra")
-            )
-        }
-
-        if UserDefaults.standard.useOnDeviceAnisette {
-            return (
-                .success("Đang dùng Anisette nội bộ trên thiết bị (On-Device Anisette) — Hoạt động độc lập ổn định."),
-                nil,
-                .currentServerHealthy(serverLabel: "On-Device Anisette", pingMs: 1, totalMs: 1)
             )
         }
 
@@ -1888,13 +1615,10 @@ final class SystemDiagnosticEngine
             )
         }
 
-        let hasSavedAdiBlob = (AnisetteConfigManager.shared.anisetteAdiBlob?.isEmpty == false)
-        activeAnisetteFetcher = { @MainActor url, ignoreSavedAdiBlob in
+        activeAnisetteFetcher = { @MainActor url in
             SideSign.AnisetteDataManager.shared.clearCache()
-            let existingBlob: Data? = ignoreSavedAdiBlob
-                ? nil
-                : AnisetteConfigManager.shared.anisetteAdiBlob.flatMap { Data(base64Encoded: $0) }
-            let (fetchedData, _) = try await SideSign.AnisetteDataManager.shared.fetchAnisetteDataWithFailover(
+            let existingBlob = AnisetteConfigManager.shared.anisetteAdiBlob.flatMap { Data(base64Encoded: $0) }
+            let (fetchedData, newAdiBlob) = try await SideSign.AnisetteDataManager.shared.fetchAnisetteDataWithFailover(
                 servers: [url],
                 startIndex: 0,
                 identifier: identifier,
@@ -1909,6 +1633,9 @@ final class SystemDiagnosticEngine
                 },
                 onSuccess: { _ in }
             )
+            if let freshBlob = newAdiBlob {
+                AnisetteConfigManager.shared.anisetteAdiBlob = freshBlob.base64EncodedString()
+            }
             return fetchedData
         }
         activeScanAuthContext = appleAuthContext
@@ -1925,7 +1652,7 @@ final class SystemDiagnosticEngine
             )
         }
 
-        // 3. Kiểm tra kỹ máy chủ Anisette hiện tại (Đủ thời gian cho V3 Provisioning + Retry xác nhận trước khi kết luận lỗi)
+        // 3. Đã tắt On-Device Anisette mặc định -> Chỉ kiểm tra máy chủ Anisette từ xa hiện tại
         var currentFailedLabel: String = ""
         var currentFailedReason: String = ""
         var currentTestedURLString: String? = nil
@@ -1933,40 +1660,14 @@ final class SystemDiagnosticEngine
         if let current = resolveCurrentAnisetteServer(cachedItems: initialServerItems) {
             let hostLabel = "\(current.name) (\(current.url.host ?? current.url.absoluteString))"
             currentTestedURLString = current.url.absoluteString
-            onProgress("Đang kiểm tra máy chủ [\(current.name)]...")
+            onProgress("Đang kiểm tra tốc độ cao máy chủ [\(current.name)]...")
 
-            var outcome = await evaluateReachableRemoteServer(
+            let outcome = await evaluateReachableRemoteServer(
                 url: current.url,
                 probeElapsedMs: nil,
-                anisetteTimeout: 8.5,
-                appleVerifyTimeout: 9.5,
-                ignoreExistingAdiBlob: false,
-                strictApplePortalVerify: false
+                anisetteTimeout: 2.8,
+                appleVerifyTimeout: 4.0
             )
-
-            // Nếu lần 1 thất bại (do nghẽn mạng lúc mở app, server đang ngủ đông hoặc adi.pb cũ bị lệch),
-            // tự động thử lại lần 2 trước khi báo lỗi để triệt tiêu hoàn toàn báo động giả!
-            if !Task.isCancelled {
-                switch outcome {
-                case .deadServer, .fakeOrRejectedServer:
-                    try? await Task.sleep(nanoseconds: 1_200_000_000)
-                    if !Task.isCancelled {
-                        let stillOnlineForRetry = await DiagnosticNetworkProbe.hasActiveInternetConnection()
-                        if stillOnlineForRetry {
-                            outcome = await evaluateReachableRemoteServer(
-                                url: current.url,
-                                probeElapsedMs: nil,
-                                anisetteTimeout: 9.0,
-                                appleVerifyTimeout: 9.5,
-                                ignoreExistingAdiBlob: hasSavedAdiBlob,
-                                strictApplePortalVerify: false
-                            )
-                        }
-                    }
-                case .healthy, .appleAccountError:
-                    break
-                }
-            }
 
             if Task.isCancelled {
                 return (
@@ -1977,8 +1678,7 @@ final class SystemDiagnosticEngine
             }
 
             // Nếu mất mạng đột ngột ngay trong lúc thử -> Bỏ qua không báo lỗi ảo
-            let stillHasInternet = await DiagnosticNetworkProbe.hasActiveInternetConnection()
-            if !stillHasInternet {
+            if !(await DiagnosticNetworkProbe.hasActiveInternetConnection()) {
                 return (
                     .warning("Thiết bị vừa mất kết nối mạng — Dừng kiểm tra máy chủ Anisette."),
                     nil,
@@ -2034,12 +1734,6 @@ final class SystemDiagnosticEngine
             )
         }
 
-        let normalizedCurrentURL = DiagnosticSerialHelper.normalizeServerURL(currentTestedURLString)
-        let previewInitialCandidates = Self.deduplicatedCandidateServers(
-            from: initialServerItems,
-            excludingNormalizedURL: normalizedCurrentURL
-        )
-
         // 4. MÁY CHỦ HIỆN TẠI LỖI -> HIỆN BẢNG LIỀN NGAY LẬP TỨC VÀ CẬP NHẬT LUỒNG DÒ BÊN DƯỚI
         onLiveSummaryUpdate?(
             .scanningAlternativesLive(
@@ -2048,7 +1742,7 @@ final class SystemDiagnosticEngine
                 progressText: "Đang chuẩn bị dò máy chủ dự phòng...",
                 foundHealthyServers: [],
                 completedCount: 0,
-                totalOtherCount: previewInitialCandidates.count
+                totalOtherCount: max(0, initialServerItems.filter { !$0.isHidden && $0.address != currentTestedURLString }.count)
             )
         )
 
@@ -2056,7 +1750,7 @@ final class SystemDiagnosticEngine
 
         var allServerItems = initialServerItems
         if allServerItems.count <= 1 {
-            if let synced = try? await runMainActorWithTimeout(seconds: 2.2, operation: {
+            if let synced = try? await runMainActorWithTimeout(seconds: 1.8, operation: {
                 try await AnisetteServersManager.shared.syncWithRemote()
             }), !synced.isEmpty {
                 allServerItems = synced
@@ -2067,14 +1761,10 @@ final class SystemDiagnosticEngine
             }
         }
 
-        var candidateItems = Self.deduplicatedCandidateServers(
-            from: allServerItems,
-            excludingNormalizedURL: normalizedCurrentURL
-        )
+        var candidateItems = allServerItems.filter { !$0.isHidden && $0.address != currentTestedURLString }
         if candidateItems.isEmpty {
             let fallbackAddr = AppConstants.Anisette.Servers.defaultServerURL
-            let normFallback = DiagnosticSerialHelper.normalizeServerURL(fallbackAddr)
-            if !normFallback.isEmpty && normFallback != normalizedCurrentURL {
+            if fallbackAddr != currentTestedURLString {
                 candidateItems = [AnisetteServerItem(name: "SideStore Official", address: fallbackAddr, isHidden: false)]
             }
         }
@@ -2112,18 +1802,37 @@ final class SystemDiagnosticEngine
         var detectedAppleAccountIssue: (serverName: String, detail: String)? = nil
 
         await withTaskGroup(of: (AnisetteServerItem, SingleServerCheckOutcome).self) { group in
-            let maxConcurrentChecks = 3
-            var nextCandidateIndex = 0
-            let initialBatch = min(maxConcurrentChecks, candidateItems.count)
-
-            for _ in 0..<initialBatch {
-                let item = candidateItems[nextCandidateIndex]
-                nextCandidateIndex += 1
+            for item in candidateItems {
                 group.addTask { [weak self] in
-                    guard let self else {
+                    if Task.isCancelled {
                         return (item, .deadServer(detail: "Đã dừng kiểm tra"))
                     }
-                    return await self.checkCandidateAnisetteServer(item)
+                    guard let url = URL(string: item.address.trimmingCharacters(in: .whitespacesAndNewlines)) else {
+                        return (item, .deadServer(detail: "URL không hợp lệ"))
+                    }
+
+                    let probeStart = Date()
+                    switch await Self.probeAnisetteServerReachable(url: url, timeout: 1.6) {
+                    case .failure(let err):
+                        return (item, .deadServer(detail: "Không phản hồi (\(Self.conciseErrorText(err)))"))
+                    case .success(let code) where (502...599).contains(code):
+                        return (item, .deadServer(detail: "Sập cổng máy chủ (HTTP \(code))"))
+                    case .success:
+                        break
+                    }
+
+                    let probeMs = max(1, Int(Date().timeIntervalSince(probeStart) * 1000))
+                    guard !Task.isCancelled, let self else {
+                        return (item, .deadServer(detail: "Đã dừng kiểm tra"))
+                    }
+
+                    let outcome = await self.evaluateReachableRemoteServer(
+                        url: url,
+                        probeElapsedMs: probeMs,
+                        anisetteTimeout: 2.2,
+                        appleVerifyTimeout: 3.5
+                    )
+                    return (item, outcome)
                 }
             }
 
@@ -2176,17 +1885,6 @@ final class SystemDiagnosticEngine
                         totalOtherCount: totalOtherCount
                     )
                 )
-
-                if !Task.isCancelled && nextCandidateIndex < candidateItems.count {
-                    let nextItem = candidateItems[nextCandidateIndex]
-                    nextCandidateIndex += 1
-                    group.addTask { [weak self] in
-                        guard let self else {
-                            return (nextItem, .deadServer(detail: "Đã dừng kiểm tra"))
-                        }
-                        return await self.checkCandidateAnisetteServer(nextItem)
-                    }
-                }
             }
         }
 

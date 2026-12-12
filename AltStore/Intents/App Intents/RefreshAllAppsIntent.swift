@@ -440,10 +440,12 @@ private enum NetworkRouteStabilizer
             if Task.isCancelled { break }
 
             let currentPath = box.path
-            let cellularDropped = (currentPath != nil) && !(currentPath!.usesInterfaceType(.cellular))
+            let cellularPathDropped = (currentPath != nil) && !(currentPath!.usesInterfaceType(.cellular))
+            let pdpInterfaceDropped = !CellularRefreshManager.hasActiveCellularInterface()
+            let elapsed = CFAbsoluteTimeGetCurrent() - startTime
+            let cellularDropped = cellularPathDropped && (pdpInterfaceDropped || elapsed >= 1.8)
             let wifiSatisfied = (currentPath?.usesInterfaceType(.wifi) == true)
             let tunnels = inspectTunnelInterfaces()
-            let elapsed = CFAbsoluteTimeGetCurrent() - startTime
 
             if cellularDropped && (tunnels.hasLocalDevVPN || wifiSatisfied)
             {
@@ -543,6 +545,21 @@ private enum ShortcutRefreshAuditRecorder
             return FormattedFailureInfo(
                 domain: Self.customErrorDomain,
                 code: intentError.errorCode,
+                failingBundleID: nil,
+                failingAppName: nil,
+                failureKeyTitle: "Failed to Refresh Apps",
+                vietnameseDescription: cleanDesc,
+                vietnameseRecovery: nil,
+                fullDisplaySummary: cleanDesc
+            )
+        }
+
+        if error is CancellationError || (error as NSError).domain.contains("CancellationError")
+        {
+            let cleanDesc = "Tác vụ làm mới ứng dụng dưới nền đã chạm giới hạn thời gian an toàn của iOS. Hãy kiểm tra sóng 4G/Wi-Fi hoặc kết nối LocalDevVPN rồi thử lại."
+            return FormattedFailureInfo(
+                domain: Self.customErrorDomain,
+                code: 2005,
                 failingBundleID: nil,
                 failingAppName: nil,
                 failureKeyTitle: "Failed to Refresh Apps",
@@ -708,13 +725,33 @@ private enum ShortcutRefreshAuditRecorder
                     )
                 }
 
-                // 2. Đảm bảo LoggedError được ghi vào Nhật Ký Lỗi Hệ Thống (kèm Icon App nếu xác định được App)
+                // 2. Đảm bảo LoggedError được ghi vào Nhật Ký Lỗi Hệ Thống (dọn sạch mọi bản ghi CancellationError thô nếu có)
                 let errorRequest = LoggedError.fetchRequest() as NSFetchRequest<LoggedError>
                 errorRequest.predicate = NSPredicate(format: "%K >= %@", #keyPath(LoggedError.date), cutoff as NSDate)
                 errorRequest.sortDescriptors = [NSSortDescriptor(keyPath: \LoggedError.date, ascending: false)]
 
                 let existingErrors = (try? bgContext.fetch(errorRequest)) ?? []
-                if let firstExisting = existingErrors.first
+                var validExistingError: LoggedError?
+
+                for item in existingErrors
+                {
+                    let itemDomain = (item.value(forKey: "domain") as? String) ?? ""
+                    let itemCode = (item.value(forKey: "code") as? Int) ?? 0
+                    let isRawCancellation = itemDomain.contains("CancellationError")
+                        || (itemDomain == NSURLErrorDomain && itemCode == NSURLErrorCancelled)
+                        || (itemDomain == NSCocoaErrorDomain && itemCode == NSUserCancelledError)
+
+                    if isRawCancellation
+                    {
+                        bgContext.delete(item)
+                    }
+                    else if validExistingError == nil
+                    {
+                        validExistingError = item
+                    }
+                }
+
+                if let firstExisting = validExistingError
                 {
                     if detectedAppName == nil,
                        let linkedApp = firstExisting.installedApp,
@@ -1156,6 +1193,7 @@ struct RefreshAllAppsIntent: AppIntent, CustomIntentMigratedAppIntent, Predictab
             defaults.removeObject(forKey: Self.stage1NoStageCompleteTimestampKey)
             CellularRefreshManager.shared.stagedBatches = []
             CellularRefreshManager.shared.isShortcutTwoStageMode = false
+            CellularRefreshManager.shared.isActivelyInjectingInBackground = false
 
             if !isStage2Injection
             {
@@ -1209,13 +1247,13 @@ private extension RefreshAllAppsIntent
                 try await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
                 guard !Task.isCancelled else { return }
                 lease.invalidate()
-                workerTask.cancel()
                 gate.resumeOnce(
                     throwing: IntentError(
                         message: "Quá thời gian tiêm chứng chỉ ở Giai đoạn 2. Hãy kiểm tra LocalDevVPN đã được kết nối ổn định và tệp ghép đôi (Pairing file) còn hiệu lực.",
                         code: 2002
                     )
                 )
+                workerTask.cancel()
             }
             catch
             {
@@ -1236,9 +1274,9 @@ private extension RefreshAllAppsIntent
             }
         } onCancel: {
             lease.invalidate()
+            gate.resumeOnce(throwing: IntentError(message: "Tác vụ tiêm chứng chỉ ở Giai đoạn 2 đã bị hủy giữa chừng.", code: 2005))
             workerTask.cancel()
             timeoutTask.cancel()
-            gate.resumeOnce(throwing: IntentError(message: "Tác vụ tiêm chứng chỉ ở Giai đoạn 2 đã bị hủy giữa chừng.", code: 2005))
         }
     }
 
@@ -1275,15 +1313,15 @@ private extension RefreshAllAppsIntent
                 }
                 catch
                 {
-                    // Màn hình đang khóa (Tự động hóa lúc 7:35 sáng): Dừng ngay ở ~24.2s trước khi bị iOS SIGKILL ở 30s!
-                    await self.operationActor.operation?.cancel()
-                    workerTask.cancel()
+                    // Màn hình đang khóa: Chốt thông báo lỗi TRƯỚC khi hủy operation để không bị Swift.CancellationError cướp chỗ
                     gate.resumeOnce(
                         throwing: IntentError(
                             message: "Quá thời gian tải chứng chỉ dưới nền khi màn hình đang khóa do mạng di động phản hồi chậm. Vui lòng thử lại khi sóng 4G/Wi-Fi ổn định hơn.",
                             code: 2003
                         )
                     )
+                    await self.operationActor.operation?.cancel()
+                    workerTask.cancel()
                 }
             }
             catch
@@ -1303,20 +1341,25 @@ private extension RefreshAllAppsIntent
                 gate.install(continuation)
             }
         } onCancel: {
+            gate.resumeOnce(throwing: IntentError(message: "Tác vụ làm mới ứng dụng đã bị hủy giữa chừng.", code: 2005))
             Task {
                 await self.operationActor.operation?.cancel()
             }
             workerTask.cancel()
             watchdogTask.cancel()
-            gate.resumeOnce(throwing: IntentError(message: "Tác vụ làm mới ứng dụng đã bị hủy giữa chừng.", code: 2005))
         }
     }
 
     /// Luồng thực thi chuyên biệt cho Giai đoạn 2 (Tiêm Profile đã lưu tạm sau khi tắt 4G)
     func performStage2BatchInjection(lease: ExecutionLease) async throws
     {
+        CellularRefreshManager.shared.isShortcutTwoStageMode = false
+        CellularRefreshManager.shared.isActivelyInjectingInBackground = true
+        resetRemotePairingPortResolveThrottle()
+
         defer {
             lease.performIfActive {
+                CellularRefreshManager.shared.isActivelyInjectingInBackground = false
                 CellularRefreshManager.shared.isShortcutTwoStageMode = false
                 CellularRefreshManager.shared.stagedBatches = []
             }
@@ -1416,6 +1459,10 @@ private extension RefreshAllAppsIntent
             )
         }
 
+        if !routeSnapshot.usesWifi {
+            CellularRefreshManager.shared.isShortcutTwoStageMode = true
+        }
+
         try await DatabaseManager.shared.start()
 
         // Đảm bảo Minimuxer đã được nạp Pairing File & cập nhật trạng thái mạng khi gọi ngầm từ Phím tắt
@@ -1428,10 +1475,18 @@ private extension RefreshAllAppsIntent
 
         if isFourGMode {
             CellularRefreshManager.shared.isShortcutTwoStageMode = true
+            CellularRefreshManager.shared.isActivelyInjectingInBackground = false
             CellularRefreshManager.shared.stagedBatches = []
         } else {
             CellularRefreshManager.shared.isShortcutTwoStageMode = false
+            CellularRefreshManager.shared.isActivelyInjectingInBackground = true
+            resetRemotePairingPortResolveThrottle()
             _ = await CellularRefreshManager.shared.waitForMinimuxerReady(timeout: 5.0)
+        }
+        defer {
+            if !isFourGMode {
+                CellularRefreshManager.shared.isActivelyInjectingInBackground = false
+            }
         }
 
         let context = DatabaseManager.shared.persistentContainer.newBackgroundContext()

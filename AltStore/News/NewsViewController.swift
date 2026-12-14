@@ -5099,24 +5099,29 @@ struct EgernSetupGuidePageView: SwiftUI.View {
 
     private var step1DownloadCard: some SwiftUI.View {
         SkySectionCard(
-            title: "BƯỚC 1: TẢI ỨNG DỤNG EGERN",
+            title: "BƯỚC 1: TẢI EGERN BẢN CŨ (2.21.0)",
             icon: "1.circle.fill",
             color: CSSTheme.primary
         ) {
-            VStack(alignment: .leading, spacing: 11) {
-                SwiftUI.Text("Tải ứng dụng **Egern** miễn phí từ App Store về máy.")
+            VStack(alignment: .leading, spacing: 8) {
+                SwiftUI.Text("⚠️ Phiên bản **Egern** mới nhất trên App Store đã loại bỏ tính năng Loopback, nên bạn không tải trực tiếp từ App Store.")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundColor(CSSTheme.red)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                SwiftUI.Text("Hãy chuyển qua tab **“Sửa Lỗi”**, tìm mục **“Guide: Tải App Bản Cũ Hoặc Đã Bị Xóa Khỏi AppStore”** và làm theo hướng dẫn để tải về **Egern bản cũ phiên bản 2.21.0**.")
                     .font(.system(size: 14, weight: .medium))
                     .foregroundColor(CSSTheme.pureBlack)
-
-                ShortcutLinkRow(
-                    title: "Egern",
-                    subtitle: "Nhấn để mở trực tiếp trang tải trên App Store",
-                    buttonTitle: "Tải về",
-                    icon: "arrow.down.app.fill",
-                    color: CSSTheme.primary,
-                    urlString: appStoreURL
-                )
+                    .fixedSize(horizontal: false, vertical: true)
             }
+            .padding(12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(CSSTheme.innerRowBackground)
+            .cornerRadius(CSSTheme.innerCornerRadius)
+            .overlay(
+                RoundedRectangle(cornerRadius: CSSTheme.innerCornerRadius, style: .continuous)
+                    .stroke(CSSTheme.innerBorder, lineWidth: 1)
+            )
         }
     }
 
@@ -5133,7 +5138,7 @@ struct EgernSetupGuidePageView: SwiftUI.View {
                         .foregroundColor(CSSTheme.pureBlack)
                         .fixedSize(horizontal: false, vertical: true)
 
-                    SwiftUI.Text("• Khi cửa sổ **Tệp (Files)** hiện lên, chọn thư mục bạn muốn (ví dụ: *Trên iPhone của tôi* hoặc *Tải về*) rồi nhấn **Lưu (Save)** ở góc trên cùng bên phải.")
+                    SwiftUI.Text("• Khi cửa sổ **Tệp** hiện lên, chọn thư mục bạn muốn (ví dụ: Trên **“iPhone của tôi”** hoặc **“Tải về”**) rồi nhấn **Lưu** ở góc trên cùng bên phải.")
                         .font(.system(size: 13.5, weight: .medium))
                         .foregroundColor(CSSTheme.subText)
                         .fixedSize(horizontal: false, vertical: true)
@@ -5198,7 +5203,7 @@ struct EgernSetupGuidePageView: SwiftUI.View {
                         .foregroundColor(CSSTheme.pureBlack)
                         .fixedSize(horizontal: false, vertical: true)
 
-                    SwiftUI.Text("6. Khi hiện thông báo, nhấn **Cho phép (Allow)** và **nhập mật khẩu màn hình** iPhone để hoàn tất thêm cấu hình VPN.\n\n✅ Vậy là xong bước cấu hình cho Egern!\n\n**Bước tiếp theo:**\n\n• Tải **Phím tắt Egern** ở bên dưới, sau đó quay lại tab **Tổng quan** để xem hướng dẫn kích hoạt tự động cho phím tắt.\n\n• Chạy thử phím tắt 2 lần. Nếu xuất hiện thông báo yêu cầu cấp quyền, hãy nhấn **Cho phép** (hoặc **Luôn cho phép**).")
+                    SwiftUI.Text("6. Khi hiện thông báo, nhấn **Cho phép (Allow)** và **nhập mật khẩu màn hình** iPhone để hoàn tất thêm cấu hình VPN.")
                         .font(.system(size: 13.5, weight: .medium))
                         .foregroundColor(CSSTheme.pureBlack)
                         .fixedSize(horizontal: false, vertical: true)
@@ -5232,14 +5237,36 @@ struct EgernSetupGuidePageView: SwiftUI.View {
             icon: "4.circle.fill",
             color: CSSTheme.green
         ) {
-            ShortcutLinkRow(
-                title: "Làm mới 4g 7h Egern",
-                subtitle: "Phím tắt tự động làm mới all app qua 4g lúc 7h sáng hằng ngày với Egern",
-                buttonTitle: "Nhận",
-                icon: "clock.arrow.2.circlepath",
-                color: CSSTheme.green,
-                urlString: egernShortcutURL
-            )
+            VStack(alignment: .leading, spacing: 12) {
+                VStack(alignment: .leading, spacing: 6) {
+                    SwiftUI.Text("• Tải **Phím tắt Egern** ở bên dưới, sau đó quay lại tab **Tổng quan** để xem hướng dẫn kích hoạt tự động cho phím tắt.")
+                        .font(.system(size: 13.5, weight: .medium))
+                        .foregroundColor(CSSTheme.pureBlack)
+                        .fixedSize(horizontal: false, vertical: true)
+
+                    SwiftUI.Text("• Chạy thử phím tắt 2 lần. Nếu xuất hiện thông báo yêu cầu cấp quyền, hãy nhấn **Cho phép** (hoặc **Luôn cho phép**).")
+                        .font(.system(size: 13.5, weight: .medium))
+                        .foregroundColor(CSSTheme.subText)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(CSSTheme.innerRowBackground)
+                .cornerRadius(CSSTheme.innerCornerRadius)
+                .overlay(
+                    RoundedRectangle(cornerRadius: CSSTheme.innerCornerRadius, style: .continuous)
+                        .stroke(CSSTheme.innerBorder, lineWidth: 1)
+                )
+
+                ShortcutLinkRow(
+                    title: "Làm mới 4g 7h Egern",
+                    subtitle: "Phím tắt tự động làm mới all app qua 4g lúc 7h sáng hằng ngày với Egern",
+                    buttonTitle: "Nhận",
+                    icon: "clock.arrow.2.circlepath",
+                    color: CSSTheme.green,
+                    urlString: egernShortcutURL
+                )
+            }
         }
     }
 }

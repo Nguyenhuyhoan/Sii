@@ -169,6 +169,18 @@ private final class MainActorBox<Value> {
     var value: Value?
 }
 
+private final class TimeoutContinuationGate: @unchecked Sendable {
+    private let lock = NSLock()
+    private var finished = false
+    func tryFinish() -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        if finished { return false }
+        finished = true
+        return true
+    }
+}
+
 private struct DiagnosticCSSTheme {
     static let white = UIColor.white
     static let cardBackground = UIColor { trait in
@@ -823,6 +835,7 @@ final class SystemDiagnosticEngine
     private struct PreparedAppleAuthContext {
         let adsid: String
         let xcodeToken: String
+        let altAccount: ALTAccount?
         let team: ALTTeam?
         let xcodeVersion: String
         let candidates: [InstalledAppCandidate]
@@ -896,10 +909,14 @@ final class SystemDiagnosticEngine
         }
 
         let context = DatabaseManager.shared.viewContext
+        var cachedAltAccount: ALTAccount? = nil
         var cachedAltTeam: ALTTeam? = nil
         var preferredTeamID: String = ""
 
         context.performAndWait {
+            if let activeAccount = DatabaseManager.shared.activeAccount(in: context) {
+                cachedAltAccount = activeAccount.altAccount
+            }
             if let activeTeam = DatabaseManager.shared.activeTeam(in: context) {
                 preferredTeamID = activeTeam.identifier
                 cachedAltTeam = activeTeam.altTeam
@@ -924,6 +941,7 @@ final class SystemDiagnosticEngine
         return PreparedAppleAuthContext(
             adsid: adsid,
             xcodeToken: xcodeToken,
+            altAccount: cachedAltAccount,
             team: cachedAltTeam,
             xcodeVersion: xcodeVersion,
             candidates: cands
@@ -1415,18 +1433,6 @@ final class SystemDiagnosticEngine
 
         // Dùng Continuation Gate để ngắt timeout tức thì đúng số giây quy định,
         // kể cả khi hàm Objective-C bên dưới (như ALTAppleAPI) không hỗ trợ hủy Task
-        final class TimeoutContinuationGate: @unchecked Sendable {
-            private let lock = NSLock()
-            private var finished = false
-            func tryFinish() -> Bool {
-                lock.lock()
-                defer { lock.unlock() }
-                if finished { return false }
-                finished = true
-                return true
-            }
-        }
-
         let gate = TimeoutContinuationGate()
         let box = MainActorBox<Value>()
 
@@ -1754,8 +1760,16 @@ final class SystemDiagnosticEngine
             if let existingTeam = auth.team {
                 resolvedTeam = existingTeam
             } else {
+                let targetAccount: ALTAccount
+                if let existingAcc = auth.altAccount {
+                    targetAccount = existingAcc
+                } else {
+                    targetAccount = try await runMainActorWithTimeout(seconds: appleVerifyTimeout) {
+                        try await ALTAppleAPI.shared.fetchAccount(session: testSession)
+                    }
+                }
                 let teams = try await runMainActorWithTimeout(seconds: appleVerifyTimeout) {
-                    try await ALTAppleAPI.shared.fetchTeams(for: auth.adsid, session: testSession)
+                    try await ALTAppleAPI.shared.fetchTeams(for: targetAccount, session: testSession)
                 }
                 guard let firstTeam = teams.first else {
                     return .appleAccountError(pingMs: pingMs, detail: "Không tìm thấy Developer Team trên tài khoản Apple ID")

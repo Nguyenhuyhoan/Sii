@@ -5246,7 +5246,7 @@ struct EgernSetupGuidePageView: SwiftUI.View {
 
                     SwiftUI.Text("• Chạy thử phím tắt 2 lần. Nếu xuất hiện thông báo yêu cầu cấp quyền, hãy nhấn **Cho phép** (hoặc **Luôn cho phép**).")
                         .font(.system(size: 13.5, weight: .medium))
-                        .foregroundColor(CSSTheme.pureBlack)
+                        .foregroundColor(CSSTheme.subText)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 .padding(12)

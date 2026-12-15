@@ -903,34 +903,12 @@ fileprivate final class GuideImageCacheManager: @unchecked Sendable {
         session = URLSession(configuration: config)
     }
 
-    private func cacheKey(for urlString: String, maxDimension: CGFloat?) -> NSString {
-        if let dim = maxDimension {
-            return "\(urlString)#dim_\(Int(dim))" as NSString
-        }
-        return urlString as NSString
+    func cachedImage(for urlString: String) -> UIImage? {
+        cache.object(forKey: urlString as NSString)
     }
 
-    func cachedImage(for urlString: String, maxDimension: CGFloat? = nil) -> UIImage? {
-        if let dim = maxDimension,
-           let exact = cache.object(forKey: cacheKey(for: urlString, maxDimension: dim)) {
-            return exact
-        }
-        if maxDimension == nil {
-            if let raw = cache.object(forKey: urlString as NSString) {
-                return raw
-            }
-            if let defaultDim = cache.object(forKey: cacheKey(for: urlString, maxDimension: 1200)) {
-                return defaultDim
-            }
-        } else if let fullOriginal = cache.object(forKey: urlString as NSString) {
-            return fullOriginal
-        }
-        return nil
-    }
-
-    func storeImage(_ image: UIImage, for urlString: String, maxDimension: CGFloat? = nil) {
-        let cost = Int(image.size.width * image.size.height * image.scale * image.scale * 4)
-        cache.setObject(image, forKey: cacheKey(for: urlString, maxDimension: maxDimension), cost: max(cost, 1))
+    func storeImage(_ image: UIImage, for urlString: String) {
+        cache.setObject(image, forKey: urlString as NSString)
     }
 
     func prefetchAllGuideImages() {
@@ -942,31 +920,30 @@ fileprivate final class GuideImageCacheManager: @unchecked Sendable {
             urls.append("https://i.ytimg.com/vi/\(tab.videoID)/maxresdefault.jpg")
             urls.append("https://i.ytimg.com/vi/\(tab.videoID)/hqdefault.jpg")
         }
-        for urlString in urls where cachedImage(for: urlString, maxDimension: 1200) == nil {
+        for urlString in urls where cachedImage(for: urlString) == nil {
             Task.detached(priority: .utility) {
-                _ = await Self.shared.loadAndDecodeImage(urlString: urlString, maxDimension: 1200)
+                _ = await Self.shared.loadAndDecodeImage(urlString: urlString)
             }
         }
     }
 
     func loadAndDecodeImage(urlString: String, maxDimension: CGFloat = 1200) async -> UIImage? {
-        if let existing = cachedImage(for: urlString, maxDimension: maxDimension) {
+        if let existing = cachedImage(for: urlString) {
             return existing
         }
 
-        let flightKey = "\(urlString)#dim_\(Int(maxDimension))"
         let task: Task<UIImage?, Never> = lock.withLock {
-            if let existingTask = inFlightTasks[flightKey] {
+            if let existingTask = inFlightTasks[urlString] {
                 return existingTask
             }
             let newTask = Task.detached(priority: .utility) { [weak self] () -> UIImage? in
                 guard let self = self, let url = URL(string: urlString) else { return nil }
                 defer {
                     self.lock.withLock {
-                        _ = self.inFlightTasks.removeValue(forKey: flightKey)
+                        _ = self.inFlightTasks.removeValue(forKey: urlString)
                     }
                 }
-                if let cached = self.cachedImage(for: urlString, maxDimension: maxDimension) {
+                if let cached = self.cachedImage(for: urlString) {
                     return cached
                 }
                 do {
@@ -978,7 +955,7 @@ fileprivate final class GuideImageCacheManager: @unchecked Sendable {
                     let options: [CFString: Any] = [kCGImageSourceShouldCache: false]
                     guard let source = CGImageSourceCreateWithData(data as CFData, options as CFDictionary) else {
                         if let rawImage = UIImage(data: data) {
-                            self.storeImage(rawImage, for: urlString, maxDimension: maxDimension)
+                            self.cache.setObject(rawImage, forKey: urlString as NSString)
                             return rawImage
                         }
                         return nil
@@ -991,11 +968,11 @@ fileprivate final class GuideImageCacheManager: @unchecked Sendable {
                     ]
                     if let cgImage = CGImageSourceCreateThumbnailAtIndex(source, 0, downsampleOptions as CFDictionary) {
                         let decoded = UIImage(cgImage: cgImage)
-                        self.storeImage(decoded, for: urlString, maxDimension: maxDimension)
+                        self.cache.setObject(decoded, forKey: urlString as NSString)
                         return decoded
                     }
                     if let fallback = UIImage(data: data)?.preparingForDisplay() {
-                        self.storeImage(fallback, for: urlString, maxDimension: maxDimension)
+                        self.cache.setObject(fallback, forKey: urlString as NSString)
                         return fallback
                     }
                     return nil
@@ -1003,7 +980,7 @@ fileprivate final class GuideImageCacheManager: @unchecked Sendable {
                     return nil
                 }
             }
-            inFlightTasks[flightKey] = newTask
+            inFlightTasks[urlString] = newTask
             return newTask
         }
 
@@ -1390,7 +1367,6 @@ struct LiveChatMessage: Identifiable, Codable, Equatable {
     let senderAvatar: String?
     let authProvider: String?
     let text: String
-    var replyToId: String? = nil
     let replyToName: String?
     let replyToText: String?
     let timestampMs: Int64
@@ -2202,7 +2178,7 @@ fileprivate final class GoogleAuthWindowAnchorProvider: NSObject, ASWebAuthentic
 }
 
 fileprivate enum ChatImagePreparer {
-    static func compressForUpload(_ image: UIImage, maxDimension: CGFloat = 2400, quality: CGFloat = 0.86) -> Data? {
+    static func compressForUpload(_ image: UIImage, maxDimension: CGFloat = 1560, quality: CGFloat = 0.80) -> Data? {
         let size = image.size
         let maxSide = max(size.width, size.height)
         let targetImage: UIImage
@@ -2210,9 +2186,7 @@ fileprivate enum ChatImagePreparer {
         if maxSide > maxDimension && maxSide > 0 {
             let ratio = maxDimension / maxSide
             let newSize = CGSize(width: floor(size.width * ratio), height: floor(size.height * ratio))
-            let format = UIGraphicsImageRendererFormat.default()
-            format.scale = 1.0
-            let renderer = UIGraphicsImageRenderer(size: newSize, format: format)
+            let renderer = UIGraphicsImageRenderer(size: newSize)
             targetImage = renderer.image { _ in
                 image.draw(in: CGRect(origin: .zero, size: newSize))
             }
@@ -2765,10 +2739,7 @@ final class GitHubRealtimeChatViewModel: ObservableObject {
     }
 
     private func applyLoadedMessages(_ loaded: [LiveChatMessage]) {
-        guard self.messages != loaded else { return }
-        if self.messages.isEmpty {
-            self.messages = loaded
-        } else {
+        if self.messages != loaded {
             withAnimation(.easeOut(duration: 0.2)) {
                 self.messages = loaded
             }
@@ -2878,7 +2849,6 @@ final class GitHubRealtimeChatViewModel: ObservableObject {
                     senderAvatar: user.photoURL,
                     authProvider: user.provider.rawValue,
                     text: String(trimmed.prefix(2000)),
-                    replyToId: backupReply?.id,
                     replyToName: backupReply?.cleanDisplayName,
                     replyToText: backupReply?.replySummaryText,
                     timestampMs: nowMs,
@@ -2939,13 +2909,6 @@ final class GitHubRealtimeChatViewModel: ObservableObject {
     }
 }
 
-fileprivate struct QAScrollBottomOffsetKey: PreferenceKey {
-    static let defaultValue: CGFloat = 0
-    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
-        value = nextValue()
-    }
-}
-
 struct GitHubQAForumView: SwiftUI.View {
     @ObservedObject var vm: GitHubRealtimeChatViewModel
     @ObservedObject private var downloadManager = DirectAttachmentDownloadManager.shared
@@ -2957,11 +2920,7 @@ struct GitHubQAForumView: SwiftUI.View {
     @State private var showVideoPicker = false
     @State private var showDocumentPicker = false
     @State private var fullScreenImageURL: String? = nil
-    @State private var highlightedMessageID: String? = nil
     @State private var inputFieldHeight: CGFloat = 38
-    @State private var isNearBottom: Bool = true
-    @State private var unreadNewCount: Int = 0
-    @State private var lastSeenLatestTimestampMs: Int64 = 0
 
     var body: some SwiftUI.View {
         ZStack(alignment: .top) {
@@ -3146,131 +3105,42 @@ struct GitHubQAForumView: SwiftUI.View {
     private var messagesScrollArea: some SwiftUI.View {
         ScrollViewReader { proxy in
             ZStack(alignment: .top) {
-                if vm.messages.isEmpty && !vm.isLoadingHistory {
-                    ScrollView(showsIndicators: false) {
-                        emptyQAPlaceholder
-                            .padding(.top, 124)
-                            .padding(.horizontal, 14)
-                    }
-                    .background(SwiftUI.Color.clear)
-                    .onTapGesture {
-                        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
-                    }
-                } else {
-                    ScrollView(showsIndicators: false) {
-                        VStack(spacing: 0) {
-                            SwiftUI.Color.clear
-                                .frame(height: 14)
-                                .id("CHAT_BOTTOM_ANCHOR")
-                                .background(
-                                    GeometryReader { geo in
-                                        SwiftUI.Color.clear.preference(
-                                            key: QAScrollBottomOffsetKey.self,
-                                            value: -geo.frame(in: .named("QAInvertedScroll")).minY
-                                        )
+                ScrollView(showsIndicators: false) {
+                    LazyVStack(spacing: 12) {
+                        if vm.messages.isEmpty && !vm.isLoadingHistory {
+                            emptyQAPlaceholder
+                                .padding(.top, 78)
+                        } else {
+                            ForEach(vm.messages) { msg in
+                                LiveChatBubbleRow(
+                                    msg: msg,
+                                    isMe: msg.senderId == vm.currentUser?.uid,
+                                    onReply: {
+                                        if vm.currentUser != nil {
+                                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                                            withAnimation(.easeInOut(duration: 0.18)) {
+                                                vm.replyingTo = msg
+                                            }
+                                        }
+                                    },
+                                    onDelete: {
+                                        vm.deleteOwnMessage(msg)
+                                    },
+                                    onTapImage: { imageURL in
+                                        fullScreenImageURL = imageURL
                                     }
                                 )
-
-                            LazyVStack(spacing: 12) {
-                                ForEach(vm.messages.reversed()) { msg in
-                                    LiveChatBubbleRow(
-                                        msg: msg,
-                                        isMe: msg.senderId == vm.currentUser?.uid,
-                                        isHighlighted: highlightedMessageID == msg.id,
-                                        onReply: {
-                                            if vm.currentUser != nil {
-                                                UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                                                withAnimation(.easeInOut(duration: 0.18)) {
-                                                    vm.replyingTo = msg
-                                                }
-                                            }
-                                        },
-                                        onTapQuotedReply: {
-                                            jumpToQuotedOriginalMessage(from: msg, using: proxy)
-                                        },
-                                        onDelete: {
-                                            vm.deleteOwnMessage(msg)
-                                        },
-                                        onTapImage: { imageURL in
-                                            fullScreenImageURL = imageURL
-                                        }
-                                    )
-                                    .rotationEffect(.radians(.pi))
-                                    .id(msg.id)
-                                }
-                            }
-                            .padding(.horizontal, 14)
-                            .padding(.bottom, 52)
-                        }
-                        .frame(maxWidth: .infinity)
-                    }
-                    .coordinateSpace(name: "QAInvertedScroll")
-                    .rotationEffect(.radians(.pi))
-                    .background(SwiftUI.Color.clear)
-                    .onTapGesture {
-                        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
-                    }
-                    .onPreferenceChange(QAScrollBottomOffsetKey.self) { offset in
-                        let nearBottomNow = (offset < 90)
-                        if nearBottomNow != isNearBottom {
-                            withAnimation(.easeOut(duration: 0.18)) {
-                                isNearBottom = nearBottomNow
-                                if nearBottomNow {
-                                    unreadNewCount = 0
-                                }
+                                .id(msg.id)
                             }
                         }
                     }
+                    .padding(.horizontal, 14)
+                    .padding(.top, 46)
+                    .padding(.bottom, 14)
                 }
-
-                if !isNearBottom && !vm.messages.isEmpty {
-                    SwiftUI.Button {
-                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                        withAnimation(.spring(response: 0.30, dampingFraction: 0.84)) {
-                            unreadNewCount = 0
-                            proxy.scrollTo("CHAT_BOTTOM_ANCHOR", anchor: .top)
-                        }
-                    } label: {
-                        if unreadNewCount > 0 {
-                            HStack(spacing: 6) {
-                                SwiftUI.Image(systemName: "arrow.down")
-                                    .font(.system(size: 12, weight: .black))
-                                SwiftUI.Text("Có \(unreadNewCount) tin nhắn mới")
-                                    .font(.system(size: 12.5, weight: .heavy, design: .rounded))
-                            }
-                            .foregroundColor(.white)
-                            .padding(.horizontal, 13)
-                            .padding(.vertical, 8.5)
-                            .background(CSSTheme.heroGradient)
-                            .clipShape(Capsule())
-                            .overlay(
-                                Capsule()
-                                    .stroke(SwiftUI.Color.white.opacity(0.45), lineWidth: 1)
-                            )
-                            .shadow(color: CSSTheme.primary.opacity(0.32), radius: 8, x: 0, y: 4)
-                        } else {
-                            ZStack {
-                                Circle()
-                                    .fill(CSSTheme.cardBackground.opacity(0.96))
-                                    .frame(width: 36, height: 36)
-                                    .overlay(
-                                        Circle()
-                                            .stroke(CSSTheme.border, lineWidth: 1.05)
-                                    )
-                                    .shadow(color: .black.opacity(0.14), radius: 6, x: 0, y: 3)
-
-                                SwiftUI.Image(systemName: "chevron.down")
-                                    .font(.system(size: 14, weight: .bold))
-                                    .foregroundColor(CSSTheme.primary)
-                                    .offset(y: 0.5)
-                            }
-                        }
-                    }
-                    .buttonStyle(CSSBounceButtonStyle())
-                    .padding(.trailing, 14)
-                    .padding(.bottom, 10)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
-                    .transition(.scale(scale: 0.85).combined(with: .opacity))
+                .background(SwiftUI.Color.clear)
+                .onTapGesture {
+                    UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
                 }
 
                 if vm.isLoadingHistory {
@@ -3290,86 +3160,16 @@ struct GitHubQAForumView: SwiftUI.View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(SwiftUI.Color.clear)
-            .onChange(of: vm.messages.last?.id) { _ in
-                guard let lastMsg = vm.messages.last else {
-                    lastSeenLatestTimestampMs = 0
-                    unreadNewCount = 0
-                    isNearBottom = true
-                    return
-                }
-
-                if lastSeenLatestTimestampMs == 0 {
-                    lastSeenLatestTimestampMs = lastMsg.timestampMs
-                    return
-                }
-
-                if lastMsg.timestampMs > lastSeenLatestTimestampMs {
-                    let prevTs = lastSeenLatestTimestampMs
-                    lastSeenLatestTimestampMs = lastMsg.timestampMs
-                    let isFromMe = (lastMsg.senderId == vm.currentUser?.uid)
-
-                    if isFromMe || isNearBottom {
-                        unreadNewCount = 0
-                        withAnimation(.easeOut(duration: 0.24)) {
-                            proxy.scrollTo("CHAT_BOTTOM_ANCHOR", anchor: .top)
-                        }
-                    } else {
-                        let newlyAdded = vm.messages.filter {
-                            $0.timestampMs > prevTs && $0.senderId != vm.currentUser?.uid
-                        }.count
-                        withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
-                            unreadNewCount += max(newlyAdded, 1)
-                        }
+            .onChange(of: vm.messages.last?.id) { lastID in
+                if let lastID = lastID {
+                    withAnimation(.easeOut(duration: 0.25)) {
+                        proxy.scrollTo(lastID, anchor: .bottom)
                     }
-                } else {
-                    lastSeenLatestTimestampMs = lastMsg.timestampMs
                 }
             }
             .onAppear {
-                if let lastMsg = vm.messages.last, lastSeenLatestTimestampMs == 0 {
-                    lastSeenLatestTimestampMs = lastMsg.timestampMs
-                }
-            }
-        }
-    }
-
-    private func jumpToQuotedOriginalMessage(from msg: LiveChatMessage, using proxy: ScrollViewProxy) {
-        var resolvedTargetID: String? = nil
-
-        if let directID = msg.replyToId,
-           vm.messages.contains(where: { $0.id == directID }) {
-            resolvedTargetID = directID
-        } else if let rName = msg.replyToName, let rText = msg.replyToText {
-            let normalizedTargetName = GmailDisplayNameFormatter.formatFromEmail(rName, fallback: rName).lowercased()
-            let normalizedTargetText = rText.trimmingCharacters(in: .whitespacesAndNewlines)
-
-            if let matched = vm.messages.last(where: { candidate in
-                guard candidate.timestampMs <= msg.timestampMs, candidate.id != msg.id else { return false }
-                let candidateName = candidate.cleanDisplayName.lowercased()
-                let candidateSummary = candidate.replySummaryText.trimmingCharacters(in: .whitespacesAndNewlines)
-                return candidateName == normalizedTargetName &&
-                    (candidateSummary == normalizedTargetText || candidateSummary.hasPrefix(normalizedTargetText) || normalizedTargetText.hasPrefix(candidateSummary))
-            }) {
-                resolvedTargetID = matched.id
-            }
-        }
-
-        guard let targetID = resolvedTargetID else {
-            UINotificationFeedbackGenerator().notificationOccurred(.warning)
-            vm.errorBanner = "Tin nhắn gốc không còn trong lịch sử gần đây."
-            return
-        }
-
-        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-        withAnimation(.spring(response: 0.36, dampingFraction: 0.84)) {
-            proxy.scrollTo(targetID, anchor: .center)
-            highlightedMessageID = targetID
-        }
-
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.7) {
-            if highlightedMessageID == targetID {
-                withAnimation(.easeOut(duration: 0.35)) {
-                    highlightedMessageID = nil
+                if let lastID = vm.messages.last?.id {
+                    proxy.scrollTo(lastID, anchor: .bottom)
                 }
             }
         }
@@ -3652,9 +3452,7 @@ struct GitHubQAForumView: SwiftUI.View {
 fileprivate struct LiveChatBubbleRow: SwiftUI.View {
     let msg: LiveChatMessage
     let isMe: Bool
-    var isHighlighted: Bool = false
     let onReply: () -> Void
-    var onTapQuotedReply: () -> Void = {}
     let onDelete: () -> Void
     let onTapImage: (String) -> Void
 
@@ -3766,35 +3564,25 @@ fileprivate struct LiveChatBubbleRow: SwiftUI.View {
                     VStack(alignment: .leading, spacing: 6) {
                         if let rName = msg.replyToName, let rText = msg.replyToText {
                             let cleanReplyName = GmailDisplayNameFormatter.formatFromEmail(rName, fallback: rName)
-                            SwiftUI.Button(action: onTapQuotedReply) {
-                                HStack(spacing: 6) {
-                                    RoundedRectangle(cornerRadius: 1.5)
-                                        .fill(isMe ? SwiftUI.Color.white.opacity(0.88) : CSSTheme.secondary)
-                                        .frame(width: 3)
+                            HStack(spacing: 6) {
+                                RoundedRectangle(cornerRadius: 1.5)
+                                    .fill(isMe ? SwiftUI.Color.white.opacity(0.85) : CSSTheme.secondary)
+                                    .frame(width: 3)
 
-                                    VStack(alignment: .leading, spacing: 1.5) {
-                                        HStack(spacing: 4) {
-                                            SwiftUI.Image(systemName: "arrowshape.turn.up.left.fill")
-                                                .font(.system(size: 9, weight: .bold))
-                                                .foregroundColor(isMe ? .white.opacity(0.9) : CSSTheme.secondary)
-                                            SwiftUI.Text(cleanReplyName)
-                                                .font(.system(size: 11, weight: .heavy))
-                                                .foregroundColor(isMe ? .white : CSSTheme.secondary)
-                                        }
-                                        SwiftUI.Text(rText)
-                                            .font(.system(size: 11.5, weight: .medium))
-                                            .foregroundColor(isMe ? .white.opacity(0.88) : CSSTheme.subText)
-                                            .lineLimit(2)
-                                            .multilineTextAlignment(.leading)
-                                    }
+                                VStack(alignment: .leading, spacing: 1.5) {
+                                    SwiftUI.Text(cleanReplyName)
+                                        .font(.system(size: 11, weight: .heavy))
+                                        .foregroundColor(isMe ? .white : CSSTheme.secondary)
+                                    SwiftUI.Text(rText)
+                                        .font(.system(size: 11.5, weight: .medium))
+                                        .foregroundColor(isMe ? .white.opacity(0.86) : CSSTheme.subText)
+                                        .lineLimit(2)
                                 }
-                                .padding(.horizontal, 9)
-                                .padding(.vertical, 6)
-                                .background(isMe ? SwiftUI.Color.white.opacity(0.18) : CSSTheme.innerRowBackground)
-                                .cornerRadius(10)
-                                .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                             }
-                            .buttonStyle(CSSBounceButtonStyle())
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 6)
+                            .background(isMe ? SwiftUI.Color.white.opacity(0.17) : CSSTheme.innerRowBackground)
+                            .cornerRadius(10)
                         }
 
                         if hasText {
@@ -3847,18 +3635,6 @@ fileprivate struct LiveChatBubbleRow: SwiftUI.View {
                 Spacer(minLength: 14)
             }
         }
-        .padding(.vertical, isHighlighted ? 5 : 0)
-        .padding(.horizontal, isHighlighted ? 6 : 0)
-        .background(
-            RoundedRectangle(cornerRadius: 22, style: .continuous)
-                .fill(isHighlighted ? CSSTheme.primary.opacity(0.15) : SwiftUI.Color.clear)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 22, style: .continuous)
-                .stroke(isHighlighted ? CSSTheme.primary.opacity(0.65) : SwiftUI.Color.clear, lineWidth: 1.8)
-        )
-        .scaleEffect(isHighlighted ? 1.015 : 1.0)
-        .animation(.spring(response: 0.32, dampingFraction: 0.78), value: isHighlighted)
     }
 
     @ViewBuilder
@@ -4194,12 +3970,11 @@ fileprivate struct ChatStyledAttachmentImageView: SwiftUI.View {
         }
         .buttonStyle(CSSBounceButtonStyle())
         .task(id: urlString) {
-            if let cached = GuideImageCacheManager.shared.cachedImage(for: urlString, maxDimension: 960)
-                ?? GuideImageCacheManager.shared.cachedImage(for: urlString) {
+            if let cached = GuideImageCacheManager.shared.cachedImage(for: urlString) {
                 self.uiImage = cached
                 return
             }
-            if let loaded = await GuideImageCacheManager.shared.loadAndDecodeImage(urlString: urlString, maxDimension: 960) {
+            if let loaded = await GuideImageCacheManager.shared.loadAndDecodeImage(urlString: urlString, maxDimension: 1200) {
                 self.uiImage = loaded
                 self.didFail = false
             } else {
@@ -4312,182 +4087,36 @@ fileprivate struct ChatFileAttachmentCard: SwiftUI.View {
     }
 }
 
-fileprivate struct NativeZoomableImageScrollView: UIViewRepresentable {
-    let image: UIImage
-    @Binding var zoomScale: CGFloat
-
-    func makeCoordinator() -> Coordinator {
-        Coordinator(parent: self)
-    }
-
-    func makeUIView(context: Context) -> UIScrollView {
-        let scrollView = UIScrollView()
-        scrollView.delegate = context.coordinator
-        scrollView.minimumZoomScale = 1.0
-        scrollView.maximumZoomScale = 6.0
-        scrollView.bouncesZoom = true
-        scrollView.showsHorizontalScrollIndicator = false
-        scrollView.showsVerticalScrollIndicator = false
-        scrollView.backgroundColor = .clear
-        scrollView.contentInsetAdjustmentBehavior = .never
-
-        let imageView = UIImageView(image: image)
-        imageView.contentMode = .scaleAspectFit
-        imageView.clipsToBounds = true
-        imageView.isUserInteractionEnabled = true
-        scrollView.addSubview(imageView)
-        context.coordinator.imageView = imageView
-
-        let doubleTap = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.handleDoubleTap(_:)))
-        doubleTap.numberOfTapsRequired = 2
-        scrollView.addGestureRecognizer(doubleTap)
-
-        return scrollView
-    }
-
-    func updateUIView(_ scrollView: UIScrollView, context: Context) {
-        context.coordinator.parent = self
-        guard let imageView = context.coordinator.imageView else { return }
-
-        if imageView.image !== image {
-            imageView.image = image
-            context.coordinator.layoutImageToFit(in: scrollView, resetZoom: false)
-        } else if scrollView.bounds.size != context.coordinator.lastBoundsSize {
-            context.coordinator.layoutImageToFit(in: scrollView, resetZoom: true)
-        }
-    }
-
-    final class Coordinator: NSObject, UIScrollViewDelegate {
-        var parent: NativeZoomableImageScrollView
-        weak var imageView: UIImageView?
-        var lastBoundsSize: CGSize = .zero
-
-        init(parent: NativeZoomableImageScrollView) {
-            self.parent = parent
-        }
-
-        func layoutImageToFit(in scrollView: UIScrollView, resetZoom: Bool) {
-            guard let imageView = imageView, let img = imageView.image else { return }
-            let boundsSize = scrollView.bounds.size
-            guard boundsSize.width > 0 && boundsSize.height > 0 && img.size.width > 0 && img.size.height > 0 else { return }
-            lastBoundsSize = boundsSize
-
-            let currentScale = resetZoom ? 1.0 : scrollView.zoomScale
-            if scrollView.zoomScale != 1.0 {
-                scrollView.zoomScale = 1.0
-            }
-
-            let widthRatio = boundsSize.width / img.size.width
-            let heightRatio = boundsSize.height / img.size.height
-            let fitScale = min(widthRatio, heightRatio)
-
-            let fittedWidth = img.size.width * fitScale
-            let fittedHeight = img.size.height * fitScale
-
-            imageView.frame = CGRect(x: 0, y: 0, width: fittedWidth, height: fittedHeight)
-            scrollView.contentSize = CGSize(width: fittedWidth, height: fittedHeight)
-
-            if !resetZoom && currentScale > 1.01 {
-                scrollView.zoomScale = currentScale
-            }
-            centerImageView(in: scrollView)
-        }
-
-        func viewForZooming(in scrollView: UIScrollView) -> UIView? {
-            imageView
-        }
-
-        func scrollViewDidZoom(_ scrollView: UIScrollView) {
-            centerImageView(in: scrollView)
-            let current = scrollView.zoomScale
-            if abs(parent.zoomScale - current) > 0.02 {
-                DispatchQueue.main.async {
-                    self.parent.zoomScale = current
-                }
-            }
-        }
-
-        func centerImageView(in scrollView: UIScrollView) {
-            guard let imageView = imageView else { return }
-            let boundsSize = scrollView.bounds.size
-            let contentSize = scrollView.contentSize
-
-            let offsetX = max((boundsSize.width - contentSize.width) * 0.5, 0)
-            let offsetY = max((boundsSize.height - contentSize.height) * 0.5, 0)
-            imageView.center = CGPoint(
-                x: contentSize.width * 0.5 + offsetX,
-                y: contentSize.height * 0.5 + offsetY
-            )
-        }
-
-        @objc func handleDoubleTap(_ recognizer: UITapGestureRecognizer) {
-            guard let scrollView = recognizer.view as? UIScrollView,
-                  let imageView = imageView else { return }
-            UIImpactFeedbackGenerator(style: .light).impactOccurred()
-
-            if scrollView.zoomScale > 1.05 {
-                scrollView.setZoomScale(1.0, animated: true)
-            } else {
-                let targetScale: CGFloat = 2.8
-                let tapPoint = recognizer.location(in: imageView)
-                let scrollSize = scrollView.bounds.size
-                let w = scrollSize.width / targetScale
-                let h = scrollSize.height / targetScale
-                let x = tapPoint.x - (w * 0.5)
-                let y = tapPoint.y - (h * 0.5)
-                scrollView.zoom(to: CGRect(x: x, y: y, width: w, height: h), animated: true)
-            }
-        }
-    }
-}
-
 fileprivate struct FullScreenChatImageViewer: SwiftUI.View {
     let urlString: String
     let onClose: () -> Void
 
     @State private var image: UIImage? = nil
-    @State private var isUpgradingHD: Bool = false
-    @State private var zoomScale: CGFloat = 1.0
-    @State private var dragOffsetY: CGFloat = 0
+    @State private var scale: CGFloat = 1.0
     @State private var didSaveToast: Bool = false
-
-    private var backgroundOpacity: Double {
-        let progress = min(abs(dragOffsetY) / 280.0, 1.0)
-        return Double(1.0 - progress * 0.55)
-    }
 
     var body: some SwiftUI.View {
         ZStack(alignment: .topTrailing) {
-            SwiftUI.Color.black
-                .opacity(backgroundOpacity)
-                .ignoresSafeArea()
+            SwiftUI.Color.black.ignoresSafeArea()
 
             if let img = image {
-                NativeZoomableImageScrollView(image: img, zoomScale: $zoomScale)
-                    .ignoresSafeArea()
-                    .offset(y: dragOffsetY)
-                    .simultaneousGesture(
-                        DragGesture(minimumDistance: 18)
-                            .onChanged { value in
-                                guard zoomScale <= 1.03 else { return }
-                                if abs(value.translation.height) > abs(value.translation.width) {
-                                    dragOffsetY = value.translation.height
-                                }
+                SwiftUI.Image(uiImage: img)
+                    .resizable()
+                    .scaledToFit()
+                    .scaleEffect(scale)
+                    .gesture(
+                        MagnificationGesture()
+                            .onChanged { val in
+                                scale = max(1.0, min(val, 4.0))
                             }
-                            .onEnded { value in
-                                guard zoomScale <= 1.03 else {
-                                    dragOffsetY = 0
-                                    return
-                                }
-                                if abs(value.translation.height) > 110 || abs(value.predictedEndTranslation.height) > 220 {
-                                    onClose()
-                                } else {
-                                    withAnimation(.spring(response: 0.28, dampingFraction: 0.8)) {
-                                        dragOffsetY = 0
-                                    }
+                            .onEnded { _ in
+                                withAnimation(.spring()) {
+                                    scale = 1.0
                                 }
                             }
                     )
+                    .padding(14)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 ProgressView()
                     .tint(.white)
@@ -4496,21 +4125,6 @@ fileprivate struct FullScreenChatImageViewer: SwiftUI.View {
             }
 
             HStack(spacing: 10) {
-                if isUpgradingHD {
-                    HStack(spacing: 6) {
-                        ProgressView()
-                            .tint(.white)
-                            .scaleEffect(0.75)
-                        SwiftUI.Text("HD")
-                            .font(.system(size: 11.5, weight: .heavy, design: .rounded))
-                            .foregroundColor(.white)
-                    }
-                    .padding(.horizontal, 10)
-                    .frame(height: 36)
-                    .background(SwiftUI.Color.black.opacity(0.5))
-                    .clipShape(Capsule())
-                }
-
                 if let img = image {
                     SwiftUI.Button {
                         UIImageWriteToSavedPhotosAlbum(img, nil, nil, nil)
@@ -4528,8 +4142,7 @@ fileprivate struct FullScreenChatImageViewer: SwiftUI.View {
                             .font(.system(size: 16, weight: .bold))
                             .foregroundColor(.white)
                             .frame(width: 38, height: 38)
-                            .background(SwiftUI.Color.black.opacity(0.50))
-                            .overlay(Circle().stroke(SwiftUI.Color.white.opacity(0.25), lineWidth: 1))
+                            .background(SwiftUI.Color.white.opacity(0.22))
                             .clipShape(Circle())
                     }
                 }
@@ -4539,8 +4152,7 @@ fileprivate struct FullScreenChatImageViewer: SwiftUI.View {
                         .font(.system(size: 16, weight: .bold))
                         .foregroundColor(.white)
                         .frame(width: 38, height: 38)
-                        .background(SwiftUI.Color.black.opacity(0.50))
-                        .overlay(Circle().stroke(SwiftUI.Color.white.opacity(0.25), lineWidth: 1))
+                        .background(SwiftUI.Color.white.opacity(0.22))
                         .clipShape(Circle())
                 }
             }
@@ -4550,12 +4162,12 @@ fileprivate struct FullScreenChatImageViewer: SwiftUI.View {
             if didSaveToast {
                 VStack {
                     Spacer()
-                    SwiftUI.Text("Đã lưu ảnh chất lượng cao vào Thư viện")
+                    SwiftUI.Text("Đã lưu ảnh vào Thư viện")
                         .font(.system(size: 13.5, weight: .bold))
                         .foregroundColor(.white)
                         .padding(.horizontal, 16)
                         .padding(.vertical, 9)
-                        .background(SwiftUI.Color.black.opacity(0.78))
+                        .background(SwiftUI.Color.black.opacity(0.75))
                         .clipShape(Capsule())
                         .padding(.bottom, 36)
                 }
@@ -4564,21 +4176,11 @@ fileprivate struct FullScreenChatImageViewer: SwiftUI.View {
             }
         }
         .task(id: urlString) {
-            if let fullCached = GuideImageCacheManager.shared.cachedImage(for: urlString, maxDimension: 3200) {
-                self.image = fullCached
+            if let cached = GuideImageCacheManager.shared.cachedImage(for: urlString) {
+                self.image = cached
                 return
             }
-
-            if let thumbPreview = GuideImageCacheManager.shared.cachedImage(for: urlString, maxDimension: 960)
-                ?? GuideImageCacheManager.shared.cachedImage(for: urlString) {
-                self.image = thumbPreview
-            }
-
-            self.isUpgradingHD = true
-            if let highRes = await GuideImageCacheManager.shared.loadAndDecodeImage(urlString: urlString, maxDimension: 3200) {
-                self.image = highRes
-            }
-            self.isUpgradingHD = false
+            self.image = await GuideImageCacheManager.shared.loadAndDecodeImage(urlString: urlString, maxDimension: 2048)
         }
     }
 }

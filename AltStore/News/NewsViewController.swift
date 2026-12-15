@@ -2739,7 +2739,10 @@ final class GitHubRealtimeChatViewModel: ObservableObject {
     }
 
     private func applyLoadedMessages(_ loaded: [LiveChatMessage]) {
-        if self.messages != loaded {
+        guard self.messages != loaded else { return }
+        if self.messages.isEmpty {
+            self.messages = loaded
+        } else {
             withAnimation(.easeOut(duration: 0.2)) {
                 self.messages = loaded
             }
@@ -2909,6 +2912,13 @@ final class GitHubRealtimeChatViewModel: ObservableObject {
     }
 }
 
+fileprivate struct QAScrollBottomOffsetKey: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = nextValue()
+    }
+}
+
 struct GitHubQAForumView: SwiftUI.View {
     @ObservedObject var vm: GitHubRealtimeChatViewModel
     @ObservedObject private var downloadManager = DirectAttachmentDownloadManager.shared
@@ -2921,6 +2931,9 @@ struct GitHubQAForumView: SwiftUI.View {
     @State private var showDocumentPicker = false
     @State private var fullScreenImageURL: String? = nil
     @State private var inputFieldHeight: CGFloat = 38
+    @State private var isNearBottom: Bool = true
+    @State private var unreadNewCount: Int = 0
+    @State private var lastSeenLatestTimestampMs: Int64 = 0
 
     var body: some SwiftUI.View {
         ZStack(alignment: .top) {
@@ -3105,42 +3118,127 @@ struct GitHubQAForumView: SwiftUI.View {
     private var messagesScrollArea: some SwiftUI.View {
         ScrollViewReader { proxy in
             ZStack(alignment: .top) {
-                ScrollView(showsIndicators: false) {
-                    LazyVStack(spacing: 12) {
-                        if vm.messages.isEmpty && !vm.isLoadingHistory {
-                            emptyQAPlaceholder
-                                .padding(.top, 78)
-                        } else {
-                            ForEach(vm.messages) { msg in
-                                LiveChatBubbleRow(
-                                    msg: msg,
-                                    isMe: msg.senderId == vm.currentUser?.uid,
-                                    onReply: {
-                                        if vm.currentUser != nil {
-                                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                                            withAnimation(.easeInOut(duration: 0.18)) {
-                                                vm.replyingTo = msg
-                                            }
-                                        }
-                                    },
-                                    onDelete: {
-                                        vm.deleteOwnMessage(msg)
-                                    },
-                                    onTapImage: { imageURL in
-                                        fullScreenImageURL = imageURL
+                if vm.messages.isEmpty && !vm.isLoadingHistory {
+                    ScrollView(showsIndicators: false) {
+                        emptyQAPlaceholder
+                            .padding(.top, 124)
+                            .padding(.horizontal, 14)
+                    }
+                    .background(SwiftUI.Color.clear)
+                    .onTapGesture {
+                        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+                    }
+                } else {
+                    ScrollView(showsIndicators: false) {
+                        VStack(spacing: 0) {
+                            SwiftUI.Color.clear
+                                .frame(height: 14)
+                                .id("CHAT_BOTTOM_ANCHOR")
+                                .background(
+                                    GeometryReader { geo in
+                                        SwiftUI.Color.clear.preference(
+                                            key: QAScrollBottomOffsetKey.self,
+                                            value: -geo.frame(in: .named("QAInvertedScroll")).minY
+                                        )
                                     }
                                 )
-                                .id(msg.id)
+
+                            LazyVStack(spacing: 12) {
+                                ForEach(vm.messages.reversed()) { msg in
+                                    LiveChatBubbleRow(
+                                        msg: msg,
+                                        isMe: msg.senderId == vm.currentUser?.uid,
+                                        onReply: {
+                                            if vm.currentUser != nil {
+                                                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                                                withAnimation(.easeInOut(duration: 0.18)) {
+                                                    vm.replyingTo = msg
+                                                }
+                                            }
+                                        },
+                                        onDelete: {
+                                            vm.deleteOwnMessage(msg)
+                                        },
+                                        onTapImage: { imageURL in
+                                            fullScreenImageURL = imageURL
+                                        }
+                                    )
+                                    .rotationEffect(.radians(.pi))
+                                    .id(msg.id)
+                                }
+                            }
+                            .padding(.horizontal, 14)
+                            .padding(.bottom, 52)
+                        }
+                        .frame(maxWidth: .infinity)
+                    }
+                    .coordinateSpace(name: "QAInvertedScroll")
+                    .rotationEffect(.radians(.pi))
+                    .background(SwiftUI.Color.clear)
+                    .onTapGesture {
+                        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+                    }
+                    .onPreferenceChange(QAScrollBottomOffsetKey.self) { offset in
+                        let nearBottomNow = (offset < 90)
+                        if nearBottomNow != isNearBottom {
+                            withAnimation(.easeOut(duration: 0.18)) {
+                                isNearBottom = nearBottomNow
+                                if nearBottomNow {
+                                    unreadNewCount = 0
+                                }
                             }
                         }
                     }
-                    .padding(.horizontal, 14)
-                    .padding(.top, 46)
-                    .padding(.bottom, 14)
                 }
-                .background(SwiftUI.Color.clear)
-                .onTapGesture {
-                    UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+
+                if !isNearBottom && !vm.messages.isEmpty {
+                    SwiftUI.Button {
+                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                        withAnimation(.spring(response: 0.30, dampingFraction: 0.84)) {
+                            unreadNewCount = 0
+                            proxy.scrollTo("CHAT_BOTTOM_ANCHOR", anchor: .top)
+                        }
+                    } label: {
+                        if unreadNewCount > 0 {
+                            HStack(spacing: 6) {
+                                SwiftUI.Image(systemName: "arrow.down")
+                                    .font(.system(size: 12, weight: .black))
+                                SwiftUI.Text("Có \(unreadNewCount) tin nhắn mới")
+                                    .font(.system(size: 12.5, weight: .heavy, design: .rounded))
+                            }
+                            .foregroundColor(.white)
+                            .padding(.horizontal, 13)
+                            .padding(.vertical, 8.5)
+                            .background(CSSTheme.heroGradient)
+                            .clipShape(Capsule())
+                            .overlay(
+                                Capsule()
+                                    .stroke(SwiftUI.Color.white.opacity(0.45), lineWidth: 1)
+                            )
+                            .shadow(color: CSSTheme.primary.opacity(0.32), radius: 8, x: 0, y: 4)
+                        } else {
+                            ZStack {
+                                Circle()
+                                    .fill(CSSTheme.cardBackground.opacity(0.96))
+                                    .frame(width: 36, height: 36)
+                                    .overlay(
+                                        Circle()
+                                            .stroke(CSSTheme.border, lineWidth: 1.05)
+                                    )
+                                    .shadow(color: .black.opacity(0.14), radius: 6, x: 0, y: 3)
+
+                                SwiftUI.Image(systemName: "chevron.down")
+                                    .font(.system(size: 14, weight: .bold))
+                                    .foregroundColor(CSSTheme.primary)
+                                    .offset(y: 0.5)
+                            }
+                        }
+                    }
+                    .buttonStyle(CSSBounceButtonStyle())
+                    .padding(.trailing, 14)
+                    .padding(.bottom, 10)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+                    .transition(.scale(scale: 0.85).combined(with: .opacity))
                 }
 
                 if vm.isLoadingHistory {
@@ -3160,16 +3258,44 @@ struct GitHubQAForumView: SwiftUI.View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(SwiftUI.Color.clear)
-            .onChange(of: vm.messages.last?.id) { lastID in
-                if let lastID = lastID {
-                    withAnimation(.easeOut(duration: 0.25)) {
-                        proxy.scrollTo(lastID, anchor: .bottom)
+            .onChange(of: vm.messages.last?.id) { _ in
+                guard let lastMsg = vm.messages.last else {
+                    lastSeenLatestTimestampMs = 0
+                    unreadNewCount = 0
+                    isNearBottom = true
+                    return
+                }
+
+                if lastSeenLatestTimestampMs == 0 {
+                    lastSeenLatestTimestampMs = lastMsg.timestampMs
+                    return
+                }
+
+                if lastMsg.timestampMs > lastSeenLatestTimestampMs {
+                    let prevTs = lastSeenLatestTimestampMs
+                    lastSeenLatestTimestampMs = lastMsg.timestampMs
+                    let isFromMe = (lastMsg.senderId == vm.currentUser?.uid)
+
+                    if isFromMe || isNearBottom {
+                        unreadNewCount = 0
+                        withAnimation(.easeOut(duration: 0.24)) {
+                            proxy.scrollTo("CHAT_BOTTOM_ANCHOR", anchor: .top)
+                        }
+                    } else {
+                        let newlyAdded = vm.messages.filter {
+                            $0.timestampMs > prevTs && $0.senderId != vm.currentUser?.uid
+                        }.count
+                        withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
+                            unreadNewCount += max(newlyAdded, 1)
+                        }
                     }
+                } else {
+                    lastSeenLatestTimestampMs = lastMsg.timestampMs
                 }
             }
             .onAppear {
-                if let lastID = vm.messages.last?.id {
-                    proxy.scrollTo(lastID, anchor: .bottom)
+                if let lastMsg = vm.messages.last, lastSeenLatestTimestampMs == 0 {
+                    lastSeenLatestTimestampMs = lastMsg.timestampMs
                 }
             }
         }

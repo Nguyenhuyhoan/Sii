@@ -1734,6 +1734,50 @@ fileprivate actor GitHubChatTxtRepository {
     }
 
     func fetchMessages(forceIgnoreETag: Bool = false) async throws -> [LiveChatMessage] {
+        var token = try? await NetlifyUnknowTokenResolver.shared.resolveGitHubToken()
+        for attempt in 0..<2 {
+            var apiReq = try GitHubAPI.request(contentsAPIURL, token: token, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData)
+            if !forceIgnoreETag, let etag = lastETag {
+                apiReq.setValue(etag, forHTTPHeaderField: "If-None-Match")
+            }
+
+            if let (data, response) = try? await URLSession.shared.data(for: apiReq),
+               let http = response as? HTTPURLResponse {
+
+                if http.statusCode == 304 {
+                    return cachedMessages
+                } else if http.statusCode == 200 {
+                    if let newETag = http.value(forHTTPHeaderField: "ETag") { lastETag = newETag }
+                    let fileObj = try JSONDecoder().decode(GitHubFileResponse.self, from: data)
+                    lastKnownSHA = fileObj.sha
+                    let decodedContent: String
+                    if let content = fileObj.content, !content.isEmpty {
+                        decodedContent = Self.decodeGitHubBase64(content)
+                    } else {
+                        var rawApiReq = try GitHubAPI.request(contentsAPIURL, token: token, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData)
+                        rawApiReq.setValue("application/vnd.github.raw+json", forHTTPHeaderField: "Accept")
+                        let (rawBytes, _) = try await URLSession.shared.data(for: rawApiReq)
+                        decodedContent = String(data: rawBytes, encoding: .utf8) ?? ""
+                    }
+                    cachedMessages = Self.parseChatTxt(decodedContent)
+                    return cachedMessages
+                } else if (http.statusCode == 401 || http.statusCode == 403) && attempt == 0 {
+                    await NetlifyUnknowTokenResolver.shared.invalidateToken()
+                    token = try? await NetlifyUnknowTokenResolver.shared.resolveGitHubToken(forceRefresh: true)
+                    continue
+                } else if http.statusCode == 404 {
+                    if token == nil && attempt == 0 {
+                        token = try? await NetlifyUnknowTokenResolver.shared.resolveGitHubToken(forceRefresh: true)
+                        continue
+                    }
+                    lastKnownSHA = nil
+                    cachedMessages = []
+                    return []
+                }
+            }
+            break
+        }
+
         var rawReq = URLRequest(url: rawFallbackURL, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData, timeoutInterval: 15)
         rawReq.httpMethod = "GET"
 
@@ -1742,50 +1786,12 @@ fileprivate actor GitHubChatTxtRepository {
            http.statusCode == 200,
            let rawText = String(data: rawData, encoding: .utf8) {
             let parsed = Self.parseChatTxt(rawText)
-            if !parsed.isEmpty || rawText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            let latestCachedTs = cachedMessages.last?.timestampMs ?? 0
+            let latestParsedTs = parsed.last?.timestampMs ?? 0
+            if cachedMessages.isEmpty || latestParsedTs >= latestCachedTs {
                 cachedMessages = parsed
-                return cachedMessages
             }
-        }
-
-        var token = try? await NetlifyUnknowTokenResolver.shared.resolveGitHubToken()
-        for attempt in 0..<2 {
-            var apiReq = try GitHubAPI.request(contentsAPIURL, token: token, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData)
-            if !forceIgnoreETag, let etag = lastETag {
-                apiReq.setValue(etag, forHTTPHeaderField: "If-None-Match")
-            }
-
-            let (data, response) = try await URLSession.shared.data(for: apiReq)
-            guard let http = response as? HTTPURLResponse else { break }
-
-            if http.statusCode == 304 {
-                return cachedMessages
-            } else if http.statusCode == 200 {
-                if let newETag = http.value(forHTTPHeaderField: "ETag") { lastETag = newETag }
-                let fileObj = try JSONDecoder().decode(GitHubFileResponse.self, from: data)
-                lastKnownSHA = fileObj.sha
-                let decodedContent: String
-                if let content = fileObj.content, !content.isEmpty {
-                    decodedContent = Self.decodeGitHubBase64(content)
-                } else {
-                    var rawApiReq = try GitHubAPI.request(contentsAPIURL, token: token, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData)
-                    rawApiReq.setValue("application/vnd.github.raw+json", forHTTPHeaderField: "Accept")
-                    let (rawBytes, _) = try await URLSession.shared.data(for: rawApiReq)
-                    decodedContent = String(data: rawBytes, encoding: .utf8) ?? ""
-                }
-                cachedMessages = Self.parseChatTxt(decodedContent)
-                return cachedMessages
-            } else if (http.statusCode == 401 || http.statusCode == 403 || http.statusCode == 404) && attempt == 0 {
-                await NetlifyUnknowTokenResolver.shared.invalidateToken()
-                token = try? await NetlifyUnknowTokenResolver.shared.resolveGitHubToken(forceRefresh: true)
-                continue
-            } else if http.statusCode == 404 {
-                lastKnownSHA = nil
-                cachedMessages = []
-                return []
-            } else {
-                break
-            }
+            return cachedMessages
         }
 
         return cachedMessages
@@ -2121,6 +2127,7 @@ final class GitHubRealtimeChatViewModel: ObservableObject {
     private var syncPollingTask: Task<Void, Never>?
     private var instantPingStreamTask: Task<Void, Never>?
     private var lastSentTime: Date = .distantPast
+    private let clientInstanceID = UUID().uuidString
 
     init() {
         self.currentUser = ChatKeychainStore.loadUser()
@@ -2379,6 +2386,10 @@ final class GitHubRealtimeChatViewModel: ObservableObject {
                                   (env["event"] as? String) == "message" else {
                                 continue
                             }
+                            if let msgPayload = env["message"] as? String,
+                               msgPayload == "sync:\(self.clientInstanceID)" {
+                                continue
+                            }
                             if let loaded = try? await GitHubChatTxtRepository.shared.fetchMessages(forceIgnoreETag: true) {
                                 self.applyLoadedMessages(loaded)
                             }
@@ -2414,7 +2425,7 @@ final class GitHubRealtimeChatViewModel: ObservableObject {
         guard let url = URL(string: "https://ntfy.sh/\(ChatBackendConfig.realtimePingTopic)") else { return }
         var req = URLRequest(url: url)
         req.httpMethod = "POST"
-        req.httpBody = Data("sync".utf8)
+        req.httpBody = Data("sync:\(clientInstanceID)".utf8)
         _ = try? await URLSession.shared.data(for: req)
     }
 

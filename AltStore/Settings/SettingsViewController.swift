@@ -281,16 +281,23 @@ private final class CSSGradientBackgroundView: UIView {
     }
 }
 
-// MARK: - Cell Chọn Giao Diện Hiển Thị (3 Lựa chọn: Tự động / Sáng / Tối)
+// MARK: - Cell Chọn Giao Diện Nằm Gọn Trong Trung Tâm Cài Đặt (Có Hiện / Ẩn 3 nút)
 private final class AppearanceSelectorTableViewCell: UITableViewCell {
     static let reuseIdentifier = "AppearanceSelectorTableViewCell"
 
     var onSelectMode: ((SettingsAppearanceMode) -> Void)?
+    var onToggleExpanded: (() -> Void)?
 
-    private let cardView = UIView()
+    let cardView = UIView()
+    private let iconBadge = UIView()
+    private let iconView = UIImageView()
     private let descriptionLabel = UILabel()
+    private let modeBadgeLabel = UILabel()
+    private let toggleButton = UIButton(type: .system)
     private let buttonsStack = UIStackView()
+    private let bottomSeparator = UIView()
     private var optionButtons: [SettingsAppearanceMode: UIButton] = [:]
+    private var isExpandedState: Bool = false
 
     override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
         super.init(style: style, reuseIdentifier: reuseIdentifier)
@@ -309,20 +316,15 @@ private final class AppearanceSelectorTableViewCell: UITableViewCell {
 
         cardView.translatesAutoresizingMaskIntoConstraints = false
         cardView.backgroundColor = CSSTheme.white
-        cardView.layer.cornerRadius = CSSTheme.cornerRadius
         cardView.layer.cornerCurve = .continuous
-        cardView.layer.borderWidth = 1.1
+        cardView.clipsToBounds = true
         contentView.addSubview(cardView)
 
-        let iconBadge = UIView()
         iconBadge.translatesAutoresizingMaskIntoConstraints = false
-        iconBadge.backgroundColor = CSSTheme.indigo.withAlphaComponent(0.14)
-        iconBadge.layer.cornerRadius = 8
+        iconBadge.backgroundColor = CSSTheme.indigo.withAlphaComponent(0.16)
+        iconBadge.layer.cornerRadius = 7.5
         iconBadge.layer.borderWidth = 1.0
-        iconBadge.layer.borderColor = CSSTheme.indigo.withAlphaComponent(0.28).cgColor
-        iconBadge.tag = 5101
 
-        let iconView = UIImageView()
         iconView.translatesAutoresizingMaskIntoConstraints = false
         let symCfg = UIImage.SymbolConfiguration(pointSize: 13.5, weight: .bold)
         iconView.image = UIImage(systemName: "circle.lefthalf.filled", withConfiguration: symCfg)
@@ -330,15 +332,36 @@ private final class AppearanceSelectorTableViewCell: UITableViewCell {
         iconBadge.addSubview(iconView)
 
         descriptionLabel.translatesAutoresizingMaskIntoConstraints = false
-        descriptionLabel.text = "Chế độ màu sắc ứng dụng"
-        descriptionLabel.font = UIFont.systemFont(ofSize: 15, weight: .bold)
+        descriptionLabel.text = "Giao diện"
+        descriptionLabel.font = UIFont.systemFont(ofSize: 15.5, weight: .bold)
         descriptionLabel.textColor = CSSTheme.pureBlack
 
-        let topRow = UIStackView(arrangedSubviews: [iconBadge, descriptionLabel])
+        modeBadgeLabel.translatesAutoresizingMaskIntoConstraints = false
+        modeBadgeLabel.font = UIFont.systemFont(ofSize: 11, weight: .bold)
+        modeBadgeLabel.layer.cornerRadius = 10
+        modeBadgeLabel.layer.borderWidth = 1.0
+        modeBadgeLabel.clipsToBounds = true
+
+        toggleButton.translatesAutoresizingMaskIntoConstraints = false
+        toggleButton.titleLabel?.font = UIFont.systemFont(ofSize: 11.5, weight: .bold)
+        toggleButton.tintColor = CSSTheme.alwaysWhite
+        toggleButton.setTitleColor(CSSTheme.alwaysWhite, for: .normal)
+        toggleButton.layer.cornerRadius = 12
+        toggleButton.layer.shadowOffset = CGSize(width: 0, height: 2)
+        toggleButton.layer.shadowRadius = 4
+        toggleButton.layer.shadowOpacity = 0.25
+        toggleButton.addTarget(self, action: #selector(toggleTapped), for: .touchUpInside)
+
+        let spacer = UIView()
+        spacer.translatesAutoresizingMaskIntoConstraints = false
+
+        let topRow = UIStackView(arrangedSubviews: [iconBadge, descriptionLabel, spacer, modeBadgeLabel, toggleButton])
         topRow.translatesAutoresizingMaskIntoConstraints = false
         topRow.axis = .horizontal
         topRow.alignment = .center
         topRow.spacing = 10
+        topRow.setCustomSpacing(12, after: iconBadge)
+        topRow.setCustomSpacing(8, after: modeBadgeLabel)
 
         buttonsStack.translatesAutoresizingMaskIntoConstraints = false
         buttonsStack.axis = .horizontal
@@ -358,32 +381,51 @@ private final class AppearanceSelectorTableViewCell: UITableViewCell {
             buttonsStack.addArrangedSubview(btn)
         }
 
+        bottomSeparator.translatesAutoresizingMaskIntoConstraints = false
+        bottomSeparator.backgroundColor = CSSTheme.border
+
         cardView.addSubview(topRow)
         cardView.addSubview(buttonsStack)
+        cardView.addSubview(bottomSeparator)
 
         NSLayoutConstraint.activate([
             cardView.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 16),
             cardView.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -16),
-            cardView.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 2),
-            cardView.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -2),
+            cardView.topAnchor.constraint(equalTo: contentView.topAnchor),
+            cardView.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
 
             iconBadge.widthAnchor.constraint(equalToConstant: 28),
             iconBadge.heightAnchor.constraint(equalToConstant: 28),
             iconView.centerXAnchor.constraint(equalTo: iconBadge.centerXAnchor),
             iconView.centerYAnchor.constraint(equalTo: iconBadge.centerYAnchor),
 
-            topRow.topAnchor.constraint(equalTo: cardView.topAnchor, constant: 12),
-            topRow.leadingAnchor.constraint(equalTo: cardView.leadingAnchor, constant: 14),
-            topRow.trailingAnchor.constraint(equalTo: cardView.trailingAnchor, constant: -14),
+            modeBadgeLabel.heightAnchor.constraint(equalToConstant: 21),
+            toggleButton.heightAnchor.constraint(equalToConstant: 24),
 
-            buttonsStack.topAnchor.constraint(equalTo: topRow.bottomAnchor, constant: 11),
-            buttonsStack.leadingAnchor.constraint(equalTo: cardView.leadingAnchor, constant: 12),
-            buttonsStack.trailingAnchor.constraint(equalTo: cardView.trailingAnchor, constant: -12),
+            topRow.topAnchor.constraint(equalTo: cardView.topAnchor),
+            topRow.heightAnchor.constraint(equalToConstant: 50),
+            topRow.leadingAnchor.constraint(equalTo: cardView.leadingAnchor, constant: 16),
+            topRow.trailingAnchor.constraint(equalTo: cardView.trailingAnchor, constant: -16),
+
+            buttonsStack.topAnchor.constraint(equalTo: topRow.bottomAnchor, constant: 2),
+            buttonsStack.leadingAnchor.constraint(equalTo: cardView.leadingAnchor, constant: 14),
+            buttonsStack.trailingAnchor.constraint(equalTo: cardView.trailingAnchor, constant: -14),
             buttonsStack.heightAnchor.constraint(equalToConstant: 40),
-            buttonsStack.bottomAnchor.constraint(equalTo: cardView.bottomAnchor, constant: -12)
+
+            bottomSeparator.leadingAnchor.constraint(equalTo: cardView.leadingAnchor, constant: 56),
+            bottomSeparator.trailingAnchor.constraint(equalTo: cardView.trailingAnchor, constant: -16),
+            bottomSeparator.bottomAnchor.constraint(equalTo: cardView.bottomAnchor),
+            bottomSeparator.heightAnchor.constraint(equalToConstant: 1.0)
         ])
 
-        refreshAppearance(selected: SettingsAppearanceMode.current)
+        refreshAppearance(selected: SettingsAppearanceMode.current, isExpanded: false, isFirstRow: true, isLastRow: false)
+    }
+
+    @objc private func toggleTapped() {
+        #if !os(tvOS)
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        #endif
+        onToggleExpanded?()
     }
 
     @objc private func modeButtonTapped(_ sender: UIButton) {
@@ -398,24 +440,53 @@ private final class AppearanceSelectorTableViewCell: UITableViewCell {
                 sender.transform = .identity
             }
         }
-        refreshAppearance(selected: mode)
+        refreshAppearance(
+            selected: mode,
+            isExpanded: isExpandedState,
+            isFirstRow: cardView.layer.maskedCorners.contains(.layerMinXMinYCorner),
+            isLastRow: bottomSeparator.isHidden
+        )
         onSelectMode?(mode)
     }
 
-    func refreshAppearance(selected: SettingsAppearanceMode) {
-        let isDark = (traitCollection.userInterfaceStyle == .dark)
-        cardView.backgroundColor = CSSTheme.white
-        cardView.layer.borderColor = CSSTheme.cg(CSSTheme.border, for: traitCollection)
-        cardView.layer.shadowColor = CSSTheme.cg(CSSTheme.cardShadowColor, for: traitCollection)
-        cardView.layer.shadowOffset = CGSize(width: 0, height: 5)
-        cardView.layer.shadowRadius = 12
-        cardView.layer.shadowOpacity = isDark ? 0.28 : 0.08
+    func refreshAppearance(selected: SettingsAppearanceMode, isExpanded: Bool, isFirstRow: Bool = true, isLastRow: Bool = false) {
+        self.isExpandedState = isExpanded
 
-        if let badge = cardView.viewWithTag(5101) {
-            badge.backgroundColor = CSSTheme.indigo.withAlphaComponent(0.15)
-            badge.layer.borderColor = CSSTheme.cg(CSSTheme.indigo.withAlphaComponent(0.32), for: traitCollection)
+        cardView.backgroundColor = CSSTheme.white
+        cardView.layer.backgroundColor = CSSTheme.cg(CSSTheme.white, for: traitCollection)
+
+        var corners: CACornerMask = []
+        if isFirstRow && isLastRow {
+            corners = [.layerMinXMinYCorner, .layerMaxXMinYCorner, .layerMinXMaxYCorner, .layerMaxXMaxYCorner]
+        } else if isFirstRow {
+            corners = [.layerMinXMinYCorner, .layerMaxXMinYCorner]
+        } else if isLastRow {
+            corners = [.layerMinXMaxYCorner, .layerMaxXMaxYCorner]
         }
+        cardView.layer.cornerRadius = corners.isEmpty ? 0 : CSSTheme.cornerRadius
+        cardView.layer.maskedCorners = corners
+        bottomSeparator.backgroundColor = CSSTheme.border
+        bottomSeparator.isHidden = isLastRow
+
+        iconBadge.backgroundColor = CSSTheme.indigo.withAlphaComponent(0.16)
+        iconBadge.layer.borderColor = CSSTheme.cg(CSSTheme.indigo.withAlphaComponent(0.32), for: traitCollection)
+        iconView.tintColor = CSSTheme.indigo
         descriptionLabel.textColor = CSSTheme.pureBlack
+
+        modeBadgeLabel.text = "  \(selected.badgeText)  "
+        modeBadgeLabel.textColor = CSSTheme.purple
+        modeBadgeLabel.backgroundColor = CSSTheme.purple.withAlphaComponent(0.14)
+        modeBadgeLabel.layer.borderColor = CSSTheme.cg(CSSTheme.purple.withAlphaComponent(0.30), for: traitCollection)
+
+        let eyeSymbol = isExpanded ? "eye.slash.fill" : "eye.fill"
+        let eyeConfig = UIImage.SymbolConfiguration(pointSize: 10.5, weight: .bold)
+        toggleButton.setImage(UIImage(systemName: eyeSymbol, withConfiguration: eyeConfig), for: .normal)
+        toggleButton.setTitle(isExpanded ? "  Ẩn ▲  " : "  Hiện ▼  ", for: .normal)
+        toggleButton.backgroundColor = isExpanded ? CSSTheme.purple : CSSTheme.blue
+        toggleButton.layer.shadowColor = CSSTheme.cg(isExpanded ? CSSTheme.purple : CSSTheme.blue, for: traitCollection)
+
+        buttonsStack.alpha = isExpanded ? 1.0 : 0.0
+        buttonsStack.isUserInteractionEnabled = isExpanded
 
         for (mode, btn) in optionButtons {
             let isSelected = (mode == selected)
@@ -454,7 +525,12 @@ private final class AppearanceSelectorTableViewCell: UITableViewCell {
     override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
         super.traitCollectionDidChange(previousTraitCollection)
         if previousTraitCollection?.hasDifferentColorAppearance(comparedTo: traitCollection) == true {
-            refreshAppearance(selected: SettingsAppearanceMode.current)
+            refreshAppearance(
+                selected: SettingsAppearanceMode.current,
+                isExpanded: isExpandedState,
+                isFirstRow: cardView.layer.maskedCorners.contains(.layerMinXMinYCorner),
+                isLastRow: bottomSeparator.isHidden
+            )
         }
     }
 }
@@ -1507,6 +1583,7 @@ extension SettingsViewController
 
     fileprivate enum UnifiedSettingsItem: CaseIterable
     {
+        case appearance
         case anisetteServers
         case pairingAndDevices
         case refreshAttempts
@@ -1518,6 +1595,7 @@ extension SettingsViewController
 
         static var activeItems: [UnifiedSettingsItem] {
             return [
+                .appearance,
                 .anisetteServers,
                 .pairingAndDevices,
                 .refreshAttempts,
@@ -1531,6 +1609,8 @@ extension SettingsViewController
 
         var iconSpec: (symbol: String, color: UIColor, showChevron: Bool) {
             switch self {
+            case .appearance:
+                return ("circle.lefthalf.filled", CSSTheme.indigo, false)
             case .anisetteServers:
                 return ("server.rack", CSSTheme.blue, true)
             case .pairingAndDevices:
@@ -1552,6 +1632,8 @@ extension SettingsViewController
 
         var originalIndexPath: IndexPath {
             switch self {
+            case .appearance:
+                return IndexPath(row: 0, section: Section.display.rawValue)
             case .anisetteServers:
                 return IndexPath(row: AdvancedSettingsRow.anisetteServers.rawValue, section: Section.advancedSettings.rawValue)
             case .pairingAndDevices:
@@ -1580,6 +1662,7 @@ final class SettingsViewController: UITableViewController
     private var accountVerificationTask: Task<Void, Never>?
 
     private var isAccountDetailsExpanded: Bool = false
+    private var isAppearanceExpanded: Bool = false
 
     private var prototypeHeaderFooterView: SettingsHeaderFooterView!
     private var heroGradientLayer: CAGradientLayer?
@@ -2295,7 +2378,12 @@ private extension SettingsViewController {
     private func styleInnerCardOfCell(_ cell: UITableViewCell, at indexPath: IndexPath, totalRows: Int) {
         if let appearanceCell = cell as? AppearanceSelectorTableViewCell {
             appearanceCell.overrideUserInterfaceStyle = SettingsAppearanceMode.current.interfaceStyle
-            appearanceCell.refreshAppearance(selected: SettingsAppearanceMode.current)
+            appearanceCell.refreshAppearance(
+                selected: SettingsAppearanceMode.current,
+                isExpanded: self.isAppearanceExpanded,
+                isFirstRow: indexPath.row == 0,
+                isLastRow: indexPath.row == totalRows - 1
+            )
             return
         }
 
@@ -2522,6 +2610,31 @@ private extension SettingsViewController {
                 }
             }
             self.enforceUniformCardBackgroundOnAccountRows()
+        } completion: { [weak self] _ in
+            self?.restoreVisibleCellsCardBackground()
+        }
+    }
+
+    private func toggleAppearanceVisibility() {
+        self.isAppearanceExpanded.toggle()
+
+        guard let row = UnifiedSettingsItem.activeItems.firstIndex(of: .appearance) else { return }
+        let idx = IndexPath(row: row, section: Section.advancedSettings.rawValue)
+        let totalRows = self.tableView(self.tableView, numberOfRowsInSection: Section.advancedSettings.rawValue)
+
+        UIView.animate(withDuration: 0.3, delay: 0, usingSpringWithDamping: 0.85, initialSpringVelocity: 0.5, options: .curveEaseInOut) {
+            self.tableView.beginUpdates()
+            self.tableView.endUpdates()
+
+            if let appearanceCell = self.tableView.cellForRow(at: idx) as? AppearanceSelectorTableViewCell {
+                appearanceCell.refreshAppearance(
+                    selected: SettingsAppearanceMode.current,
+                    isExpanded: self.isAppearanceExpanded,
+                    isFirstRow: idx.row == 0,
+                    isLastRow: idx.row == totalRows - 1
+                )
+                appearanceCell.layoutIfNeeded()
+            }
         } completion: { [weak self] _ in
             self?.restoreVisibleCellsCardBackground()
         }
@@ -2800,32 +2913,6 @@ private extension SettingsViewController
                 toggleBtn.heightAnchor.constraint(equalToConstant: 24)
             ])
 
-        case .display:
-            if isHeader {
-                setSectionHeaderTitle(settingsHeaderFooterView.primaryLabel, iconName: "paintbrush.pointed.fill", title: "GIAO DIỆN HIỂN THỊ")
-
-                let modePill = UILabel()
-                modePill.tag = modeBadgeTag
-                modePill.translatesAutoresizingMaskIntoConstraints = false
-                modePill.text = "  \(SettingsAppearanceMode.current.badgeText)  "
-                modePill.font = UIFont.systemFont(ofSize: 11, weight: .bold)
-                modePill.textColor = CSSTheme.purple
-                modePill.backgroundColor = CSSTheme.purple.withAlphaComponent(0.14)
-                modePill.layer.cornerRadius = 10
-                modePill.layer.borderWidth = 1.0
-                modePill.layer.borderColor = CSSTheme.cg(CSSTheme.purple.withAlphaComponent(0.30), for: traitCollection)
-                modePill.clipsToBounds = true
-                settingsHeaderFooterView.contentView.addSubview(modePill)
-
-                NSLayoutConstraint.activate([
-                    modePill.trailingAnchor.constraint(equalTo: settingsHeaderFooterView.contentView.trailingAnchor, constant: -20),
-                    modePill.centerYAnchor.constraint(equalTo: settingsHeaderFooterView.primaryLabel.centerYAnchor),
-                    modePill.heightAnchor.constraint(equalToConstant: 21)
-                ])
-            } else {
-                settingsHeaderFooterView.secondaryLabel.text = ""
-            }
-
         case .advancedSettings:
             if isHeader {
                 setSectionHeaderTitle(settingsHeaderFooterView.primaryLabel, iconName: "slider.horizontal.below.square.filled.and.square", title: "TRUNG TÂM CÀI ĐẶT & HỆ THỐNG")
@@ -2833,7 +2920,7 @@ private extension SettingsViewController
                 settingsHeaderFooterView.secondaryLabel.text = ""
             }
 
-        case .patreon, .appRefresh, .instructions, .techyThings, .credits, .betaTesting, .diagnostics:
+        case .display, .patreon, .appRefresh, .instructions, .techyThings, .credits, .betaTesting, .diagnostics:
             break
         }
     }
@@ -2847,7 +2934,7 @@ private extension SettingsViewController
         self.prepare(settingsHeaderFooterView, for: section, isHeader: isHeader)
 
         let size = settingsHeaderFooterView.contentView.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize)
-        if (section == .account || section == .display) && isHeader {
+        if section == .account && isHeader {
             return max(34, size.height)
         }
         return size.height + (isHeader ? 4 : 0)
@@ -2856,9 +2943,9 @@ private extension SettingsViewController
     private func isSectionHidden(_ section: Section) -> Bool
     {
         switch section {
-        case .signIn, .account, .display, .advancedSettings:
+        case .signIn, .account, .advancedSettings:
             return false
-        case .patreon, .appRefresh, .instructions, .techyThings, .credits, .betaTesting, .diagnostics:
+        case .display, .patreon, .appRefresh, .instructions, .techyThings, .credits, .betaTesting, .diagnostics:
             return true
         }
     }
@@ -3160,10 +3247,6 @@ extension SettingsViewController
             return 0.0
         }
 
-        if section == .display {
-            return 107.0
-        }
-
         if section == .account {
             if indexPath.row < 3 && !self.isAccountDetailsExpanded {
                 return 0.0
@@ -3179,6 +3262,9 @@ extension SettingsViewController
         if section == .advancedSettings {
             let activeItems = UnifiedSettingsItem.activeItems
             guard activeItems.indices.contains(indexPath.row) else { return 0.0 }
+            if activeItems[indexPath.row] == .appearance {
+                return self.isAppearanceExpanded ? 104.0 : 50.0
+            }
             let baseHeight = super.tableView(tableView, heightForRowAt: activeItems[indexPath.row].originalIndexPath)
             return max(baseHeight, 50.0)
         }
@@ -3189,16 +3275,18 @@ extension SettingsViewController
     override func tableView(_ tableView: UITableView, willDisplay cell: UITableViewCell, forRowAt indexPath: IndexPath)
     {
         let section = Section.allCases[indexPath.section]
+        let totalRows = self.tableView(tableView, numberOfRowsInSection: indexPath.section)
 
-        if section == .display {
-            if let appearanceCell = cell as? AppearanceSelectorTableViewCell {
-                appearanceCell.overrideUserInterfaceStyle = SettingsAppearanceMode.current.interfaceStyle
-                appearanceCell.refreshAppearance(selected: SettingsAppearanceMode.current)
-            }
+        if let appearanceCell = cell as? AppearanceSelectorTableViewCell {
+            appearanceCell.overrideUserInterfaceStyle = SettingsAppearanceMode.current.interfaceStyle
+            appearanceCell.refreshAppearance(
+                selected: SettingsAppearanceMode.current,
+                isExpanded: self.isAppearanceExpanded,
+                isFirstRow: indexPath.row == 0,
+                isLastRow: indexPath.row == totalRows - 1
+            )
             return
         }
-
-        let totalRows = self.tableView(tableView, numberOfRowsInSection: indexPath.section)
 
         if section == .account {
             if indexPath.row < 3 {
@@ -3245,6 +3333,9 @@ extension SettingsViewController
         if section == .advancedSettings {
             let activeItems = UnifiedSettingsItem.activeItems
             guard activeItems.indices.contains(indexPath.row) else { return 0 }
+            if activeItems[indexPath.row] == .appearance {
+                return 0
+            }
             return super.tableView(tableView, indentationLevelForRowAt: activeItems[indexPath.row].originalIndexPath)
         }
         return super.tableView(tableView, indentationLevelForRowAt: indexPath)
@@ -3258,7 +3349,6 @@ extension SettingsViewController
         case _ where isSectionHidden(section): return 0
         case .signIn: return (self.activeTeam == nil) ? 1 : 0
         case .account: return (self.activeTeam == nil) ? 0 : (self.accountStatus == .completed ? 3 : 4)
-        case .display: return 1
         case .advancedSettings: return UnifiedSettingsItem.activeItems.count
         default: return 0
         }
@@ -3268,23 +3358,34 @@ extension SettingsViewController
     {
         let section = Section.allCases[indexPath.section]
 
-        if section == .display {
-            let cell = tableView.dequeueReusableCell(withIdentifier: AppearanceSelectorTableViewCell.reuseIdentifier) as? AppearanceSelectorTableViewCell
-                ?? AppearanceSelectorTableViewCell(style: .default, reuseIdentifier: AppearanceSelectorTableViewCell.reuseIdentifier)
-            cell.overrideUserInterfaceStyle = SettingsAppearanceMode.current.interfaceStyle
-            cell.refreshAppearance(selected: SettingsAppearanceMode.current)
-            cell.onSelectMode = { [weak self] mode in
-                self?.applyAppearanceModeSelection(mode)
-            }
-            return cell
-        }
-
         if section == .account && indexPath.row == 3 {
             let cell = tableView.dequeueReusableCell(withIdentifier: AccountVerificationRow.reuseIdentifier) as? AccountVerificationRow
                 ?? AccountVerificationRow()
             cell.configure(with: self.accountStatus)
             cell.style = .single
             return cell
+        }
+
+        if section == .advancedSettings {
+            let activeItems = UnifiedSettingsItem.activeItems
+            if activeItems[indexPath.row] == .appearance {
+                let cell = tableView.dequeueReusableCell(withIdentifier: AppearanceSelectorTableViewCell.reuseIdentifier) as? AppearanceSelectorTableViewCell
+                    ?? AppearanceSelectorTableViewCell(style: .default, reuseIdentifier: AppearanceSelectorTableViewCell.reuseIdentifier)
+                cell.overrideUserInterfaceStyle = SettingsAppearanceMode.current.interfaceStyle
+                cell.refreshAppearance(
+                    selected: SettingsAppearanceMode.current,
+                    isExpanded: self.isAppearanceExpanded,
+                    isFirstRow: indexPath.row == 0,
+                    isLastRow: indexPath.row == activeItems.count - 1
+                )
+                cell.onSelectMode = { [weak self] mode in
+                    self?.applyAppearanceModeSelection(mode)
+                }
+                cell.onToggleExpanded = { [weak self] in
+                    self?.toggleAppearanceVisibility()
+                }
+                return cell
+            }
         }
 
         let effectiveIndexPath: IndexPath
@@ -3434,6 +3535,17 @@ extension SettingsViewController
             return
         }
 
+        if section == .advancedSettings {
+            let activeItems = UnifiedSettingsItem.activeItems
+            if activeItems.indices.contains(indexPath.row), activeItems[indexPath.row] == .appearance {
+                #if !os(tvOS)
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                #endif
+                self.toggleAppearanceVisibility()
+                return
+            }
+        }
+
         self.restoreVisibleCellsCardBackground()
 
         if let cell = tableView.cellForRow(at: indexPath) {
@@ -3469,6 +3581,9 @@ extension SettingsViewController
             let item = activeItems[indexPath.row]
 
             switch item {
+            case .appearance:
+                self.toggleAppearanceVisibility()
+
             case .anisetteServers:
                 self.presentAnisetteSheet()
 

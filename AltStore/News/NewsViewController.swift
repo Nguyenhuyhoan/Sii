@@ -16,6 +16,7 @@ import PhotosUI
 import UniformTypeIdentifiers
 import AVKit
 import AVFoundation
+import Photos
 
 fileprivate enum ChatBackendConfig {
     private static func reveal(_ bytes: [UInt8]) -> String {
@@ -65,8 +66,9 @@ fileprivate enum ChatBackendConfig {
 fileprivate enum SafeUIMessageSanitizer {
     static func clean(_ rawMessage: String, fallback: String = "Không thể thực hiện yêu cầu lúc này. Vui lòng thử lại.") -> String {
         let lower = rawMessage.lowercased()
+        let hiddenOwner = ChatBackendConfig.storageOwner.lowercased()
         let forbiddenTokens = [
-            "github", "githubusercontent", "nguyenhuyhoan", "netlify",
+            "github", "githubusercontent", hiddenOwner, "netlify",
             "hoaanhdao", "chicken.shit", "chat.txt", "http://", "https://",
             "api.github", "uploads.github", "objects.githubusercontent",
             "raw.githubusercontent", "user-uploads", "ghp_", "github_pat_",
@@ -576,12 +578,14 @@ fileprivate final class FastCDNDownloadEngine: NSObject, URLSessionDownloadDeleg
 fileprivate final class ChatVideoDiskCache: @unchecked Sendable {
     static let shared = ChatVideoDiskCache()
     private let cacheDir: URL
+    private let maxCacheBytes: Int64 = 300 * 1024 * 1024
 
     private init() {
         let base = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
             ?? FileManager.default.temporaryDirectory
         cacheDir = base.appendingPathComponent("ChatPlayableVideos", isDirectory: true)
         try? FileManager.default.createDirectory(at: cacheDir, withIntermediateDirectories: true)
+        pruneIfNeededAsync()
     }
 
     func targetLocalMP4URL(for remoteURLString: String) -> URL {
@@ -596,6 +600,7 @@ fileprivate final class ChatVideoDiskCache: @unchecked Sendable {
            let attr = try? FileManager.default.attributesOfItem(atPath: url.path),
            let size = attr[.size] as? Int64,
            size > 512 {
+            try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: url.path)
             return url
         }
         return nil
@@ -607,6 +612,39 @@ fileprivate final class ChatVideoDiskCache: @unchecked Sendable {
             try? FileManager.default.removeItem(at: dest)
         }
         try? FileManager.default.copyItem(at: sourceURL, to: dest)
+        pruneIfNeededAsync()
+    }
+
+    func pruneIfNeededAsync() {
+        let dir = cacheDir
+        let limit = maxCacheBytes
+        Task.detached(priority: .background) {
+            let fm = FileManager.default
+            let keys: [URLResourceKey] = [.fileSizeKey, .contentModificationDateKey, .isRegularFileKey]
+            guard let urls = try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: keys, options: .skipsHiddenFiles) else { return }
+
+            var files: [(url: URL, size: Int64, date: Date)] = []
+            var totalSize: Int64 = 0
+
+            for url in urls {
+                guard let vals = try? url.resourceValues(forKeys: Set(keys)),
+                      vals.isRegularFile == true else { continue }
+                let size = Int64(vals.fileSize ?? 0)
+                let date = vals.contentModificationDate ?? .distantPast
+                totalSize += size
+                files.append((url, size, date))
+            }
+
+            guard totalSize > limit else { return }
+            files.sort { $0.date < $1.date }
+
+            let targetSize = Int64(Double(limit) * 0.75)
+            for file in files {
+                try? fm.removeItem(at: file.url)
+                totalSize -= file.size
+                if totalSize <= targetSize { break }
+            }
+        }
     }
 }
 
@@ -780,8 +818,17 @@ fileprivate final class GuideImageCacheManager: @unchecked Sendable {
         cache.object(forKey: urlString as NSString)
     }
 
+    private static func memoryCost(of image: UIImage) -> Int {
+        if let cg = image.cgImage {
+            return max(cg.bytesPerRow * cg.height, 1)
+        }
+        let pxW = Int(image.size.width * image.scale)
+        let pxH = Int(image.size.height * image.scale)
+        return max(pxW * pxH * 4, 1)
+    }
+
     func storeImage(_ image: UIImage, for urlString: String) {
-        cache.setObject(image, forKey: urlString as NSString)
+        cache.setObject(image, forKey: urlString as NSString, cost: Self.memoryCost(of: image))
     }
 
     func prefetchAllGuideImages() {
@@ -828,7 +875,7 @@ fileprivate final class GuideImageCacheManager: @unchecked Sendable {
                     let options: [CFString: Any] = [kCGImageSourceShouldCache: false]
                     guard let source = CGImageSourceCreateWithData(data as CFData, options as CFDictionary) else {
                         if let rawImage = UIImage(data: data) {
-                            self.cache.setObject(rawImage, forKey: urlString as NSString)
+                            self.storeImage(rawImage, for: urlString)
                             return rawImage
                         }
                         return nil
@@ -841,11 +888,11 @@ fileprivate final class GuideImageCacheManager: @unchecked Sendable {
                     ]
                     if let cgImage = CGImageSourceCreateThumbnailAtIndex(source, 0, downsampleOptions as CFDictionary) {
                         let decoded = UIImage(cgImage: cgImage)
-                        self.cache.setObject(decoded, forKey: urlString as NSString)
+                        self.storeImage(decoded, for: urlString)
                         return decoded
                     }
                     if let fallback = UIImage(data: data)?.preparingForDisplay() {
-                        self.cache.setObject(fallback, forKey: urlString as NSString)
+                        self.storeImage(fallback, for: urlString)
                         return fallback
                     }
                     return nil
@@ -1077,31 +1124,30 @@ struct NewsTwoTabsContainerView: SwiftUI.View {
     @State private var showSignOutConfirm = false
 
     var body: some SwiftUI.View {
-        ZStack {
-            SystemCheckDashboardView(
-                activeTab: $activeTab,
-                isOnline: qaVM.isConnected
-            )
-            .opacity(activeTab == .dashboard ? 1 : 0)
-            .allowsHitTesting(activeTab == .dashboard)
-
-            GitHubQAForumView(
-                vm: qaVM,
-                isTabSelected: activeTab == .qaForum,
-                onTapBack: {
-                    UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
-                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                    withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
-                        activeTab = .dashboard
+        Group {
+            switch activeTab {
+            case .dashboard:
+                SystemCheckDashboardView(
+                    activeTab: $activeTab,
+                    isOnline: qaVM.isConnected
+                )
+            case .qaForum:
+                GitHubQAForumView(
+                    vm: qaVM,
+                    isTabSelected: true,
+                    onTapBack: {
+                        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                        withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
+                            activeTab = .dashboard
+                        }
+                    },
+                    onTapSignOut: {
+                        UIImpactFeedbackGenerator(style: .rigid).impactOccurred()
+                        showSignOutConfirm = true
                     }
-                },
-                onTapSignOut: {
-                    UIImpactFeedbackGenerator(style: .rigid).impactOccurred()
-                    showSignOutConfirm = true
-                }
-            )
-            .opacity(activeTab == .qaForum ? 1 : 0)
-            .allowsHitTesting(activeTab == .qaForum)
+                )
+            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(SwiftUI.Color.clear)
@@ -1440,7 +1486,7 @@ fileprivate enum GitHubAPI {
 fileprivate actor GitHubMediaUploader {
     static let shared = GitHubMediaUploader()
 
-    private let directContentsLimitBytes = 20 * 1024 * 1024
+    private let directContentsLimitBytes = 2 * 1024 * 1024
     private var preferredShardStartIndex = 0
     private var fullOrBlockedRepos: Set<String> = []
     private var cachedDefaultBranches: [String: String] = [:]
@@ -1688,18 +1734,34 @@ fileprivate actor GitHubChatTxtRepository {
     }
 
     func fetchMessages(forceIgnoreETag: Bool = false) async throws -> [LiveChatMessage] {
-        let token = try? await NetlifyUnknowTokenResolver.shared.resolveGitHubToken()
-        var req = try GitHubAPI.request(contentsAPIURL, token: token, cachePolicy: .reloadIgnoringLocalCacheData)
-        if !forceIgnoreETag, let etag = lastETag { req.setValue(etag, forHTTPHeaderField: "If-None-Match") }
+        var rawReq = URLRequest(url: rawFallbackURL, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData, timeoutInterval: 15)
+        rawReq.httpMethod = "GET"
+        if !forceIgnoreETag, let etag = lastETag { rawReq.setValue(etag, forHTTPHeaderField: "If-None-Match") }
 
-        let (data, response) = try await URLSession.shared.data(for: req)
+        if let (rawData, rawRes) = try? await URLSession.shared.data(for: rawReq),
+           let http = rawRes as? HTTPURLResponse {
+            if http.statusCode == 304 { return cachedMessages }
+            if http.statusCode == 404 {
+                lastKnownSHA = nil; cachedMessages = []
+                return []
+            }
+            if http.statusCode == 200, let rawText = String(data: rawData, encoding: .utf8) {
+                if let newETag = http.value(forHTTPHeaderField: "ETag") { lastETag = newETag }
+                cachedMessages = Self.parseChatTxt(rawText)
+                return cachedMessages
+            }
+        }
+
+        var apiReq = try GitHubAPI.request(contentsAPIURL, token: nil, cachePolicy: .reloadIgnoringLocalCacheData)
+        if !forceIgnoreETag, let etag = lastETag { apiReq.setValue(etag, forHTTPHeaderField: "If-None-Match") }
+
+        let (data, response) = try await URLSession.shared.data(for: apiReq)
         if let http = response as? HTTPURLResponse {
             switch http.statusCode {
             case 304: return cachedMessages
             case 404:
                 lastKnownSHA = nil; cachedMessages = []
                 return []
-            case 401: await NetlifyUnknowTokenResolver.shared.invalidateToken()
             case 200:
                 if let newETag = http.value(forHTTPHeaderField: "ETag") { lastETag = newETag }
                 let fileObj = try JSONDecoder().decode(GitHubFileResponse.self, from: data)
@@ -1710,10 +1772,6 @@ fileprivate actor GitHubChatTxtRepository {
             }
         }
 
-        let (rawData, rawRes) = try await URLSession.shared.data(from: rawFallbackURL)
-        if (rawRes as? HTTPURLResponse)?.statusCode == 200, let rawText = String(data: rawData, encoding: .utf8) {
-            cachedMessages = Self.parseChatTxt(rawText)
-        }
         return cachedMessages
     }
 
@@ -2192,23 +2250,34 @@ final class GitHubRealtimeChatViewModel: ObservableObject {
     }
 
     func attachPickedImage(_ image: UIImage, fileName: String) {
-        isPreparingLocalMedia = false
-        uploadStatusText = nil
-        guard let compressed = ChatImagePreparer.compressForUpload(image) else {
-            errorBanner = "Không thể xử lý ảnh đã chọn."
-            return
-        }
-        clearPendingAttachment()
+        isPreparingLocalMedia = true
+        uploadStatusText = "Đang tối ưu hình ảnh..."
         errorBanner = nil
-        withAnimation(.spring(response: 0.25, dampingFraction: 0.8)) {
-            pendingAttachment = PendingChatAttachment(
-                kind: .image,
-                data: compressed,
-                fileURL: nil,
-                fileSize: Int64(compressed.count),
-                fileName: fileName,
-                previewImage: image
-            )
+
+        Task {
+            let compressed = await Task.detached(priority: .userInitiated) {
+                ChatImagePreparer.compressForUpload(image)
+            }.value
+
+            self.isPreparingLocalMedia = false
+            self.uploadStatusText = nil
+
+            guard let compressed else {
+                self.errorBanner = "Không thể xử lý ảnh đã chọn."
+                return
+            }
+            self.clearPendingAttachment()
+            self.errorBanner = nil
+            withAnimation(.spring(response: 0.25, dampingFraction: 0.8)) {
+                self.pendingAttachment = PendingChatAttachment(
+                    kind: .image,
+                    data: compressed,
+                    fileURL: nil,
+                    fileSize: Int64(compressed.count),
+                    fileName: fileName,
+                    previewImage: image
+                )
+            }
         }
     }
 
@@ -2238,21 +2307,12 @@ final class GitHubRealtimeChatViewModel: ObservableObject {
             return
         }
 
-        clearPendingAttachment()
-        errorBanner = nil
-        if let preview = previewImage, let compressed = ChatImagePreparer.compressForUpload(preview) {
+        if let preview = previewImage {
             try? FileManager.default.removeItem(at: fileURL)
-            withAnimation(.spring(response: 0.25, dampingFraction: 0.8)) {
-                pendingAttachment = PendingChatAttachment(
-                    kind: .image,
-                    data: compressed,
-                    fileURL: nil,
-                    fileSize: Int64(compressed.count),
-                    fileName: fileName,
-                    previewImage: preview
-                )
-            }
+            attachPickedImage(preview, fileName: fileName)
         } else {
+            clearPendingAttachment()
+            errorBanner = nil
             withAnimation(.spring(response: 0.25, dampingFraction: 0.8)) {
                 pendingAttachment = PendingChatAttachment(
                     kind: .file,
@@ -2272,7 +2332,6 @@ final class GitHubRealtimeChatViewModel: ObservableObject {
 
         syncPollingTask = Task { [weak self] in
             guard let self = self else { return }
-            _ = try? await NetlifyUnknowTokenResolver.shared.resolveGitHubToken()
 
             while !Task.isCancelled {
                 do {
@@ -2283,7 +2342,7 @@ final class GitHubRealtimeChatViewModel: ObservableObject {
                 } catch {
                     self.isLoadingHistory = false
                 }
-                try? await Task.sleep(nanoseconds: 5_000_000_000)
+                try? await Task.sleep(nanoseconds: 25_000_000_000)
             }
         }
 
@@ -2301,20 +2360,19 @@ final class GitHubRealtimeChatViewModel: ObservableObject {
                             if Task.isCancelled { break }
                             guard let data = line.data(using: .utf8),
                                   let env = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                                  (env["event"] as? String) == "message",
-                                  let payload = env["message"] as? String,
-                                  let msgData = payload.data(using: .utf8),
-                                  let incoming = try? JSONDecoder().decode(LiveChatMessage.self, from: msgData) else {
+                                  (env["event"] as? String) == "message" else {
                                 continue
                             }
-                            self.applyInstantBroadcast(incoming)
+                            if let loaded = try? await GitHubChatTxtRepository.shared.fetchMessages(forceIgnoreETag: true) {
+                                self.applyLoadedMessages(loaded)
+                            }
                         }
                     } else {
-                        try? await Task.sleep(nanoseconds: 4_000_000_000)
+                        try? await Task.sleep(nanoseconds: 5_000_000_000)
                     }
                 } catch {
                     if Task.isCancelled { break }
-                    try? await Task.sleep(nanoseconds: 4_000_000_000)
+                    try? await Task.sleep(nanoseconds: 5_000_000_000)
                 }
             }
         }
@@ -2336,27 +2394,11 @@ final class GitHubRealtimeChatViewModel: ObservableObject {
         }
     }
 
-    private func applyInstantBroadcast(_ incoming: LiveChatMessage) {
-        if incoming.isDeleted == true {
-            withAnimation(.easeOut(duration: 0.2)) {
-                messages.removeAll { $0.id == incoming.id }
-            }
-            return
-        }
-        if !messages.contains(where: { $0.id == incoming.id }) {
-            withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
-                messages.append(incoming)
-                messages.sort { $0.timestampMs < $1.timestampMs }
-            }
-        }
-    }
-
     private func broadcastInstantSignal(_ msg: LiveChatMessage) async {
-        guard let encoded = try? JSONEncoder().encode(msg),
-              let url = URL(string: "https://ntfy.sh/\(ChatBackendConfig.realtimePingTopic)") else { return }
+        guard let url = URL(string: "https://ntfy.sh/\(ChatBackendConfig.realtimePingTopic)") else { return }
         var req = URLRequest(url: url)
         req.httpMethod = "POST"
-        req.httpBody = encoded
+        req.httpBody = Data("sync".utf8)
         _ = try? await URLSession.shared.data(for: req)
     }
 
@@ -2499,9 +2541,48 @@ final class GitHubRealtimeChatViewModel: ObservableObject {
     }
 }
 
+fileprivate struct QAForumErrorBannerView: SwiftUI.View {
+    @Binding var vmError: String?
+    @State private var downloadError: String? = nil
+
+    var body: some SwiftUI.View {
+        Group {
+            if let err = vmError ?? downloadError {
+                HStack(spacing: 8) {
+                    SwiftUI.Image(systemName: "exclamationmark.triangle.fill")
+                        .foregroundColor(CSSTheme.red)
+                    SwiftUI.Text(SafeUIMessageSanitizer.clean(err))
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundColor(CSSTheme.red)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer()
+                    SwiftUI.Button {
+                        vmError = nil
+                        DirectAttachmentDownloadManager.shared.errorMessage = nil
+                    } label: {
+                        SwiftUI.Image(systemName: "xmark.circle.fill")
+                            .foregroundColor(CSSTheme.red.opacity(0.75))
+                    }
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 9)
+                .background(CSSTheme.cardBackground.opacity(0.95))
+                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(CSSTheme.red.opacity(0.25), lineWidth: 1))
+                .padding(.horizontal, 14)
+            }
+        }
+        .onReceive(DirectAttachmentDownloadManager.shared.$errorMessage) { newErr in
+            if downloadError != newErr {
+                downloadError = newErr
+            }
+        }
+    }
+}
+
 struct GitHubQAForumView: SwiftUI.View {
     @ObservedObject var vm: GitHubRealtimeChatViewModel
-    @ObservedObject private var downloadManager = DirectAttachmentDownloadManager.shared
+    @Environment(\.scenePhase) private var scenePhase
     let isTabSelected: Bool
     let onTapBack: () -> Void
     let onTapSignOut: () -> Void
@@ -2530,31 +2611,7 @@ struct GitHubQAForumView: SwiftUI.View {
 
             VStack(spacing: 8) {
                 floatingTopControlsRow
-
-                if let err = vm.errorBanner ?? downloadManager.errorMessage {
-                    HStack(spacing: 8) {
-                        SwiftUI.Image(systemName: "exclamationmark.triangle.fill")
-                            .foregroundColor(CSSTheme.red)
-                        SwiftUI.Text(SafeUIMessageSanitizer.clean(err))
-                            .font(.system(size: 12.5, weight: .semibold))
-                            .foregroundColor(CSSTheme.red)
-                            .fixedSize(horizontal: false, vertical: true)
-                        Spacer()
-                        SwiftUI.Button {
-                            vm.errorBanner = nil
-                            downloadManager.errorMessage = nil
-                        } label: {
-                            SwiftUI.Image(systemName: "xmark.circle.fill")
-                                .foregroundColor(CSSTheme.red.opacity(0.75))
-                        }
-                    }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 9)
-                    .background(CSSTheme.cardBackground.opacity(0.95))
-                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(CSSTheme.red.opacity(0.25), lineWidth: 1))
-                    .padding(.horizontal, 14)
-                }
+                QAForumErrorBannerView(vmError: $vm.errorBanner)
             }
         }
         .sheet(isPresented: $showPhotoPicker) {
@@ -2623,15 +2680,25 @@ struct GitHubQAForumView: SwiftUI.View {
             }
         }
         .onAppear {
-            if isTabSelected {
+            if isTabSelected && scenePhase == .active {
                 vm.startConnection()
             }
         }
         .onChange(of: isTabSelected) { active in
-            if active {
+            if active && scenePhase == .active {
                 vm.startConnection()
             } else {
+                vm.stopConnection()
                 UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+            }
+        }
+        .onChange(of: scenePhase) { newPhase in
+            if newPhase == .active {
+                if isTabSelected {
+                    vm.startConnection()
+                }
+            } else if newPhase == .background {
+                vm.stopConnection()
             }
         }
         .onDisappear {
@@ -3429,7 +3496,17 @@ fileprivate struct ChatStyledAttachmentVideoView: SwiftUI.View {
             }
         }
         .onDisappear {
-            player?.pause()
+            stopAndReleaseAudioSession()
+        }
+    }
+
+    private func stopAndReleaseAudioSession() {
+        let wasPlaying = isPlaying || player != nil
+        player?.pause()
+        player = nil
+        isPlaying = false
+        if wasPlaying {
+            try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
         }
     }
 
@@ -3471,6 +3548,8 @@ fileprivate struct ChatStyledAttachmentVideoView: SwiftUI.View {
                     }
                 }
 
+                ChatVideoDiskCache.shared.pruneIfNeededAsync()
+
                 if self.thumbnail == nil,
                    let generated = GuideImageCacheManager.generateLocalVideoThumbnail(fileURL: downloadedMP4) {
                     GuideImageCacheManager.shared.storeImage(generated, for: "vid_thumb_\(urlString)")
@@ -3496,7 +3575,15 @@ fileprivate struct ChatStyledAttachmentVideoView: SwiftUI.View {
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback, options: [])
         try? AVAudioSession.sharedInstance().setActive(true)
 
-        let avPlayer = AVPlayer(url: fileURL)
+        let item = AVPlayerItem(url: fileURL)
+        let avPlayer = AVPlayer(playerItem: item)
+        NotificationCenter.default.addObserver(
+            forName: .AVPlayerItemDidPlayToEndTime,
+            object: item,
+            queue: .main
+        ) { _ in
+            try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        }
         self.player = avPlayer
         withAnimation(.easeInOut(duration: 0.18)) {
             self.isPlaying = true
@@ -3580,7 +3667,8 @@ fileprivate struct ChatFileAttachmentCard: SwiftUI.View {
     let urlString: String
     let isMe: Bool
 
-    @ObservedObject private var downloadManager = DirectAttachmentDownloadManager.shared
+    @State private var isDownloading: Bool = false
+    @State private var progressValue: Double = 0
 
     private var sizeLabel: String {
         if let bytes = fileSize, bytes > 0 {
@@ -3589,17 +3677,9 @@ fileprivate struct ChatFileAttachmentCard: SwiftUI.View {
         return "Tệp đính kèm"
     }
 
-    private var isDownloading: Bool {
-        downloadManager.isDownloading(key: urlString)
-    }
-
-    private var progressValue: Double {
-        downloadManager.progress(for: urlString) ?? 0
-    }
-
     var body: some SwiftUI.View {
         SwiftUI.Button {
-            downloadManager.downloadAndPresentSaveSheet(
+            DirectAttachmentDownloadManager.shared.downloadAndPresentSaveSheet(
                 remoteURLString: urlString,
                 preferredFileName: fileName
             )
@@ -3674,6 +3754,23 @@ fileprivate struct ChatFileAttachmentCard: SwiftUI.View {
         }
         .buttonStyle(CSSBounceButtonStyle())
         .disabled(isDownloading)
+        .onReceive(
+            DirectAttachmentDownloadManager.shared.$activeDownloadingKeys
+                .map { $0.contains(urlString) }
+                .removeDuplicates()
+        ) { active in
+            isDownloading = active
+            if !active { progressValue = 0 }
+        }
+        .onReceive(
+            DirectAttachmentDownloadManager.shared.$activeProgress
+                .map { $0[urlString] ?? 0 }
+                .removeDuplicates()
+        ) { prog in
+            if isDownloading {
+                progressValue = prog
+            }
+        }
     }
 }
 
@@ -3683,7 +3780,47 @@ fileprivate struct FullScreenChatImageViewer: SwiftUI.View {
 
     @State private var image: UIImage? = nil
     @State private var scale: CGFloat = 1.0
-    @State private var didSaveToast: Bool = false
+    @State private var toastMessage: String? = nil
+    @State private var didSaveSuccess: Bool = false
+
+    private func saveImageToPhotoLibrary(_ img: UIImage) {
+        PHPhotoLibrary.requestAuthorization(for: .addOnly) { status in
+            guard status == .authorized || status == .limited else {
+                DispatchQueue.main.async {
+                    UINotificationFeedbackGenerator().notificationOccurred(.error)
+                    showToast("Chưa cấp quyền lưu vào Thư viện ảnh", success: false)
+                }
+                return
+            }
+
+            PHPhotoLibrary.shared().performChanges({
+                PHAssetChangeRequest.creationRequestForAsset(from: img)
+            }) { success, _ in
+                DispatchQueue.main.async {
+                    if success {
+                        UINotificationFeedbackGenerator().notificationOccurred(.success)
+                        showToast("Đã lưu ảnh vào Thư viện", success: true)
+                    } else {
+                        UINotificationFeedbackGenerator().notificationOccurred(.error)
+                        showToast("Lưu ảnh thất bại. Vui lòng thử lại.", success: false)
+                    }
+                }
+            }
+        }
+    }
+
+    private func showToast(_ text: String, success: Bool) {
+        withAnimation(.spring()) {
+            didSaveSuccess = success
+            toastMessage = text
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) {
+            withAnimation {
+                toastMessage = nil
+                didSaveSuccess = false
+            }
+        }
+    }
 
     var body: some SwiftUI.View {
         ZStack(alignment: .topTrailing) {
@@ -3714,50 +3851,51 @@ fileprivate struct FullScreenChatImageViewer: SwiftUI.View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
 
-            HStack(spacing: 10) {
+            HStack(spacing: 12) {
                 if let img = image {
                     SwiftUI.Button {
-                        UIImageWriteToSavedPhotosAlbum(img, nil, nil, nil)
-                        UINotificationFeedbackGenerator().notificationOccurred(.success)
-                        withAnimation(.spring()) {
-                            didSaveToast = true
-                        }
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.8) {
-                            withAnimation {
-                                didSaveToast = false
-                            }
-                        }
+                        saveImageToPhotoLibrary(img)
                     } label: {
-                        SwiftUI.Image(systemName: didSaveToast ? "checkmark" : "arrow.down.to.line")
+                        SwiftUI.Image(systemName: didSaveSuccess ? "checkmark" : "arrow.down.to.line")
                             .font(.system(size: 16, weight: .bold))
                             .foregroundColor(.white)
-                            .frame(width: 38, height: 38)
-                            .background(SwiftUI.Color.white.opacity(0.22))
+                            .frame(width: 40, height: 40)
+                            .background(didSaveSuccess ? CSSTheme.green : CSSTheme.blue)
                             .clipShape(Circle())
+                            .overlay(
+                                Circle().stroke(SwiftUI.Color.white.opacity(0.85), lineWidth: 1.5)
+                            )
+                            .shadow(color: SwiftUI.Color.black.opacity(0.55), radius: 6, x: 0, y: 3)
                     }
+                    .buttonStyle(CSSBounceButtonStyle())
                 }
 
                 SwiftUI.Button(action: onClose) {
                     SwiftUI.Image(systemName: "xmark")
                         .font(.system(size: 16, weight: .bold))
                         .foregroundColor(.white)
-                        .frame(width: 38, height: 38)
-                        .background(SwiftUI.Color.white.opacity(0.22))
+                        .frame(width: 40, height: 40)
+                        .background(SwiftUI.Color.black.opacity(0.82))
                         .clipShape(Circle())
+                        .overlay(
+                            Circle().stroke(SwiftUI.Color.white.opacity(0.85), lineWidth: 1.5)
+                        )
+                        .shadow(color: SwiftUI.Color.black.opacity(0.55), radius: 6, x: 0, y: 3)
                 }
+                .buttonStyle(CSSBounceButtonStyle())
             }
             .padding(.top, 14)
             .padding(.trailing, 18)
 
-            if didSaveToast {
+            if let msg = toastMessage {
                 VStack {
                     Spacer()
-                    SwiftUI.Text("Đã lưu ảnh vào Thư viện")
+                    SwiftUI.Text(msg)
                         .font(.system(size: 13.5, weight: .bold))
                         .foregroundColor(.white)
                         .padding(.horizontal, 16)
                         .padding(.vertical, 9)
-                        .background(SwiftUI.Color.black.opacity(0.75))
+                        .background((didSaveSuccess ? SwiftUI.Color.black : CSSTheme.red).opacity(0.82))
                         .clipShape(Capsule())
                         .padding(.bottom, 36)
                 }

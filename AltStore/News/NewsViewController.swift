@@ -2814,6 +2814,59 @@ struct GitHubQAForumView: SwiftUI.View {
                     .shadow(color: .black.opacity(0.06), radius: 8, x: 0, y: 4)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
+
+                if !vm.messages.isEmpty {
+                    VStack(spacing: 8) {
+                        SwiftUI.Button {
+                            if let firstID = vm.messages.first?.id {
+                                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                                withAnimation(.spring(response: 0.32, dampingFraction: 0.85)) {
+                                    proxy.scrollTo(firstID, anchor: .top)
+                                }
+                            }
+                        } label: {
+                            ZStack {
+                                Circle()
+                                    .fill(CSSTheme.cardBackground.opacity(0.95))
+                                    .frame(width: 35, height: 35)
+                                    .overlay(Circle().stroke(CSSTheme.border, lineWidth: 1.0))
+                                    .shadow(color: .black.opacity(0.14), radius: 5, x: 0, y: 2)
+
+                                SwiftUI.Image(systemName: "arrow.up.to.line")
+                                    .font(.system(size: 14, weight: .bold))
+                                    .foregroundColor(CSSTheme.primary)
+                            }
+                        }
+                        .buttonStyle(CSSBounceButtonStyle())
+                        .accessibilityLabel("Cuộn lên trên cùng")
+
+                        SwiftUI.Button {
+                            if let lastID = vm.messages.last?.id {
+                                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                                withAnimation(.spring(response: 0.32, dampingFraction: 0.85)) {
+                                    proxy.scrollTo(lastID, anchor: .bottom)
+                                }
+                            }
+                        } label: {
+                            ZStack {
+                                Circle()
+                                    .fill(CSSTheme.cardBackground.opacity(0.95))
+                                    .frame(width: 35, height: 35)
+                                    .overlay(Circle().stroke(CSSTheme.border, lineWidth: 1.0))
+                                    .shadow(color: .black.opacity(0.14), radius: 5, x: 0, y: 2)
+
+                                SwiftUI.Image(systemName: "arrow.down.to.line")
+                                    .font(.system(size: 14, weight: .bold))
+                                    .foregroundColor(CSSTheme.primary)
+                            }
+                        }
+                        .buttonStyle(CSSBounceButtonStyle())
+                        .accessibilityLabel("Cuộn xuống dưới cùng")
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+                    .padding(.trailing, 12)
+                    .padding(.bottom, 8)
+                }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(SwiftUI.Color.clear)
@@ -3860,7 +3913,7 @@ fileprivate struct FullScreenChatImageViewer: SwiftUI.View {
                             .font(.system(size: 16, weight: .bold))
                             .foregroundColor(.white)
                             .frame(width: 40, height: 40)
-                            .background(didSaveSuccess ? CSSTheme.green : CSSTheme.blue)
+                            .background(didSaveSuccess ? CSSTheme.green : CSSTheme.primary)
                             .clipShape(Circle())
                             .overlay(
                                 Circle().stroke(SwiftUI.Color.white.opacity(0.85), lineWidth: 1.5)

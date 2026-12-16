@@ -1736,39 +1736,55 @@ fileprivate actor GitHubChatTxtRepository {
     func fetchMessages(forceIgnoreETag: Bool = false) async throws -> [LiveChatMessage] {
         var rawReq = URLRequest(url: rawFallbackURL, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData, timeoutInterval: 15)
         rawReq.httpMethod = "GET"
-        if !forceIgnoreETag, let etag = lastETag { rawReq.setValue(etag, forHTTPHeaderField: "If-None-Match") }
 
         if let (rawData, rawRes) = try? await URLSession.shared.data(for: rawReq),
-           let http = rawRes as? HTTPURLResponse {
-            if http.statusCode == 304 { return cachedMessages }
-            if http.statusCode == 404 {
-                lastKnownSHA = nil; cachedMessages = []
-                return []
-            }
-            if http.statusCode == 200, let rawText = String(data: rawData, encoding: .utf8) {
-                if let newETag = http.value(forHTTPHeaderField: "ETag") { lastETag = newETag }
-                cachedMessages = Self.parseChatTxt(rawText)
+           let http = rawRes as? HTTPURLResponse,
+           http.statusCode == 200,
+           let rawText = String(data: rawData, encoding: .utf8) {
+            let parsed = Self.parseChatTxt(rawText)
+            if !parsed.isEmpty || rawText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                cachedMessages = parsed
                 return cachedMessages
             }
         }
 
-        var apiReq = try GitHubAPI.request(contentsAPIURL, token: nil, cachePolicy: .reloadIgnoringLocalCacheData)
-        if !forceIgnoreETag, let etag = lastETag { apiReq.setValue(etag, forHTTPHeaderField: "If-None-Match") }
+        var token = try? await NetlifyUnknowTokenResolver.shared.resolveGitHubToken()
+        for attempt in 0..<2 {
+            var apiReq = try GitHubAPI.request(contentsAPIURL, token: token, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData)
+            if !forceIgnoreETag, let etag = lastETag {
+                apiReq.setValue(etag, forHTTPHeaderField: "If-None-Match")
+            }
 
-        let (data, response) = try await URLSession.shared.data(for: apiReq)
-        if let http = response as? HTTPURLResponse {
-            switch http.statusCode {
-            case 304: return cachedMessages
-            case 404:
-                lastKnownSHA = nil; cachedMessages = []
-                return []
-            case 200:
+            let (data, response) = try await URLSession.shared.data(for: apiReq)
+            guard let http = response as? HTTPURLResponse else { break }
+
+            if http.statusCode == 304 {
+                return cachedMessages
+            } else if http.statusCode == 200 {
                 if let newETag = http.value(forHTTPHeaderField: "ETag") { lastETag = newETag }
                 let fileObj = try JSONDecoder().decode(GitHubFileResponse.self, from: data)
                 lastKnownSHA = fileObj.sha
-                cachedMessages = Self.parseChatTxt(Self.decodeGitHubBase64(fileObj.content ?? ""))
+                let decodedContent: String
+                if let content = fileObj.content, !content.isEmpty {
+                    decodedContent = Self.decodeGitHubBase64(content)
+                } else {
+                    var rawApiReq = try GitHubAPI.request(contentsAPIURL, token: token, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData)
+                    rawApiReq.setValue("application/vnd.github.raw+json", forHTTPHeaderField: "Accept")
+                    let (rawBytes, _) = try await URLSession.shared.data(for: rawApiReq)
+                    decodedContent = String(data: rawBytes, encoding: .utf8) ?? ""
+                }
+                cachedMessages = Self.parseChatTxt(decodedContent)
                 return cachedMessages
-            default: break
+            } else if (http.statusCode == 401 || http.statusCode == 403 || http.statusCode == 404) && attempt == 0 {
+                await NetlifyUnknowTokenResolver.shared.invalidateToken()
+                token = try? await NetlifyUnknowTokenResolver.shared.resolveGitHubToken(forceRefresh: true)
+                continue
+            } else if http.statusCode == 404 {
+                lastKnownSHA = nil
+                cachedMessages = []
+                return []
+            } else {
+                break
             }
         }
 
@@ -2582,7 +2598,6 @@ fileprivate struct QAForumErrorBannerView: SwiftUI.View {
 
 struct GitHubQAForumView: SwiftUI.View {
     @ObservedObject var vm: GitHubRealtimeChatViewModel
-    @Environment(\.scenePhase) private var scenePhase
     let isTabSelected: Bool
     let onTapBack: () -> Void
     let onTapSignOut: () -> Void
@@ -2680,26 +2695,25 @@ struct GitHubQAForumView: SwiftUI.View {
             }
         }
         .onAppear {
-            if isTabSelected && scenePhase == .active {
+            if isTabSelected && UIApplication.shared.applicationState != .background {
                 vm.startConnection()
             }
         }
         .onChange(of: isTabSelected) { active in
-            if active && scenePhase == .active {
+            if active && UIApplication.shared.applicationState != .background {
                 vm.startConnection()
             } else {
                 vm.stopConnection()
                 UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
             }
         }
-        .onChange(of: scenePhase) { newPhase in
-            if newPhase == .active {
-                if isTabSelected {
-                    vm.startConnection()
-                }
-            } else if newPhase == .background {
-                vm.stopConnection()
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
+            if isTabSelected {
+                vm.startConnection()
             }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didEnterBackgroundNotification)) { _ in
+            vm.stopConnection()
         }
         .onDisappear {
             vm.stopConnection()

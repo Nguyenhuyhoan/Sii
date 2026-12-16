@@ -2777,7 +2777,7 @@ struct GitHubQAForumView: SwiftUI.View {
         ScrollViewReader { proxy in
             ZStack(alignment: .top) {
                 ScrollView(showsIndicators: false) {
-                    LazyVStack(spacing: 12) {
+                    VStack(spacing: 12) {
                         if vm.messages.isEmpty && !vm.isLoadingHistory {
                             emptyQAPlaceholder
                                 .padding(.top, 78)
@@ -2801,6 +2801,7 @@ struct GitHubQAForumView: SwiftUI.View {
                                         fullScreenImageURL = imageURL
                                     }
                                 )
+                                .equatable()
                                 .id(msg.id)
                             }
                         }
@@ -2810,9 +2811,11 @@ struct GitHubQAForumView: SwiftUI.View {
                     .padding(.bottom, 14)
                 }
                 .background(SwiftUI.Color.clear)
-                .onTapGesture {
-                    UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
-                }
+                .simultaneousGesture(
+                    DragGesture(minimumDistance: 10).onChanged { _ in
+                        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+                    }
+                )
 
                 if vm.isLoadingHistory {
                     VStack(spacing: 9) {
@@ -3173,12 +3176,16 @@ struct GitHubQAForumView: SwiftUI.View {
     }
 }
 
-fileprivate struct LiveChatBubbleRow: SwiftUI.View {
+fileprivate struct LiveChatBubbleRow: SwiftUI.View, Equatable {
     let msg: LiveChatMessage
     let isMe: Bool
     let onReply: () -> Void
     let onDelete: () -> Void
     let onTapImage: (String) -> Void
+
+    static func == (lhs: LiveChatBubbleRow, rhs: LiveChatBubbleRow) -> Bool {
+        lhs.msg == rhs.msg && lhs.isMe == rhs.isMe
+    }
 
     private static let formatter: DateFormatter = {
         let f = DateFormatter()
@@ -3333,7 +3340,6 @@ fileprivate struct LiveChatBubbleRow: SwiftUI.View {
                         RoundedRectangle(cornerRadius: 19, style: .continuous)
                             .stroke(isMe ? SwiftUI.Color.clear : CSSTheme.border, lineWidth: 1.1)
                     )
-                    .shadow(color: .black.opacity(isMe ? 0.10 : 0.05), radius: 6, x: 0, y: 3)
                     .contextMenu {
                         messageContextMenu
                     }
@@ -3663,11 +3669,17 @@ fileprivate struct ChatStyledAttachmentImageView: SwiftUI.View {
     let urlString: String
     let onTap: () -> Void
 
-    @State private var uiImage: UIImage? = nil
+    @State private var uiImage: UIImage?
     @State private var didFail: Bool = false
 
     private let cornerRadius: CGFloat = CSSTheme.chatImageCornerRadius
     private let borderWidth: CGFloat = CSSTheme.chatImageLineWidth
+
+    init(urlString: String, onTap: @escaping () -> Void) {
+        self.urlString = urlString
+        self.onTap = onTap
+        _uiImage = State(initialValue: GuideImageCacheManager.shared.cachedImage(for: urlString))
+    }
 
     var body: some SwiftUI.View {
         SwiftUI.Button(action: onTap) {
@@ -3710,15 +3722,15 @@ fileprivate struct ChatStyledAttachmentImageView: SwiftUI.View {
                         lineWidth: borderWidth
                     )
             )
-            .shadow(color: CSSTheme.secondary.opacity(0.18), radius: 8, x: 0, y: 4)
         }
         .buttonStyle(CSSBounceButtonStyle())
         .task(id: urlString) {
+            if uiImage != nil { return }
             if let cached = GuideImageCacheManager.shared.cachedImage(for: urlString) {
                 self.uiImage = cached
                 return
             }
-            if let loaded = await GuideImageCacheManager.shared.loadAndDecodeImage(urlString: urlString, maxDimension: 1200) {
+            if let loaded = await GuideImageCacheManager.shared.loadAndDecodeImage(urlString: urlString, maxDimension: 900) {
                 self.uiImage = loaded
                 self.didFail = false
             } else {
@@ -3845,10 +3857,18 @@ fileprivate struct FullScreenChatImageViewer: SwiftUI.View {
     let urlString: String
     let onClose: () -> Void
 
-    @State private var image: UIImage? = nil
+    @State private var image: UIImage?
     @State private var scale: CGFloat = 1.0
     @State private var toastMessage: String? = nil
     @State private var didSaveSuccess: Bool = false
+
+    private let expandedCornerRadius: CGFloat = 24
+
+    init(urlString: String, onClose: @escaping () -> Void) {
+        self.urlString = urlString
+        self.onClose = onClose
+        _image = State(initialValue: GuideImageCacheManager.shared.cachedImage(for: urlString))
+    }
 
     private func saveImageToPhotoLibrary(_ img: UIImage) {
         PHPhotoLibrary.requestAuthorization(for: .addOnly) { status in
@@ -3897,6 +3917,11 @@ fileprivate struct FullScreenChatImageViewer: SwiftUI.View {
                 SwiftUI.Image(uiImage: img)
                     .resizable()
                     .scaledToFit()
+                    .clipShape(RoundedRectangle(cornerRadius: expandedCornerRadius, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: expandedCornerRadius, style: .continuous)
+                            .strokeBorder(CSSTheme.mediaFrameBorderGradient, lineWidth: 2.2)
+                    )
                     .scaleEffect(scale)
                     .gesture(
                         MagnificationGesture()
@@ -3909,7 +3934,7 @@ fileprivate struct FullScreenChatImageViewer: SwiftUI.View {
                                 }
                             }
                     )
-                    .padding(14)
+                    .padding(16)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 ProgressView()
@@ -3985,7 +4010,19 @@ fileprivate struct CachedAvatarView: SwiftUI.View {
     let fallbackName: String
     var isMod: Bool = false
     let size: CGFloat
-    @State private var avatarImage: UIImage? = nil
+    @State private var avatarImage: UIImage?
+
+    init(urlString: String?, fallbackName: String, isMod: Bool = false, size: CGFloat) {
+        self.urlString = urlString
+        self.fallbackName = fallbackName
+        self.isMod = isMod
+        self.size = size
+        if let url = urlString, !url.isEmpty {
+            _avatarImage = State(initialValue: GuideImageCacheManager.shared.cachedImage(for: url))
+        } else {
+            _avatarImage = State(initialValue: nil)
+        }
+    }
 
     var body: some SwiftUI.View {
         ZStack {
@@ -4010,8 +4047,8 @@ fileprivate struct CachedAvatarView: SwiftUI.View {
                 lineWidth: isMod ? 1.8 : 1.3
             )
         )
-        .shadow(color: .black.opacity(0.08), radius: 3, x: 0, y: 1)
         .task(id: urlString) {
+            if avatarImage != nil { return }
             guard let url = urlString, !url.isEmpty else { return }
             if let cached = GuideImageCacheManager.shared.cachedImage(for: url) {
                 self.avatarImage = cached

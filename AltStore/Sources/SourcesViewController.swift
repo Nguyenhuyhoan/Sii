@@ -1770,8 +1770,6 @@ private final class GuideTopicRowCell: UITableViewCell {
     private let priorityTagLabel = GuidePillTagLabel()
     private let stepsTagLabel = GuidePillTagLabel()
     private let imagesTagLabel = GuidePillTagLabel()
-    private let chevronContainer = UIView()
-    private let chevronImageView = UIImageView()
 
     override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
         super.init(style: style, reuseIdentifier: reuseIdentifier)
@@ -1828,12 +1826,12 @@ private final class GuideTopicRowCell: UITableViewCell {
         badgeContainer.addSubview(badgeNumberLabel)
 
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
-        titleLabel.font = UIFont.systemFont(ofSize: 16.5, weight: .bold)
+        titleLabel.font = UIFont.systemFont(ofSize: 14.6, weight: .semibold)
         titleLabel.textColor = SourcesCSSTheme.pureBlack
         titleLabel.numberOfLines = 2
 
         subtitleLabel.translatesAutoresizingMaskIntoConstraints = false
-        subtitleLabel.font = UIFont.systemFont(ofSize: 13.2, weight: .medium)
+        subtitleLabel.font = UIFont.systemFont(ofSize: 12.6, weight: .medium)
         subtitleLabel.textColor = SourcesCSSTheme.subText
         subtitleLabel.numberOfLines = 1
 
@@ -1862,23 +1860,10 @@ private final class GuideTopicRowCell: UITableViewCell {
         metaStackView.addArrangedSubview(stepsTagLabel)
         metaStackView.addArrangedSubview(imagesTagLabel)
 
-        chevronContainer.translatesAutoresizingMaskIntoConstraints = false
-        chevronContainer.backgroundColor = SourcesCSSTheme.light
-        chevronContainer.layer.cornerRadius = 15
-        chevronContainer.layer.borderWidth = 1.0
-        chevronContainer.layer.borderColor = SourcesCSSTheme.innerBorder.resolvedColor(with: traitCollection).cgColor
-
-        chevronImageView.translatesAutoresizingMaskIntoConstraints = false
-        let chevConfig = UIImage.SymbolConfiguration(pointSize: 12.5, weight: .bold)
-        chevronImageView.image = UIImage(systemName: "chevron.right", withConfiguration: chevConfig)
-        chevronImageView.tintColor = SourcesCSSTheme.blue
-        chevronContainer.addSubview(chevronImageView)
-
         cardView.addSubview(badgeContainer)
         cardView.addSubview(titleLabel)
         cardView.addSubview(subtitleLabel)
         cardView.addSubview(metaStackView)
-        cardView.addSubview(chevronContainer)
         contentView.addSubview(cardView)
 
         NSLayoutConstraint.activate([
@@ -1901,16 +1886,8 @@ private final class GuideTopicRowCell: UITableViewCell {
             badgeNumberLabel.leadingAnchor.constraint(equalTo: badgeContainer.leadingAnchor, constant: 2),
             badgeNumberLabel.trailingAnchor.constraint(equalTo: badgeContainer.trailingAnchor, constant: -2),
 
-            chevronContainer.trailingAnchor.constraint(equalTo: cardView.trailingAnchor, constant: -14),
-            chevronContainer.centerYAnchor.constraint(equalTo: cardView.centerYAnchor),
-            chevronContainer.widthAnchor.constraint(equalToConstant: 30),
-            chevronContainer.heightAnchor.constraint(equalToConstant: 30),
-
-            chevronImageView.centerXAnchor.constraint(equalTo: chevronContainer.centerXAnchor),
-            chevronImageView.centerYAnchor.constraint(equalTo: chevronContainer.centerYAnchor),
-
             titleLabel.leadingAnchor.constraint(equalTo: badgeContainer.trailingAnchor, constant: 13),
-            titleLabel.trailingAnchor.constraint(equalTo: chevronContainer.leadingAnchor, constant: -10),
+            titleLabel.trailingAnchor.constraint(equalTo: cardView.trailingAnchor, constant: -14),
             titleLabel.topAnchor.constraint(equalTo: cardView.topAnchor, constant: 14),
 
             subtitleLabel.leadingAnchor.constraint(equalTo: titleLabel.leadingAnchor),
@@ -1918,7 +1895,7 @@ private final class GuideTopicRowCell: UITableViewCell {
             subtitleLabel.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: 4),
 
             metaStackView.leadingAnchor.constraint(equalTo: titleLabel.leadingAnchor),
-            metaStackView.trailingAnchor.constraint(lessThanOrEqualTo: chevronContainer.leadingAnchor, constant: -10),
+            metaStackView.trailingAnchor.constraint(lessThanOrEqualTo: cardView.trailingAnchor, constant: -14),
             metaStackView.topAnchor.constraint(equalTo: subtitleLabel.bottomAnchor, constant: 8),
             metaStackView.bottomAnchor.constraint(equalTo: cardView.bottomAnchor, constant: -13)
         ])
@@ -1974,7 +1951,6 @@ private final class GuideTopicRowCell: UITableViewCell {
         super.traitCollectionDidChange(previousTraitCollection)
         if traitCollection.hasDifferentColorAppearance(comparedTo: previousTraitCollection) {
             SourcesCSSTheme.applyCardStyle(to: cardView, cornerRadius: SourcesCSSTheme.cornerRadius, traitCollection: traitCollection)
-            chevronContainer.layer.borderColor = SourcesCSSTheme.innerBorder.resolvedColor(with: traitCollection).cgColor
         }
     }
 

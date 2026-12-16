@@ -96,7 +96,11 @@ private enum DiagnosticNetworkProbe {
                 guard gate.tryEnter() else { return }
                 let currentPath = monitor.currentPath
                 monitor.cancel()
-                let satisfied = (currentPath.status == .satisfied)
+                let satisfied = (currentPath.status == .satisfied) && (
+                    currentPath.usesInterfaceType(.wifi) ||
+                    currentPath.usesInterfaceType(.cellular) ||
+                    currentPath.usesInterfaceType(.wiredEthernet)
+                )
                 continuation.resume(returning: satisfied)
             }
         }
@@ -823,12 +827,12 @@ final class SystemDiagnosticEngine
     private final class ScanSessionContext {
         let isBackgroundCheck: Bool
         let auth: PreparedAppleAuthContext
-        let fetcher: @MainActor (URL) async throws -> ALTAnisetteData
+        let fetcher: @MainActor (URL, Bool) async throws -> ALTAnisetteData
 
         init(
             isBackgroundCheck: Bool,
             auth: PreparedAppleAuthContext,
-            fetcher: @escaping @MainActor (URL) async throws -> ALTAnisetteData
+            fetcher: @escaping @MainActor (URL, Bool) async throws -> ALTAnisetteData
         ) {
             self.isBackgroundCheck = isBackgroundCheck
             self.auth = auth
@@ -1686,6 +1690,7 @@ final class SystemDiagnosticEngine
     private func evaluateReachableRemoteServer(
         url: URL,
         sessionContext: ScanSessionContext,
+        persistAdiBlobIfFetched: Bool = false,
         probeElapsedMs: Int? = nil,
         anisetteTimeout: TimeInterval,
         appleVerifyTimeout: TimeInterval
@@ -1709,7 +1714,7 @@ final class SystemDiagnosticEngine
         do {
             anisetteData = try await withSerializedAnisetteFetch {
                 try await self.runMainActorWithTimeout(seconds: anisetteTimeout) {
-                    try await fetcher(url)
+                    try await fetcher(url, persistAdiBlobIfFetched)
                 }
             }
         } catch is CancellationError {
@@ -1821,7 +1826,7 @@ final class SystemDiagnosticEngine
         let scanContext = ScanSessionContext(
             isBackgroundCheck: isBackgroundCheck,
             auth: appleAuthContext,
-            fetcher: { @MainActor [weak self] url in
+            fetcher: { @MainActor [weak self] url, persistAdiBlob in
                 try Task.checkCancellation()
                 guard let self else { throw CancellationError() }
                 if isBackgroundCheck && self.hasActiveAppRefreshOrInstall(includeStoreApps: true) {
@@ -1850,7 +1855,7 @@ final class SystemDiagnosticEngine
                     self.cancelBackgroundStartupCheck()
                     throw CancellationError()
                 }
-                if let freshBlob = newAdiBlob {
+                if persistAdiBlob, let freshBlob = newAdiBlob {
                     AnisetteConfigManager.shared.anisetteAdiBlob = freshBlob.base64EncodedString()
                 }
                 return fetchedData
@@ -1878,6 +1883,7 @@ final class SystemDiagnosticEngine
             let outcome = await evaluateReachableRemoteServer(
                 url: current.url,
                 sessionContext: scanContext,
+                persistAdiBlobIfFetched: true,
                 probeElapsedMs: nil,
                 anisetteTimeout: 4.5,
                 appleVerifyTimeout: 8.0
@@ -1948,9 +1954,102 @@ final class SystemDiagnosticEngine
             )
         }
 
-        // 4. MÁY CHỦ HIỆN TẠI LỖI -> HIỆN BẢNG LIỀN NGAY LẬP TỨC VÀ CẬP NHẬT LUỒNG DÒ BÊN DƯỚI
+        // 3B. THỬ NGAY MÁY CHỦ ƯU TIÊN SIDESTORE (NEW) TRƯỚC KHI HIỆN BẢNG: NẾU SỐNG THÌ TỰ ĐỔI NGẦM LUÔN KHỎI HIỆN BẢNG
+        let priorityNewServerAddress = "https://new.ani.sidestore.io"
+        let normalizedCurrentURL = currentTestedURLString?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+            .lowercased()
+        let normalizedPriorityURL = priorityNewServerAddress
+            .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+            .lowercased()
+
+        var didAlreadyTestPriorityNewServer = (normalizedCurrentURL == normalizedPriorityURL)
+
+        if !didAlreadyTestPriorityNewServer, let priorityURL = URL(string: priorityNewServerAddress) {
+            didAlreadyTestPriorityNewServer = true
+            let priorityName = initialServerItems.first(where: {
+                $0.address.trimmingCharacters(in: .whitespacesAndNewlines)
+                    .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+                    .caseInsensitiveCompare(normalizedPriorityURL) == .orderedSame
+            })?.name ?? "SideStore (New)"
+
+            onProgress("Máy chủ [\(shortFailedName)] lỗi • Đang thử ngay [\(priorityName)]...")
+
+            let priorityOutcome = await evaluateReachableRemoteServer(
+                url: priorityURL,
+                sessionContext: scanContext,
+                persistAdiBlobIfFetched: false,
+                probeElapsedMs: nil,
+                anisetteTimeout: 4.0,
+                appleVerifyTimeout: 7.0
+            )
+
+            if Task.isCancelled {
+                return (
+                    .idle,
+                    nil,
+                    .allServersFailed(failedServerLabel: shortFailedName, totalScannedCount: 0, lastErrorDetail: "Đã dừng kiểm tra")
+                )
+            }
+
+            if !(await DiagnosticNetworkProbe.hasActiveInternetConnection()) {
+                return (
+                    .warning("Thiết bị vừa mất kết nối mạng — Dừng kiểm tra máy chủ Anisette."),
+                    nil,
+                    .skippedNoNetwork
+                )
+            }
+
+            switch priorityOutcome {
+            case .healthy(let pingMs, let totalMs, let appName):
+                let autoSwitchedServer = VerifiedAnisetteServerInfo(
+                    name: priorityName,
+                    address: priorityNewServerAddress,
+                    pingMs: pingMs,
+                    totalMs: totalMs,
+                    testedAppName: appName
+                )
+                self.switchActiveAnisetteServer(to: autoSwitchedServer)
+                let hostLabel = "\(priorityName) (\(priorityURL.host ?? priorityNewServerAddress))"
+                debugLog("[AutoDoctor] Primary server failed; silently auto-switched to \(priorityName) (\(pingMs)ms).")
+                return (
+                    .success("Đã tự động chuyển sang máy chủ TỐT [\(priorityName)]: Sống khỏe (\(pingMs)ms) & Đã xin thử thành công ID '\(appName)' từ Apple (Tổng \(totalMs)ms)."),
+                    nil,
+                    .currentServerHealthy(serverLabel: hostLabel, pingMs: pingMs, totalMs: totalMs)
+                )
+
+            case .appleAccountError(_, let detail):
+                let accountSummary = AnisetteScanSummary.appleAccountIssue(serverLabel: priorityName, errorDetail: detail)
+                onLiveSummaryUpdate?(accountSummary)
+                return (
+                    .failure("Máy chủ [\(priorityName)] vẫn sống, nhưng Tài khoản Apple ID báo lỗi: \(detail)"),
+                    "Lỗi Phiên đăng nhập / Hạn mức Apple ID: Máy chủ Anisette vẫn hoạt động bình thường nhưng Apple từ chối tài khoản (\(detail)). Hãy vào Cài đặt -> Tài khoản đăng nhập lại Apple ID nhé!",
+                    accountSummary
+                )
+
+            case .deadServer, .fakeOrRejectedServer:
+                debugLog("[AutoDoctor] Priority server SideStore (New) also failed. Proceeding to show popup & scan alternatives...")
+            }
+        }
+
+        // 4. MÁY CHỦ HIỆN TẠI & SIDESTORE (NEW) ĐỀU LỖI -> HIỆN BẢNG LIỀN NGAY LẬP TỨC VÀ CẬP NHẬT LUỒNG DÒ BÊN DƯỚI
+        let isExcludedCandidate: (AnisetteServerItem) -> Bool = { item in
+            let cleaned = item.address
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+                .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+                .lowercased()
+            if let normalizedCurrentURL, cleaned == normalizedCurrentURL {
+                return true
+            }
+            if didAlreadyTestPriorityNewServer && cleaned == normalizedPriorityURL {
+                return true
+            }
+            return false
+        }
+
         let maxHealthyServersToFind = 3
-        let initialOtherEstimate = max(0, initialServerItems.filter { !$0.isHidden && $0.address != currentTestedURLString }.count)
+        let initialOtherEstimate = max(0, initialServerItems.filter { !$0.isHidden && !isExcludedCandidate($0) }.count)
 
         onLiveSummaryUpdate?(
             .scanningAlternativesLive(
@@ -1978,10 +2077,15 @@ final class SystemDiagnosticEngine
             }
         }
 
-        var candidateItems = allServerItems.filter { !$0.isHidden && $0.address != currentTestedURLString }
+        var candidateItems = allServerItems.filter { !$0.isHidden && !isExcludedCandidate($0) }
         if candidateItems.isEmpty {
             let fallbackAddr = AppConstants.Anisette.Servers.defaultServerURL
-            if fallbackAddr != currentTestedURLString {
+            let normalizedFallback = fallbackAddr
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+                .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+                .lowercased()
+            if normalizedFallback != normalizedCurrentURL &&
+               !(didAlreadyTestPriorityNewServer && normalizedFallback == normalizedPriorityURL) {
                 candidateItems = [AnisetteServerItem(name: "SideStore Official", address: fallbackAddr, isHidden: false)]
             }
         }
@@ -2030,8 +2134,16 @@ final class SystemDiagnosticEngine
                     }
 
                     let probeStart = Date()
-                    switch await Self.probeAnisetteServerReachable(url: url, timeout: 2.0) {
+                    let probeResult = await Self.probeAnisetteServerReachable(url: url, timeout: 2.0)
+                    if Task.isCancelled {
+                        return (item, nil, 0, nil)
+                    }
+                    switch probeResult {
                     case .failure(let err):
+                        let nsErr = err as NSError
+                        if err is CancellationError || (nsErr.domain == NSURLErrorDomain && nsErr.code == NSURLErrorCancelled) {
+                            return (item, nil, 0, nil)
+                        }
                         return (item, nil, 0, "Không phản hồi (\(Self.conciseErrorText(err)))")
                     case .success(let code) where (502...599).contains(code):
                         return (item, nil, 0, "Sập cổng máy chủ (HTTP \(code))")

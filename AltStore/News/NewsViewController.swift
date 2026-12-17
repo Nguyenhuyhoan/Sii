@@ -4242,9 +4242,9 @@ struct SystemCheckDashboardView: SwiftUI.View {
         }
     }
 
-    private func pushEgernGuidePage() {
+    private func pushGuidePage<Page: SwiftUI.View>(_ page: Page) {
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
-        let vc = UIHostingController(rootView: EgernSetupGuidePageView())
+        let vc = UIHostingController(rootView: page)
         vc.view.backgroundColor = .clear
 
         let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
@@ -4269,6 +4269,14 @@ struct SystemCheckDashboardView: SwiftUI.View {
         } else {
             window.rootViewController?.present(vc, animated: true)
         }
+    }
+
+    private func pushClashMiGuidePage() {
+        pushGuidePage(ClashMiSetupGuidePageView())
+    }
+
+    private func pushEgernGuidePage() {
+        pushGuidePage(EgernSetupGuidePageView())
     }
 
     private var shortcutsSection: some SwiftUI.View {
@@ -4303,6 +4311,17 @@ struct SystemCheckDashboardView: SwiftUI.View {
             )
 
             ShortcutActionRow(
+                title: "Clash Mi VPN",
+                subtitle: "Hướng dẫn cài đặt VPN Clash Mi & Phím tắt thay thế LocalDevVPN (đã bị xoá khỏi App Store)",
+                buttonTitle: "Xem",
+                icon: "shield.lefthalf.filled.badge.checkmark",
+                color: CSSTheme.secondary,
+                action: {
+                    pushClashMiGuidePage()
+                }
+            )
+
+            ShortcutActionRow(
                 title: "Egern VPN",
                 subtitle: "Hướng dẫn cài đặt VPN Egern & Phím tắt thay thế LocalDevVPN (đã bị xoá khỏi App Store)",
                 buttonTitle: "Xem",
@@ -4324,7 +4343,7 @@ struct SystemCheckDashboardView: SwiftUI.View {
             VStack(spacing: 22) {
                 RemoteGuideImageView(
                     urlString: ChatBackendConfig.guideStep1ImageURL,
-                    caption: "Mở Phím Tắt mục Auto Refresh 4G Local… (Auto Refresh 4G Egern) và nhấn vào dấu xổ xuống:",
+                    caption: "Mở Phím Tắt mục Làm mới 4G (LocalDevVPN / Clash Mi / Egern) và nhấn vào dấu xổ xuống:",
                     loadingText: "Đang tải ảnh...",
                     errorText: "Không tải được ảnh. Vui lòng kiểm tra mạng."
                 )
@@ -4841,14 +4860,247 @@ struct ShortcutLinkRow: SwiftUI.View {
 }
 
 @MainActor
+fileprivate final class ClashMiConfigQuickExporter: NSObject, ObservableObject {
+    static let shared = ClashMiConfigQuickExporter()
+    @Published var isDownloadingYaml = false
+
+    static var remoteClashMiYamlURL: String {
+        "https://raw.githubusercontent.com/\(ChatBackendConfig.storageOwner)/\(ChatBackendConfig.chatRepo)/main/ClashMi.yaml"
+    }
+
+    static let clashMiYamlContent = """
+mode: direct
+ipv6: false
+log-level: silent
+proxies:
+  - name: Direct
+    type: direct
+dns:
+  enable: true
+  ipv6: false
+  enhanced-mode: redir-host
+  nameserver:
+    - system
+tun:
+  enable: true
+  stack: gvisor
+  mtu: 1280
+  auto-route: true
+  loopback-address:
+    - 10.7.0.1
+  route-address:
+    - 10.7.0.0/16
+    - 172.19.0.0/16
+  route-exclude-address:
+    - 0.0.0.0/0
+  inet4-route-address:
+    - 10.7.0.0/16
+    - 172.19.0.0/16
+  inet4-route-exclude-address:
+    - 0.0.0.0/0
+"""
+
+    func downloadAndSaveToFiles() {
+        guard !isDownloadingYaml else { return }
+        isDownloadingYaml = true
+
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("ClashMiYamlDownload_\(Int(Date().timeIntervalSince1970))", isDirectory: true)
+        try? FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        let destinationURL = tempDir.appendingPathComponent("ClashMi.yaml")
+
+        Task {
+            defer { self.isDownloadingYaml = false }
+            var readyFileURL: URL?
+            if let remoteURL = URL(string: Self.remoteClashMiYamlURL),
+               let (data, res) = try? await URLSession.shared.data(for: URLRequest(url: remoteURL, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 10)),
+               let http = res as? HTTPURLResponse, (200...299).contains(http.statusCode), !data.isEmpty,
+               (try? data.write(to: destinationURL, options: .atomic)) != nil {
+                readyFileURL = destinationURL
+            }
+            if readyFileURL == nil {
+                try? Self.clashMiYamlContent.write(to: destinationURL, atomically: true, encoding: .utf8)
+                if FileManager.default.fileExists(atPath: destinationURL.path) { readyFileURL = destinationURL }
+            }
+            guard let finalURL = readyFileURL, let topVC = DirectAttachmentDownloadManager.topMostViewController() else { return }
+            UINotificationFeedbackGenerator().notificationOccurred(.success)
+            let picker = UIDocumentPickerViewController(forExporting: [finalURL], asCopy: true)
+            picker.shouldShowFileExtensions = true
+            topVC.present(picker, animated: true)
+        }
+    }
+
+    func openClashMiApp() {
+        let schemes = ["clashmi://", "clash://"]
+        func tryOpen(_ index: Int) {
+            guard index < schemes.count, let url = URL(string: schemes[index]) else {
+                if let storeURL = URL(string: "https://apps.apple.com/vn/app/clash-mi/id6744321968") {
+                    UIApplication.shared.open(storeURL)
+                }
+                return
+            }
+            UIApplication.shared.open(url, options: [:]) { success in
+                if !success { tryOpen(index + 1) }
+            }
+        }
+        tryOpen(0)
+    }
+}
+
+struct ClashMiSetupGuidePageView: SwiftUI.View {
+    @ObservedObject private var exporter = ClashMiConfigQuickExporter.shared
+    private let clashMiShortcutURL = "https://www.icloud.com/shortcuts/47be88fdb19b448c99e3672b24d92700"
+
+    private func guideBox<C: SwiftUI.View>(spacing: CGFloat = 8, @ViewBuilder _ content: () -> C) -> some SwiftUI.View {
+        VStack(alignment: .leading, spacing: spacing, content: content)
+            .padding(12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(CSSTheme.innerRowBackground)
+            .cornerRadius(CSSTheme.innerCornerRadius)
+            .overlay(RoundedRectangle(cornerRadius: CSSTheme.innerCornerRadius, style: .continuous).stroke(CSSTheme.innerBorder, lineWidth: 1))
+    }
+
+    private func stepLine(_ md: LocalizedStringKey, size: CGFloat = 13.5, weight: Font.Weight = .medium, color: SwiftUI.Color = CSSTheme.pureBlack) -> some SwiftUI.View {
+        SwiftUI.Text(md).font(.system(size: size, weight: weight)).foregroundColor(color).fixedSize(horizontal: false, vertical: true)
+    }
+
+    var body: some SwiftUI.View {
+        ZStack {
+            CSSTheme.pageBackgroundGradient.ignoresSafeArea()
+            ScrollView(showsIndicators: false) {
+                VStack(spacing: 20) {
+                    headerBanner
+                    whyClashMiCard
+                    step1DownloadCard
+                    step2SaveYamlFileCard
+                    step3ImportProfileCard
+                    step4ShortcutCard
+                }
+                .padding(.top, 50)
+                .padding(.horizontal, 14)
+                .padding(.bottom, 50)
+            }
+        }
+    }
+
+    private var headerBanner: some SwiftUI.View {
+        VStack(alignment: .leading, spacing: 7) {
+            HStack(spacing: 8) {
+                ZStack {
+                    Circle().fill(CSSTheme.pinkOrbGradient).frame(width: 28, height: 28)
+                        .overlay(Circle().stroke(SwiftUI.Color.white.opacity(0.68), lineWidth: 1.1))
+                    SwiftUI.Image(systemName: "shield.lefthalf.filled.badge.checkmark").font(.system(size: 13, weight: .bold)).foregroundColor(.white)
+                }
+                SwiftUI.Text("Hướng dẫn Clash Mi VPN").font(.system(size: 18, weight: .heavy, design: .rounded)).foregroundColor(.white).lineLimit(1).minimumScaleFactor(0.75)
+                Spacer(minLength: 0)
+            }
+            SwiftUI.Text("Giải pháp thay thế chính thức cho LocalDevVPN để làm mới ứng dụng qua 4G")
+                .font(.system(size: 13, weight: .semibold)).foregroundColor(.white.opacity(0.95)).fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 14).padding(.vertical, 13)
+        .background(RoundedRectangle(cornerRadius: CSSTheme.cornerRadius, style: .continuous).fill(CSSTheme.heroGradient))
+        .overlay(RoundedRectangle(cornerRadius: CSSTheme.cornerRadius, style: .continuous).stroke(SwiftUI.Color.white.opacity(0.34), lineWidth: 1.15))
+        .shadow(color: CSSTheme.primary.opacity(0.24), radius: 12, x: 0, y: 6)
+    }
+
+    private var whyClashMiCard: some SwiftUI.View {
+        SkySectionCard(title: "VÌ SAO DÙNG CLASH MI VPN?", icon: "info.circle.fill", color: CSSTheme.secondary) {
+            guideBox {
+                stepLine("Hiện tại ứng dụng **LocalDevVPN đã bị xoá khỏi App Store**, nên những máy mới cài hoặc lỡ xoá sẽ không thể tải lại được nữa.", size: 14)
+                stepLine("Vì vậy, chúng ta sử dụng **Clash Mi VPN** kết hợp tệp cấu hình **ClashMi.yaml** để tạo kết nối nội bộ giúp SideStore làm mới ứng dụng qua Wi-Fi và 4G miễn phí, ổn định tương đương LocalDevVPN.", size: 14, color: CSSTheme.subText)
+            }
+        }
+    }
+
+    private var step1DownloadCard: some SwiftUI.View {
+        SkySectionCard(title: "BƯỚC 1: TẢI CLASH MI BẢN CŨ (1.0.33.1905)", icon: "1.circle.fill", color: CSSTheme.primary) {
+            guideBox {
+                stepLine("⚠️ Phiên bản **Clash Mi** mới nhất trên App Store đã loại bỏ tính năng Loopback, nên bạn không tải trực tiếp từ App Store.", size: 14, weight: .semibold, color: CSSTheme.red)
+                stepLine("1. Hãy chuyển qua tab **“Sửa Lỗi”**, tìm mục **“Guide: Tải App Bản Cũ Hoặc Đã Bị Xóa Khỏi AppStore”** và làm theo hướng dẫn để tải về **Clash Mi bản cũ phiên bản 1.0.33.1905**.", size: 14)
+                stepLine("2. Sau khi cài xong, mở **Clash Mi** lên và bấm tiếp qua các màn hình giới thiệu ban đầu để vào tới **màn hình chính** của ứng dụng.", size: 14, color: CSSTheme.subText)
+            }
+        }
+    }
+
+    private var step2SaveYamlFileCard: some SwiftUI.View {
+        SkySectionCard(title: "BƯỚC 2: TẢI CẤU HÌNH LƯU VÀO TỆP", icon: "2.circle.fill", color: CSSTheme.secondary) {
+            VStack(alignment: .leading, spacing: 12) {
+                VStack(alignment: .leading, spacing: 6) {
+                    stepLine("• Nhấn nút bên dưới để tải tệp cấu hình **ClashMi.yaml** về máy.")
+                    stepLine("• Khi cửa sổ **Tệp** hiện lên, chọn thư mục bạn muốn (ví dụ: Trên **“iPhone của tôi”** hoặc **“Tải về”**) rồi nhấn **Lưu** ở góc trên cùng bên phải.", color: CSSTheme.subText)
+                }
+                SwiftUI.Button {
+                    UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                    exporter.downloadAndSaveToFiles()
+                } label: {
+                    HStack(spacing: 8) {
+                        if exporter.isDownloadingYaml { ProgressView().tint(.white) }
+                        else { SwiftUI.Image(systemName: "arrow.down.doc.fill").font(.system(size: 16, weight: .bold)) }
+                        SwiftUI.Text(exporter.isDownloadingYaml ? "Đang tải ClashMi.yaml..." : "Tải ClashMi.yaml • Lưu vào Tệp")
+                            .font(.system(size: 14.5, weight: .heavy, design: .rounded))
+                    }
+                    .foregroundColor(.white).frame(maxWidth: .infinity).padding(.vertical, 12.5)
+                    .background(CSSTheme.heroGradient)
+                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .shadow(color: CSSTheme.primary.opacity(0.28), radius: 8, x: 0, y: 4)
+                }
+                .buttonStyle(CSSBounceButtonStyle())
+                .disabled(exporter.isDownloadingYaml)
+            }
+        }
+    }
+
+    private var step3ImportProfileCard: some SwiftUI.View {
+        SkySectionCard(title: "BƯỚC 3: NHẬP HỒ SƠ & BẬT VPN TRONG CLASH MI", icon: "3.circle.fill", color: CSSTheme.magenta) {
+            VStack(alignment: .leading, spacing: 12) {
+                guideBox {
+                    stepLine("1. Mở ứng dụng **Clash Mi** lên.")
+                    stepLine("2. Nhấn vào nút dấu cộng **(+)** ngay chỗ mục **“My Profiles”**.")
+                    stepLine("3. Chọn **Import Profile File** ➔ nhấn **Select File**, sau đó tìm và chọn tệp **ClashMi.yaml** vừa lưu vào **Tệp** ở Bước 2.")
+                    stepLine("4. Nhấn vào biểu tượng **dấu tích (✓)** ở **góc trên cùng bên phải** màn hình để lưu hồ sơ.")
+                    stepLine("5. Tích chọn vào hồ sơ **ClashMi.yaml** vừa nhập trong danh sách **My Profiles**.")
+                    stepLine("6. Nhấn vào nút **Disconnected** để bật sang trạng thái **Connected**.")
+                    stepLine("7. Khi iPhone hiện thông báo yêu cầu thêm cấu hình VPN, nhấn **Cho phép (Allow)** và **nhập mật khẩu màn hình** iPhone để hoàn tất kết nối.")
+                }
+                ShortcutActionRow(
+                    title: "Mở ứng dụng Clash Mi",
+                    subtitle: "Nhấn để chuyển nhanh sang Clash Mi và thực hiện Import Profile File",
+                    buttonTitle: "Mở", icon: "arrow.up.forward.app.fill", color: CSSTheme.secondary
+                ) {
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                    exporter.openClashMiApp()
+                }
+            }
+        }
+    }
+
+    private var step4ShortcutCard: some SwiftUI.View {
+        SkySectionCard(title: "BƯỚC 4: PHÍM TẮT TỰ ĐỘNG HÓA CLASH MI", icon: "4.circle.fill", color: CSSTheme.green) {
+            VStack(alignment: .leading, spacing: 12) {
+                guideBox(spacing: 6) {
+                    stepLine("• Tải **Phím tắt Clash Mi** ở bên dưới, sau đó quay lại tab **Tổng quan** để xem hướng dẫn kích hoạt tự động cho phím tắt.")
+                    stepLine("• Chạy thử phím tắt 2 lần. Nếu xuất hiện thông báo yêu cầu cấp quyền, hãy nhấn **Cho phép** (hoặc **Luôn cho phép**).", color: CSSTheme.subText)
+                }
+                ShortcutLinkRow(
+                    title: "Làm mới 4g 9h Clash Mi",
+                    subtitle: "Phím tắt tự động làm mới all app qua 4g lúc 9h sáng hằng ngày với Clash Mi",
+                    buttonTitle: "Nhận", icon: "clock.arrow.2.circlepath", color: CSSTheme.green,
+                    urlString: clashMiShortcutURL
+                )
+            }
+        }
+    }
+}
+
+@MainActor
 fileprivate final class EgernConfigQuickExporter: NSObject, ObservableObject {
     static let shared = EgernConfigQuickExporter()
     @Published var isDownloadingYaml = false
 
-    static var remoteSideStoreYamlURL: String {
+    static var remoteEgernYamlURL: String {
         "https://raw.githubusercontent.com/\(ChatBackendConfig.storageOwner)/\(ChatBackendConfig.chatRepo)/main/SideStore.yaml"
     }
-    static let sideStoreYamlFallbackContent = "vif_included_routes:\n  - 10.7.1.1/32\nvif_hairpin_addresses:\n  - 10.7.0.1"
+    static let egernYamlFallbackContent = "vif_included_routes:\n  - 10.7.1.1/32\nvif_hairpin_addresses:\n  - 10.7.0.1"
 
     func downloadAndSaveToFiles() {
         guard !isDownloadingYaml else { return }
@@ -4856,19 +5108,19 @@ fileprivate final class EgernConfigQuickExporter: NSObject, ObservableObject {
 
         let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("EgernYamlDownload_\(Int(Date().timeIntervalSince1970))", isDirectory: true)
         try? FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
-        let destinationURL = tempDir.appendingPathComponent("SideStore.yaml")
+        let destinationURL = tempDir.appendingPathComponent("Egern.yaml")
 
         Task {
             defer { self.isDownloadingYaml = false }
             var readyFileURL: URL?
-            if let remoteURL = URL(string: Self.remoteSideStoreYamlURL),
+            if let remoteURL = URL(string: Self.remoteEgernYamlURL),
                let (data, res) = try? await URLSession.shared.data(for: URLRequest(url: remoteURL, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 20)),
                let http = res as? HTTPURLResponse, (200...299).contains(http.statusCode), !data.isEmpty,
                (try? data.write(to: destinationURL, options: .atomic)) != nil {
                 readyFileURL = destinationURL
             }
             if readyFileURL == nil {
-                try? Self.sideStoreYamlFallbackContent.write(to: destinationURL, atomically: true, encoding: .utf8)
+                try? Self.egernYamlFallbackContent.write(to: destinationURL, atomically: true, encoding: .utf8)
                 if FileManager.default.fileExists(atPath: destinationURL.path) { readyFileURL = destinationURL }
             }
             guard let finalURL = readyFileURL, let topVC = DirectAttachmentDownloadManager.topMostViewController() else { return }
@@ -4950,7 +5202,7 @@ struct EgernSetupGuidePageView: SwiftUI.View {
         SkySectionCard(title: "VÌ SAO DÙNG EGERN VPN?", icon: "info.circle.fill", color: CSSTheme.magenta) {
             guideBox {
                 stepLine("Hiện tại ứng dụng **LocalDevVPN đã bị xoá khỏi App Store**, nên những máy mới cài hoặc lỡ xoá sẽ không thể tải lại được nữa.", size: 14)
-                stepLine("Vì vậy, chúng ta sử dụng **Egern VPN** kết hợp tệp cấu hình **SideStore.yaml** để tạo kết nối nội bộ giúp SideStore làm mới ứng dụng qua Wi-Fi và 4G ổn định tương đương LocalDevVPN.", size: 14, color: CSSTheme.subText)
+                stepLine("Vì vậy, chúng ta sử dụng **Egern VPN** kết hợp tệp cấu hình **Egern.yaml** để tạo kết nối nội bộ giúp SideStore làm mới ứng dụng qua Wi-Fi và 4G ổn định tương đương LocalDevVPN.", size: 14, color: CSSTheme.subText)
             }
         }
     }
@@ -4968,7 +5220,7 @@ struct EgernSetupGuidePageView: SwiftUI.View {
         SkySectionCard(title: "BƯỚC 2: TẢI CẤU HÌNH LƯU VÀO TỆP", icon: "2.circle.fill", color: CSSTheme.secondary) {
             VStack(alignment: .leading, spacing: 12) {
                 VStack(alignment: .leading, spacing: 6) {
-                    stepLine("• Nhấn nút bên dưới để tải tệp cấu hình **SideStore.yaml** về máy.")
+                    stepLine("• Nhấn nút bên dưới để tải tệp cấu hình **Egern.yaml** về máy.")
                     stepLine("• Khi cửa sổ **Tệp** hiện lên, chọn thư mục bạn muốn (ví dụ: Trên **“iPhone của tôi”** hoặc **“Tải về”**) rồi nhấn **Lưu** ở góc trên cùng bên phải.", color: CSSTheme.subText)
                 }
                 SwiftUI.Button {
@@ -4978,7 +5230,7 @@ struct EgernSetupGuidePageView: SwiftUI.View {
                     HStack(spacing: 8) {
                         if exporter.isDownloadingYaml { ProgressView().tint(.white) }
                         else { SwiftUI.Image(systemName: "arrow.down.doc.fill").font(.system(size: 16, weight: .bold)) }
-                        SwiftUI.Text(exporter.isDownloadingYaml ? "Đang tải SideStore.yaml..." : "Tải SideStore.yaml • Lưu vào Tệp")
+                        SwiftUI.Text(exporter.isDownloadingYaml ? "Đang tải Egern.yaml..." : "Tải Egern.yaml • Lưu vào Tệp")
                             .font(.system(size: 14.5, weight: .heavy, design: .rounded))
                     }
                     .foregroundColor(.white).frame(maxWidth: .infinity).padding(.vertical, 12.5)
@@ -4999,8 +5251,8 @@ struct EgernSetupGuidePageView: SwiftUI.View {
                     stepLine("1. Mở ứng dụng **Egern** lên.")
                     stepLine("2. Nhấn vào nút dấu cộng **(+)** ở **góc dưới cùng bên phải** màn hình.")
                     stepLine("3. Chọn mục **Nhập hồ sơ**.")
-                    stepLine("4. Tìm và chọn tệp **SideStore.yaml** vừa lưu vào **Tệp** ở Bước 2.")
-                    stepLine("5. Sau khi nhập tệp xong, tích chọn vào SideStore.yaml vừa nhập. Sau đó chuyển qua tab **Phân tích** rồi nhấn nút **“Bắt đầu”** ở trên cùng.")
+                    stepLine("4. Tìm và chọn tệp **Egern.yaml** vừa lưu vào **Tệp** ở Bước 2.")
+                    stepLine("5. Sau khi nhập tệp xong, tích chọn vào **Egern.yaml** vừa nhập. Sau đó chuyển qua tab **Phân tích** rồi nhấn nút **“Bắt đầu”** ở trên cùng.")
                     stepLine("6. Khi hiện thông báo, nhấn **Cho phép (Allow)** và **nhập mật khẩu màn hình** iPhone để hoàn tất thêm cấu hình VPN.")
                 }
                 ShortcutActionRow(

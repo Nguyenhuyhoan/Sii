@@ -1885,7 +1885,7 @@ final class SystemDiagnosticEngine
                 sessionContext: scanContext,
                 persistAdiBlobIfFetched: true,
                 probeElapsedMs: nil,
-                anisetteTimeout: 4.5,
+                anisetteTimeout: 5.5,
                 appleVerifyTimeout: 8.0
             )
 
@@ -1981,8 +1981,8 @@ final class SystemDiagnosticEngine
                 sessionContext: scanContext,
                 persistAdiBlobIfFetched: false,
                 probeElapsedMs: nil,
-                anisetteTimeout: 4.0,
-                appleVerifyTimeout: 7.0
+                anisetteTimeout: 5.5,
+                appleVerifyTimeout: 8.0
             )
 
             if Task.isCancelled {

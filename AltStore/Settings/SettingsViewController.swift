@@ -535,215 +535,6 @@ private final class AppearanceSelectorTableViewCell: UITableViewCell {
     }
 }
 
-// MARK: - Cell Tự Động Kiểm Tra Máy Chủ Ngầm (Có Bật/Tắt & Nhấn Hiện/Ẩn Chữ Nhỏ)
-private final class AutoServerCheckTableViewCell: UITableViewCell {
-    static let reuseIdentifier = "AutoServerCheckTableViewCell"
-
-    private static let subtitleString = "Hoạt động ngầm định kỳ 5 giờ/lần ngay cả khi đóng ứng dụng. Nếu máy chủ hiện tại gặp sự cố, hệ thống sẽ âm thầm dò tìm và chuyển sang máy chủ ổn định có tốc độ phản hồi nhanh nhất."
-
-    var onToggleSwitch: ((Bool) -> Void)?
-
-    let cardView = UIView()
-    private let iconBadge = UIView()
-    private let iconView = UIImageView()
-    private let titleLabel = UILabel()
-    private let toggleSwitch = UISwitch()
-    private let detailBox = UIView()
-    private let detailLabel = UILabel()
-    private let bottomSeparator = UIView()
-    private var isExpandedState: Bool = false
-
-    static func expandedHeight(for tableWidth: CGFloat) -> CGFloat {
-        let cardWidth = max(220, tableWidth - 32)
-        let textMaxWidth = cardWidth - 28 - 22
-        let paragraph = NSMutableParagraphStyle()
-        paragraph.lineSpacing = 2.5
-        let attr = NSAttributedString(
-            string: subtitleString,
-            attributes: [
-                .font: UIFont.systemFont(ofSize: 12.5, weight: .medium),
-                .paragraphStyle: paragraph
-            ]
-        )
-        let rect = attr.boundingRect(
-            with: CGSize(width: textMaxWidth, height: .greatestFiniteMagnitude),
-            options: [.usesLineFragmentOrigin, .usesFontLeading],
-            context: nil
-        )
-        return 50.0 + ceil(rect.height) + 18.0 + 10.0
-    }
-
-    override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
-        super.init(style: style, reuseIdentifier: reuseIdentifier)
-        setupUI()
-    }
-
-    required init?(coder: NSCoder) {
-        super.init(coder: coder)
-        setupUI()
-    }
-
-    private func setupUI() {
-        selectionStyle = .none
-        backgroundColor = .clear
-        contentView.backgroundColor = .clear
-
-        cardView.translatesAutoresizingMaskIntoConstraints = false
-        cardView.backgroundColor = CSSTheme.white
-        cardView.layer.cornerCurve = .continuous
-        cardView.clipsToBounds = true
-        contentView.addSubview(cardView)
-
-        iconBadge.translatesAutoresizingMaskIntoConstraints = false
-        iconBadge.backgroundColor = CSSTheme.teal.withAlphaComponent(0.16)
-        iconBadge.layer.cornerRadius = 7.5
-        iconBadge.layer.borderWidth = 1.0
-
-        iconView.translatesAutoresizingMaskIntoConstraints = false
-        let symCfg = UIImage.SymbolConfiguration(pointSize: 13.5, weight: .bold)
-        iconView.image = UIImage(systemName: "bolt.shield.fill", withConfiguration: symCfg)
-        iconView.tintColor = CSSTheme.teal
-        iconBadge.addSubview(iconView)
-
-        titleLabel.translatesAutoresizingMaskIntoConstraints = false
-        titleLabel.text = "Tự động kiểm tra máy chủ"
-        titleLabel.font = UIFont.systemFont(ofSize: 15.5, weight: .bold)
-        titleLabel.textColor = CSSTheme.pureBlack
-        titleLabel.adjustsFontSizeToFitWidth = true
-        titleLabel.minimumScaleFactor = 0.85
-
-        toggleSwitch.translatesAutoresizingMaskIntoConstraints = false
-        toggleSwitch.onTintColor = CSSTheme.blue
-        toggleSwitch.thumbTintColor = CSSTheme.alwaysWhite
-        toggleSwitch.layer.shadowOffset = CGSize(width: 0, height: 3)
-        toggleSwitch.layer.shadowRadius = 6
-        toggleSwitch.layer.shadowOpacity = 0.25
-        toggleSwitch.addTarget(self, action: #selector(switchValueChanged(_:)), for: .valueChanged)
-
-        let spacer = UIView()
-        spacer.translatesAutoresizingMaskIntoConstraints = false
-
-        let topRow = UIStackView(arrangedSubviews: [iconBadge, titleLabel, spacer, toggleSwitch])
-        topRow.translatesAutoresizingMaskIntoConstraints = false
-        topRow.axis = .horizontal
-        topRow.alignment = .center
-        topRow.spacing = 10
-        topRow.setCustomSpacing(12, after: iconBadge)
-
-        detailBox.translatesAutoresizingMaskIntoConstraints = false
-        detailBox.backgroundColor = CSSTheme.light
-        detailBox.layer.cornerRadius = 11
-        detailBox.layer.cornerCurve = .continuous
-        detailBox.layer.borderWidth = 1.0
-
-        detailLabel.translatesAutoresizingMaskIntoConstraints = false
-        detailLabel.numberOfLines = 0
-        detailBox.addSubview(detailLabel)
-
-        bottomSeparator.translatesAutoresizingMaskIntoConstraints = false
-        bottomSeparator.backgroundColor = CSSTheme.border
-
-        cardView.addSubview(topRow)
-        cardView.addSubview(detailBox)
-        cardView.addSubview(bottomSeparator)
-
-        NSLayoutConstraint.activate([
-            cardView.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 16),
-            cardView.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -16),
-            cardView.topAnchor.constraint(equalTo: contentView.topAnchor),
-            cardView.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
-
-            iconBadge.widthAnchor.constraint(equalToConstant: 28),
-            iconBadge.heightAnchor.constraint(equalToConstant: 28),
-            iconView.centerXAnchor.constraint(equalTo: iconBadge.centerXAnchor),
-            iconView.centerYAnchor.constraint(equalTo: iconBadge.centerYAnchor),
-
-            topRow.topAnchor.constraint(equalTo: cardView.topAnchor),
-            topRow.heightAnchor.constraint(equalToConstant: 50),
-            topRow.leadingAnchor.constraint(equalTo: cardView.leadingAnchor, constant: 16),
-            topRow.trailingAnchor.constraint(equalTo: cardView.trailingAnchor, constant: -16),
-
-            detailBox.topAnchor.constraint(equalTo: topRow.bottomAnchor),
-            detailBox.leadingAnchor.constraint(equalTo: cardView.leadingAnchor, constant: 14),
-            detailBox.trailingAnchor.constraint(equalTo: cardView.trailingAnchor, constant: -14),
-
-            detailLabel.topAnchor.constraint(equalTo: detailBox.topAnchor, constant: 8),
-            detailLabel.bottomAnchor.constraint(equalTo: detailBox.bottomAnchor, constant: -8),
-            detailLabel.leadingAnchor.constraint(equalTo: detailBox.leadingAnchor, constant: 11),
-            detailLabel.trailingAnchor.constraint(equalTo: detailBox.trailingAnchor, constant: -11),
-
-            bottomSeparator.leadingAnchor.constraint(equalTo: cardView.leadingAnchor, constant: 56),
-            bottomSeparator.trailingAnchor.constraint(equalTo: cardView.trailingAnchor, constant: -16),
-            bottomSeparator.bottomAnchor.constraint(equalTo: cardView.bottomAnchor),
-            bottomSeparator.heightAnchor.constraint(equalToConstant: 1.0)
-        ])
-    }
-
-    @objc private func switchValueChanged(_ sender: UISwitch) {
-        onToggleSwitch?(sender.isOn)
-    }
-
-    func refreshState(isOn: Bool, isExpanded: Bool, isFirstRow: Bool = false, isLastRow: Bool = false) {
-        self.isExpandedState = isExpanded
-
-        if toggleSwitch.isOn != isOn {
-            toggleSwitch.setOn(isOn, animated: false)
-        }
-
-        cardView.backgroundColor = CSSTheme.white
-        cardView.layer.backgroundColor = CSSTheme.cg(CSSTheme.white, for: traitCollection)
-
-        var corners: CACornerMask = []
-        if isFirstRow && isLastRow {
-            corners = [.layerMinXMinYCorner, .layerMaxXMinYCorner, .layerMinXMaxYCorner, .layerMaxXMaxYCorner]
-        } else if isFirstRow {
-            corners = [.layerMinXMinYCorner, .layerMaxXMinYCorner]
-        } else if isLastRow {
-            corners = [.layerMinXMaxYCorner, .layerMaxXMaxYCorner]
-        }
-        cardView.layer.cornerRadius = corners.isEmpty ? 0 : CSSTheme.cornerRadius
-        cardView.layer.maskedCorners = corners
-        bottomSeparator.backgroundColor = CSSTheme.border
-        bottomSeparator.isHidden = isLastRow
-
-        iconBadge.backgroundColor = CSSTheme.teal.withAlphaComponent(0.16)
-        iconBadge.layer.borderColor = CSSTheme.cg(CSSTheme.teal.withAlphaComponent(0.32), for: traitCollection)
-        iconView.tintColor = CSSTheme.teal
-        titleLabel.textColor = CSSTheme.pureBlack
-
-        toggleSwitch.onTintColor = CSSTheme.blue
-        toggleSwitch.thumbTintColor = CSSTheme.alwaysWhite
-        toggleSwitch.layer.shadowColor = CSSTheme.cg(CSSTheme.blue, for: traitCollection)
-
-        detailBox.backgroundColor = CSSTheme.light
-        detailBox.layer.borderColor = CSSTheme.cg(CSSTheme.innerBorder, for: traitCollection)
-        detailBox.alpha = isExpanded ? 1.0 : 0.0
-
-        let paragraph = NSMutableParagraphStyle()
-        paragraph.lineSpacing = 2.5
-        detailLabel.attributedText = NSAttributedString(
-            string: Self.subtitleString,
-            attributes: [
-                .font: UIFont.systemFont(ofSize: 12.5, weight: .medium),
-                .foregroundColor: CSSTheme.mutedText,
-                .paragraphStyle: paragraph
-            ]
-        )
-    }
-
-    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
-        super.traitCollectionDidChange(previousTraitCollection)
-        if previousTraitCollection?.hasDifferentColorAppearance(comparedTo: traitCollection) == true {
-            refreshState(
-                isOn: toggleSwitch.isOn,
-                isExpanded: isExpandedState,
-                isFirstRow: cardView.layer.maskedCorners.contains(.layerMinXMinYCorner),
-                isLastRow: bottomSeparator.isHidden
-            )
-        }
-    }
-}
-
 private enum SettingsAnisetteDefaultsHelper {
     static var currentServerURL: String {
         let menuURL = UserDefaults.standard.menuAnisetteURL.trimmingCharacters(in: CharacterSet.whitespacesAndNewlines)
@@ -1794,7 +1585,6 @@ extension SettingsViewController
     {
         case appearance
         case anisetteServers
-        case autoServerCheck
         case pairingAndDevices
         case refreshAttempts
         case refreshSideJITServer
@@ -1807,7 +1597,6 @@ extension SettingsViewController
             return [
                 .appearance,
                 .anisetteServers,
-                .autoServerCheck,
                 .pairingAndDevices,
                 .refreshAttempts,
                 .refreshSideJITServer,
@@ -1824,8 +1613,6 @@ extension SettingsViewController
                 return ("circle.lefthalf.filled", CSSTheme.indigo, false)
             case .anisetteServers:
                 return ("server.rack", CSSTheme.blue, true)
-            case .autoServerCheck:
-                return ("bolt.shield.fill", CSSTheme.teal, false)
             case .pairingAndDevices:
                 return ("iphone.radiowaves.left.and.right", CSSTheme.purple, true)
             case .refreshAttempts:
@@ -1845,7 +1632,7 @@ extension SettingsViewController
 
         var originalIndexPath: IndexPath {
             switch self {
-            case .appearance, .autoServerCheck:
+            case .appearance:
                 return IndexPath(row: 0, section: Section.display.rawValue)
             case .anisetteServers:
                 return IndexPath(row: AdvancedSettingsRow.anisetteServers.rawValue, section: Section.advancedSettings.rawValue)
@@ -1876,7 +1663,6 @@ final class SettingsViewController: UITableViewController
 
     private var isAccountDetailsExpanded: Bool = false
     private var isAppearanceExpanded: Bool = false
-    private var isAutoServerCheckExpanded: Bool = false
 
     private var prototypeHeaderFooterView: SettingsHeaderFooterView!
     private var heroGradientLayer: CAGradientLayer?
@@ -1957,7 +1743,6 @@ final class SettingsViewController: UITableViewController
         self.prototypeHeaderFooterView = nib.instantiate(withOwner: nil, options: nil)[0] as? SettingsHeaderFooterView
         self.tableView.register(nib, forHeaderFooterViewReuseIdentifier: "HeaderFooterView")
         self.tableView.register(AppearanceSelectorTableViewCell.self, forCellReuseIdentifier: AppearanceSelectorTableViewCell.reuseIdentifier)
-        self.tableView.register(AutoServerCheckTableViewCell.self, forCellReuseIdentifier: AutoServerCheckTableViewCell.reuseIdentifier)
 
         SettingsAppearanceMode.applyToAllWindows(SettingsAppearanceMode.current, animated: false)
         self.overrideUserInterfaceStyle = SettingsAppearanceMode.current.interfaceStyle
@@ -2602,17 +2387,6 @@ private extension SettingsViewController {
             return
         }
 
-        if let autoCheckCell = cell as? AutoServerCheckTableViewCell {
-            autoCheckCell.overrideUserInterfaceStyle = SettingsAppearanceMode.current.interfaceStyle
-            autoCheckCell.refreshState(
-                isOn: SystemDiagnosticEngine.shared.isAutoServerCheckEnabled,
-                isExpanded: self.isAutoServerCheckExpanded,
-                isFirstRow: indexPath.row == 0,
-                isLastRow: indexPath.row == totalRows - 1
-            )
-            return
-        }
-
         let modeStyle = SettingsAppearanceMode.current.interfaceStyle
         cell.overrideUserInterfaceStyle = modeStyle
         cell.selectionStyle = .none
@@ -2860,31 +2634,6 @@ private extension SettingsViewController {
                     isLastRow: idx.row == totalRows - 1
                 )
                 appearanceCell.layoutIfNeeded()
-            }
-        } completion: { [weak self] _ in
-            self?.restoreVisibleCellsCardBackground()
-        }
-    }
-
-    private func toggleAutoServerCheckVisibility() {
-        self.isAutoServerCheckExpanded.toggle()
-
-        guard let row = UnifiedSettingsItem.activeItems.firstIndex(of: .autoServerCheck) else { return }
-        let idx = IndexPath(row: row, section: Section.advancedSettings.rawValue)
-        let totalRows = self.tableView(self.tableView, numberOfRowsInSection: Section.advancedSettings.rawValue)
-
-        UIView.animate(withDuration: 0.3, delay: 0, usingSpringWithDamping: 0.85, initialSpringVelocity: 0.5, options: .curveEaseInOut) {
-            self.tableView.beginUpdates()
-            self.tableView.endUpdates()
-
-            if let autoCheckCell = self.tableView.cellForRow(at: idx) as? AutoServerCheckTableViewCell {
-                autoCheckCell.refreshState(
-                    isOn: SystemDiagnosticEngine.shared.isAutoServerCheckEnabled,
-                    isExpanded: self.isAutoServerCheckExpanded,
-                    isFirstRow: idx.row == 0,
-                    isLastRow: idx.row == totalRows - 1
-                )
-                autoCheckCell.layoutIfNeeded()
             }
         } completion: { [weak self] _ in
             self?.restoreVisibleCellsCardBackground()
@@ -3516,11 +3265,6 @@ extension SettingsViewController
             if activeItems[indexPath.row] == .appearance {
                 return self.isAppearanceExpanded ? 104.0 : 50.0
             }
-            if activeItems[indexPath.row] == .autoServerCheck {
-                return self.isAutoServerCheckExpanded
-                    ? AutoServerCheckTableViewCell.expandedHeight(for: tableView.bounds.width)
-                    : 50.0
-            }
             let baseHeight = super.tableView(tableView, heightForRowAt: activeItems[indexPath.row].originalIndexPath)
             return max(baseHeight, 50.0)
         }
@@ -3538,17 +3282,6 @@ extension SettingsViewController
             appearanceCell.refreshAppearance(
                 selected: SettingsAppearanceMode.current,
                 isExpanded: self.isAppearanceExpanded,
-                isFirstRow: indexPath.row == 0,
-                isLastRow: indexPath.row == totalRows - 1
-            )
-            return
-        }
-
-        if let autoCheckCell = cell as? AutoServerCheckTableViewCell {
-            autoCheckCell.overrideUserInterfaceStyle = SettingsAppearanceMode.current.interfaceStyle
-            autoCheckCell.refreshState(
-                isOn: SystemDiagnosticEngine.shared.isAutoServerCheckEnabled,
-                isExpanded: self.isAutoServerCheckExpanded,
                 isFirstRow: indexPath.row == 0,
                 isLastRow: indexPath.row == totalRows - 1
             )
@@ -3600,7 +3333,7 @@ extension SettingsViewController
         if section == .advancedSettings {
             let activeItems = UnifiedSettingsItem.activeItems
             guard activeItems.indices.contains(indexPath.row) else { return 0 }
-            if activeItems[indexPath.row] == .appearance || activeItems[indexPath.row] == .autoServerCheck {
+            if activeItems[indexPath.row] == .appearance {
                 return 0
             }
             return super.tableView(tableView, indentationLevelForRowAt: activeItems[indexPath.row].originalIndexPath)
@@ -3650,22 +3383,6 @@ extension SettingsViewController
                 }
                 cell.onToggleExpanded = { [weak self] in
                     self?.toggleAppearanceVisibility()
-                }
-                return cell
-            }
-
-            if activeItems[indexPath.row] == .autoServerCheck {
-                let cell = tableView.dequeueReusableCell(withIdentifier: AutoServerCheckTableViewCell.reuseIdentifier) as? AutoServerCheckTableViewCell
-                    ?? AutoServerCheckTableViewCell(style: .default, reuseIdentifier: AutoServerCheckTableViewCell.reuseIdentifier)
-                cell.overrideUserInterfaceStyle = SettingsAppearanceMode.current.interfaceStyle
-                cell.refreshState(
-                    isOn: SystemDiagnosticEngine.shared.isAutoServerCheckEnabled,
-                    isExpanded: self.isAutoServerCheckExpanded,
-                    isFirstRow: indexPath.row == 0,
-                    isLastRow: indexPath.row == activeItems.count - 1
-                )
-                cell.onToggleSwitch = { enabled in
-                    SystemDiagnosticEngine.shared.isAutoServerCheckEnabled = enabled
                 }
                 return cell
             }
@@ -3820,21 +3537,12 @@ extension SettingsViewController
 
         if section == .advancedSettings {
             let activeItems = UnifiedSettingsItem.activeItems
-            if activeItems.indices.contains(indexPath.row) {
-                if activeItems[indexPath.row] == .appearance {
-                    #if !os(tvOS)
-                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                    #endif
-                    self.toggleAppearanceVisibility()
-                    return
-                }
-                if activeItems[indexPath.row] == .autoServerCheck {
-                    #if !os(tvOS)
-                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                    #endif
-                    self.toggleAutoServerCheckVisibility()
-                    return
-                }
+            if activeItems.indices.contains(indexPath.row), activeItems[indexPath.row] == .appearance {
+                #if !os(tvOS)
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                #endif
+                self.toggleAppearanceVisibility()
+                return
             }
         }
 
@@ -3878,9 +3586,6 @@ extension SettingsViewController
 
             case .anisetteServers:
                 self.presentAnisetteSheet()
-
-            case .autoServerCheck:
-                self.toggleAutoServerCheckVisibility()
 
             case .pairingAndDevices:
                 self.presentPairingSheet()

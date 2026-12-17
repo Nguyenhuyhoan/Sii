@@ -5,8 +5,6 @@
 //
 
 @preconcurrency import UIKit
-@preconcurrency import BackgroundTasks
-@preconcurrency import UserNotifications
 import CoreData
 import Darwin
 import Network
@@ -15,7 +13,6 @@ import SideSign
 
 extension Notification.Name {
     static let anisetteActiveServerDidChange = Notification.Name("SideStore.AnisetteActiveServerDidChange")
-    static let autoAnisetteCheckSettingDidChange = Notification.Name("SideStore.AutoAnisetteCheckSettingDidChange")
 }
 
 private enum DiagnosticSerialHelper {
@@ -924,232 +921,6 @@ final class SystemDiagnosticEngine
         }
     }
 
-    nonisolated static let autoServerCheckBGTaskID = "com.sidestore.anisette.autocheck5h"
-    nonisolated static let autoServerCheckInterval: TimeInterval = 5 * 3600
-    private nonisolated static let autoServerCheckEnabledKey = "com.sidestore.settings.autoAnisetteCheckEnabled"
-    private nonisolated static let autoServerCheckLastRunKey = "com.sidestore.settings.autoAnisetteCheckLastRun"
-
-    private var didRegisterAutoCheckBGTask = false
-    private var headlessAutoCheckTask: Task<Void, Never>?
-
-    var isAutoServerCheckEnabled: Bool {
-        get {
-            if UserDefaults.standard.object(forKey: Self.autoServerCheckEnabledKey) == nil {
-                return true
-            }
-            return UserDefaults.standard.bool(forKey: Self.autoServerCheckEnabledKey)
-        }
-        set {
-            UserDefaults.standard.set(newValue, forKey: Self.autoServerCheckEnabledKey)
-            NotificationCenter.default.post(
-                name: .autoAnisetteCheckSettingDidChange,
-                object: nil,
-                userInfo: ["enabled": newValue]
-            )
-            if newValue {
-                Task {
-                    _ = try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .badge, .provisional])
-                }
-                scheduleNextAutoServerCheckIfNeeded()
-            } else {
-                headlessAutoCheckTask?.cancel()
-                headlessAutoCheckTask = nil
-                BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: Self.autoServerCheckBGTaskID)
-                debugLog("[AutoDoctor-5h] Đã tắt tự động kiểm tra máy chủ ngầm.")
-            }
-        }
-    }
-
-    func registerAutoServerCheckBGTaskIfNeeded()
-    {
-        guard !didRegisterAutoCheckBGTask else { return }
-        didRegisterAutoCheckBGTask = true
-
-        BGTaskScheduler.shared.register(forTaskWithIdentifier: Self.autoServerCheckBGTaskID, using: nil) { task in
-            guard let refreshTask = task as? BGAppRefreshTask else {
-                task.setTaskCompleted(success: false)
-                return
-            }
-            Self.handleAutoCheckBGTask(refreshTask)
-        }
-
-        scheduleNextAutoServerCheckIfNeeded()
-    }
-
-    func scheduleNextAutoServerCheckIfNeeded()
-    {
-        guard isAutoServerCheckEnabled else {
-            BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: Self.autoServerCheckBGTaskID)
-            return
-        }
-
-        let request = BGAppRefreshTaskRequest(identifier: Self.autoServerCheckBGTaskID)
-        request.earliestBeginDate = Date(timeIntervalSinceNow: Self.autoServerCheckInterval)
-        do {
-            try BGTaskScheduler.shared.submit(request)
-            debugLog("[AutoDoctor-5h] Đã đặt lịch kiểm tra máy chủ ngầm sau 5 giờ.")
-        } catch {
-            debugLog("[AutoDoctor-5h] Không thể đặt lịch BGTask: \(error.localizedDescription)")
-        }
-    }
-
-    nonisolated private static func handleAutoCheckBGTask(_ task: BGAppRefreshTask)
-    {
-        let workTask = Task { @MainActor in
-            SystemDiagnosticEngine.shared.scheduleNextAutoServerCheckIfNeeded()
-            await SystemDiagnosticEngine.shared.startHeadlessAutoServerCheck(forceRun: true)
-        }
-
-        task.expirationHandler = {
-            workTask.cancel()
-            Task { @MainActor in
-                SystemDiagnosticEngine.shared.headlessAutoCheckTask?.cancel()
-                SystemDiagnosticEngine.shared.headlessAutoCheckTask = nil
-            }
-        }
-
-        Task {
-            _ = await workTask.value
-            task.setTaskCompleted(success: !workTask.isCancelled)
-        }
-    }
-
-    func startHeadlessAutoServerCheck(forceRun: Bool = false) async
-    {
-        guard isAutoServerCheckEnabled else { return }
-        guard !isRunningFullDiagnostic, !isRunningBackgroundCheck else { return }
-        guard !hasActiveAppRefreshOrInstall(includeStoreApps: false) else { return }
-
-        let now = Date().timeIntervalSince1970
-        if !forceRun {
-            let lastRun = UserDefaults.standard.double(forKey: Self.autoServerCheckLastRunKey)
-            if (now - lastRun) < (4.5 * 3600) {
-                return
-            }
-        }
-
-        let task = Task { @MainActor [weak self] in
-            guard let self else { return }
-            await self.performHeadlessAutoServerCheckBody()
-        }
-        headlessAutoCheckTask = task
-        await task.value
-        if headlessAutoCheckTask == task {
-            headlessAutoCheckTask = nil
-        }
-    }
-
-    private func performHeadlessAutoServerCheckBody() async
-    {
-        guard isAutoServerCheckEnabled, !Task.isCancelled else { return }
-        guard await DiagnosticNetworkProbe.hasActiveInternetConnection() else { return }
-        guard let adsid = AuthManager.shared.adsid, !adsid.isEmpty,
-              let xcodeToken = AuthManager.shared.xcodeToken, !xcodeToken.isEmpty else { return }
-        guard !hasActiveAppRefreshOrInstall(includeStoreApps: false) else { return }
-
-        isRunningBackgroundCheck = true
-        isRunning = true
-        defer {
-            isRunningBackgroundCheck = false
-            isRunning = isRunningFullDiagnostic
-        }
-
-        UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: Self.autoServerCheckLastRunKey)
-
-        let cachedItems = await AnisetteServersManager.shared.loadLocalServers()
-        let beforeServer = self.resolveCurrentAnisetteServer(cachedItems: cachedItems)
-        let beforeName = DiagnosticSerialHelper.conciseServerName(beforeServer?.name ?? "Hiện tại")
-        let beforeURLNorm = beforeServer?.url.absoluteString
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-            .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-            .lowercased()
-
-        let result = await self.verifyAndScanAnisetteServers(
-            isBackgroundCheck: true,
-            scanAlternativesIfCurrentFails: true,
-            onProgress: { msg in
-                debugLog("[AutoDoctor-5h] \(msg)")
-            },
-            onLiveSummaryUpdate: nil
-        )
-
-        guard !Task.isCancelled else { return }
-        self.latestStartupAnisetteSummary = result.summary
-
-        let afterServer = self.resolveCurrentAnisetteServer(cachedItems: cachedItems)
-        let afterURLNorm = afterServer?.url.absoluteString
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-            .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-            .lowercased()
-
-        switch result.summary
-        {
-        case .currentServerHealthy(_, let pingMs, _):
-            // Nếu URL sau kiểm tra đã khác trước kiểm tra -> Máy chủ cũ bị lỗi và hệ thống đã tự đổi sang SideStore (New)
-            if beforeURLNorm != afterURLNorm, let switchedNew = afterServer {
-                await sendSilentServerSwitchNotification(
-                    title: "Đã tự động đổi máy chủ Anisette",
-                    body: "Máy chủ [\(beforeName)] gặp sự cố. Hệ thống đã chuyển sang \(switchedNew.name) (\(pingMs)ms)."
-                )
-            }
-
-        case .currentFailedFoundAlternatives(let failedName, _, let healthyServers, _):
-            // Cả máy chủ hiện tại & SideStore (New) đều chết -> Chọn máy chủ sống thật và có tốc độ phản hồi nhanh nhất
-            let fastestHealthy = healthyServers.min { lhs, rhs in
-                if lhs.pingMs != rhs.pingMs { return lhs.pingMs < rhs.pingMs }
-                return lhs.totalMs < rhs.totalMs
-            }
-
-            if let best = fastestHealthy {
-                self.switchActiveAnisetteServer(to: best)
-                self.latestStartupAnisetteSummary = .currentServerHealthy(
-                    serverLabel: best.name,
-                    pingMs: best.pingMs,
-                    totalMs: best.totalMs
-                )
-
-                let bodyText: String
-                if beforeURLNorm == "https://new.ani.sidestore.io" {
-                    bodyText = "Máy chủ [\(failedName)] gặp sự cố. Đã dò và chuyển sang máy chủ ổn định nhanh nhất: \(best.name) (\(best.pingMs)ms)."
-                } else {
-                    bodyText = "Máy chủ [\(failedName)] và SideStore (New) đều lỗi. Đã chuyển sang máy chủ ổn định nhanh nhất: \(best.name) (\(best.pingMs)ms)."
-                }
-
-                await sendSilentServerSwitchNotification(
-                    title: "Đã tự động đổi máy chủ Anisette",
-                    body: bodyText
-                )
-            }
-
-        default:
-            break
-        }
-    }
-
-    private nonisolated func sendSilentServerSwitchNotification(title: String, body: String) async
-    {
-        let center = UNUserNotificationCenter.current()
-        let settings = await center.notificationSettings()
-        if settings.authorizationStatus == .notDetermined {
-            _ = try? await center.requestAuthorization(options: [.alert, .badge, .provisional])
-        }
-
-        let content = UNMutableNotificationContent()
-        content.title = title
-        content.body = body
-        content.sound = nil // Tuyệt đối không phát âm thanh
-        if #available(iOS 15.0, *) {
-            content.interruptionLevel = .passive // Thông báo im lặng, không làm sáng màn hình
-        }
-
-        let request = UNNotificationRequest(
-            identifier: "SideStore.SilentAutoCheck.\(UUID().uuidString)",
-            content: content,
-            trigger: nil
-        )
-        try? await center.add(request)
-    }
-
     /// Dừng ngay lập tức tiến trình kiểm tra máy chủ Anisette chạy ngầm (khi người dùng chủ động nhấn Khám bệnh, Làm mới/Cài đặt app hoặc đã chọn đổi máy chủ)
     func cancelBackgroundStartupCheck(dismissPopup: Bool = true)
     {
@@ -1160,10 +931,6 @@ final class SystemDiagnosticEngine
             debugLog("[AutoDoctor] Stopping background startup Anisette server check immediately.")
             task.cancel()
             backgroundStartupTask = nil
-        }
-        if let headlessTask = headlessAutoCheckTask {
-            headlessTask.cancel()
-            headlessAutoCheckTask = nil
         }
         isRunningBackgroundCheck = false
         isRunning = isRunningFullDiagnostic

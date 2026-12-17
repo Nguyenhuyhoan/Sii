@@ -1714,12 +1714,76 @@ fileprivate struct GitHubFileResponse: Decodable {
     let encoding: String?
 }
 
+fileprivate enum ChatMessagesDiskCache {
+    private struct PersistedSnapshot: Codable {
+        let etag: String?
+        let sha: String?
+        let messages: [LiveChatMessage]
+    }
+
+    private static let ioLock = NSLock()
+
+    private static var cacheFileURL: URL {
+        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
+            ?? FileManager.default.temporaryDirectory
+        let folder = base.appendingPathComponent("VerifiedQAChatCache", isDirectory: true)
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        return folder.appendingPathComponent("qa_chat_cache_v1.json")
+    }
+
+    static func loadSnapshot() -> (messages: [LiveChatMessage], etag: String?, sha: String?) {
+        ioLock.withLock {
+            guard let data = try? Data(contentsOf: cacheFileURL),
+                  let decoded = try? JSONDecoder().decode(PersistedSnapshot.self, from: data) else {
+                return ([], nil, nil)
+            }
+            let valid = decoded.messages
+                .filter { $0.isDeleted != true }
+                .sorted { $0.timestampMs < $1.timestampMs }
+            return (valid, decoded.etag, decoded.sha)
+        }
+    }
+
+    static func saveSnapshot(messages: [LiveChatMessage], etag: String?, sha: String?) {
+        let valid = messages
+            .filter { $0.isDeleted != true }
+            .sorted { $0.timestampMs < $1.timestampMs }
+        let trimmed = valid.count > ChatBackendConfig.maxStoredMessages
+            ? Array(valid.suffix(ChatBackendConfig.maxStoredMessages))
+            : valid
+        let snapshot = PersistedSnapshot(etag: etag, sha: sha, messages: trimmed)
+
+        Task.detached(priority: .utility) {
+            guard let data = try? JSONEncoder().encode(snapshot) else { return }
+            Self.ioLock.withLock {
+                try? data.write(to: Self.cacheFileURL, options: .atomic)
+            }
+        }
+    }
+}
+
 fileprivate actor GitHubChatTxtRepository {
     static let shared = GitHubChatTxtRepository()
 
     private var lastETag: String?
     private var lastKnownSHA: String?
     private var cachedMessages: [LiveChatMessage] = []
+
+    private init() {
+        let disk = ChatMessagesDiskCache.loadSnapshot()
+        self.cachedMessages = disk.messages
+        self.lastETag = disk.etag
+        self.lastKnownSHA = disk.sha
+    }
+
+    private func persistCurrentState() {
+        ChatMessagesDiskCache.saveSnapshot(
+            messages: cachedMessages,
+            etag: lastETag,
+            sha: lastKnownSHA
+        )
+    }
 
     private var contentsBaseURL: URL {
         URL(string: "https://api.github.com/repos/\(ChatBackendConfig.storageOwner)/\(ChatBackendConfig.chatRepo)/contents/\(ChatBackendConfig.chatFilePath)")!
@@ -1737,7 +1801,7 @@ fileprivate actor GitHubChatTxtRepository {
         var token = try? await NetlifyUnknowTokenResolver.shared.resolveGitHubToken()
         for attempt in 0..<2 {
             var apiReq = try GitHubAPI.request(contentsAPIURL, token: token, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData)
-            if !forceIgnoreETag, let etag = lastETag {
+            if !forceIgnoreETag, let etag = lastETag, !cachedMessages.isEmpty {
                 apiReq.setValue(etag, forHTTPHeaderField: "If-None-Match")
             }
 
@@ -1760,6 +1824,7 @@ fileprivate actor GitHubChatTxtRepository {
                         decodedContent = String(data: rawBytes, encoding: .utf8) ?? ""
                     }
                     cachedMessages = Self.parseChatTxt(decodedContent)
+                    persistCurrentState()
                     return cachedMessages
                 } else if (http.statusCode == 401 || http.statusCode == 403) && attempt == 0 {
                     await NetlifyUnknowTokenResolver.shared.invalidateToken()
@@ -1770,8 +1835,10 @@ fileprivate actor GitHubChatTxtRepository {
                         token = try? await NetlifyUnknowTokenResolver.shared.resolveGitHubToken(forceRefresh: true)
                         continue
                     }
+                    lastETag = nil
                     lastKnownSHA = nil
                     cachedMessages = []
+                    persistCurrentState()
                     return []
                 }
             }
@@ -1790,11 +1857,12 @@ fileprivate actor GitHubChatTxtRepository {
             let latestParsedTs = parsed.last?.timestampMs ?? 0
             if cachedMessages.isEmpty || latestParsedTs >= latestCachedTs {
                 cachedMessages = parsed
+                persistCurrentState()
             }
             return cachedMessages
         }
 
-        return cachedMessages
+        throw NSError(domain: "ChatSync", code: -1009, userInfo: [NSLocalizedDescriptionKey: "Chưa kết nối được máy chủ đồng bộ."])
     }
 
     func mutateChatTxt(commitMessage: String, mutator: @Sendable ([LiveChatMessage]) -> [LiveChatMessage]) async throws -> [LiveChatMessage] {
@@ -1825,6 +1893,7 @@ fileprivate actor GitHubChatTxtRepository {
                 }
                 lastETag = nil
                 cachedMessages = updatedList
+                persistCurrentState()
                 return updatedList
             } else if http.statusCode == 409 || http.statusCode == 422 {
                 try? await Task.sleep(nanoseconds: UInt64(250_000_000 * (attempt + 1)))
@@ -2131,6 +2200,10 @@ final class GitHubRealtimeChatViewModel: ObservableObject {
 
     init() {
         self.currentUser = ChatKeychainStore.loadUser()
+        let cached = ChatMessagesDiskCache.loadSnapshot().messages
+        if !cached.isEmpty {
+            self.messages = cached
+        }
     }
 
     var canSendCurrentInput: Bool {
@@ -2351,6 +2424,12 @@ final class GitHubRealtimeChatViewModel: ObservableObject {
 
     func startConnection() {
         guard syncPollingTask == nil else { return }
+        if messages.isEmpty {
+            let cached = ChatMessagesDiskCache.loadSnapshot().messages
+            if !cached.isEmpty {
+                messages = cached
+            }
+        }
         isLoadingHistory = messages.isEmpty
 
         syncPollingTask = Task { [weak self] in
@@ -2363,6 +2442,7 @@ final class GitHubRealtimeChatViewModel: ObservableObject {
                     self.isConnected = true
                     self.isLoadingHistory = false
                 } catch {
+                    self.isConnected = false
                     self.isLoadingHistory = false
                 }
                 try? await Task.sleep(nanoseconds: 25_000_000_000)

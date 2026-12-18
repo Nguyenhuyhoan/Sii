@@ -94,9 +94,10 @@ final class PipelineExecutor: @unchecked Sendable {
                 }
                 
                 if let phase = Self.monitoredPhase(for: step) {
+                    let isAppInactive = await MainActor.run { UIApplication.shared.applicationState != .active }
                     let isRunningInBackgroundOrShortcut = CellularRefreshManager.shared.isShortcutTwoStageMode
                         || CellularRefreshManager.shared.isActivelyInjectingInBackground
-                        || (await MainActor.run { UIApplication.shared.applicationState != .active })
+                        || isAppInactive
                     
                     // Khi chạy ngầm / qua Phím tắt trên màn hình khóa:
                     // KHÔNG bật hộp thoại UI (tránh treo 24s) và ném thẳng lỗi thật về PipelineRunner / RefreshAllAppsIntent
@@ -717,6 +718,12 @@ extension PipelineExecutor {
         
         let enrichedError = NSError(domain: cleanDomain, code: cleanCode, userInfo: cleanUserInfo)
         
+        struct UncheckedSendableBox<Value>: @unchecked Sendable {
+            let value: Value
+        }
+        let sendableFallbackApp = UncheckedSendableBox(value: fallbackApp)
+        let sendableLoggedOp = UncheckedSendableBox(value: loggedOperation)
+        
         await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
             DatabaseManager.shared.persistentContainer.performBackgroundTask { bgContext in
                 bgContext.mergePolicy = NSMergeByPropertyObjectTrumpMergePolicy
@@ -763,7 +770,7 @@ extension PipelineExecutor {
                     resolvedApp = installed
                 } else if let store = matchedStoreApp {
                     resolvedApp = store
-                } else if let fallback = fallbackApp {
+                } else if let fallback = sendableFallbackApp.value {
                     resolvedApp = fallback
                 } else {
                     resolvedApp = AnyApp(
@@ -778,7 +785,7 @@ extension PipelineExecutor {
                     error: enrichedError,
                     app: resolvedApp,
                     date: Date(),
-                    operation: loggedOperation,
+                    operation: sendableLoggedOp.value,
                     context: bgContext
                 )
                 

@@ -27,8 +27,21 @@ public final class AppBootManager {
         get { lock.withLock { cachedNeedsSideJITPrompt } }
         set { lock.withLock { cachedNeedsSideJITPrompt = newValue } }
     }
+
+    private var foregroundSyncObserver: NSObjectProtocol?
     
-    private init() {}
+    private init() {
+        foregroundSyncObserver = NotificationCenter.default.addObserver(
+            forName: UIApplication.didBecomeActiveNotification,
+            object: nil,
+            queue: .main
+        ) { _ in
+            guard UIApplication.shared.applicationState == .active else { return }
+            Task.detached(priority: .utility) {
+                await AnisetteServersManager.shared.ensureEmergencyBackupOnForegroundOpen()
+            }
+        }
+    }
 
     public nonisolated func startMinimuxer(pairingFile: String) async throws {
         if UserDefaults.standard.enableEMPforWireguard {
@@ -94,6 +107,15 @@ public final class AppBootManager {
     }
     
     public nonisolated func performBootSequence() async {
+        let isForegroundActive = await MainActor.run {
+            UIApplication.shared.applicationState == .active
+        }
+        if isForegroundActive {
+            Task.detached(priority: .utility) {
+                await AnisetteServersManager.shared.ensureEmergencyBackupOnForegroundOpen()
+            }
+        }
+
         PairingFileManager.shared.migratePairingFilesIfNeeded()
         
         guard let pf = PairingFileManager.shared.fetchPairingFile() else {

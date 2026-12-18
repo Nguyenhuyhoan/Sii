@@ -43,17 +43,114 @@ public struct AnisetteConfig: Codable, Equatable {
     }
 }
 
+private final class OvernightAnisetteIdentityVault: @unchecked Sendable {
+    static let shared = OvernightAnisetteIdentityVault()
+
+    private struct Payload: Codable {
+        var identifier: String?
+        var adiBlob: String?
+    }
+
+    private let lock = NSLock()
+    private var memoryCache: Payload?
+
+    private var vaultURL: URL {
+        let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
+        let dir = appSupport.appendingPathComponent("SideStore", isDirectory: true)
+        if !FileManager.default.fileExists(atPath: dir.path) {
+            try? FileManager.default.createDirectory(
+                at: dir,
+                withIntermediateDirectories: true,
+                attributes: [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication]
+            )
+        }
+        return dir.appendingPathComponent("anisette-identity-vault.json")
+    }
+
+    private func loadUnlocked() -> Payload {
+        if let cached = memoryCache {
+            return cached
+        }
+        guard let data = try? Data(contentsOf: vaultURL),
+              let decoded = try? Foundation.JSONDecoder().decode(Payload.self, from: data) else {
+            let empty = Payload()
+            memoryCache = empty
+            return empty
+        }
+        memoryCache = decoded
+        return decoded
+    }
+
+    private func persistUnlocked(_ payload: Payload) {
+        memoryCache = payload
+        guard let data = try? Foundation.JSONEncoder().encode(payload) else { return }
+        try? data.write(to: vaultURL, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+    }
+
+    func readIdentifier(keychainValue: String?) -> String? {
+        lock.lock()
+        defer { lock.unlock() }
+        var current = loadUnlocked()
+        if let kc = keychainValue, !kc.isEmpty {
+            if current.identifier != kc {
+                current.identifier = kc
+                persistUnlocked(current)
+            }
+            return kc
+        }
+        return current.identifier
+    }
+
+    func writeIdentifier(_ newValue: String?) {
+        lock.lock()
+        defer { lock.unlock() }
+        var current = loadUnlocked()
+        guard current.identifier != newValue else { return }
+        current.identifier = newValue
+        persistUnlocked(current)
+    }
+
+    func readAdiBlob(keychainValue: String?) -> String? {
+        lock.lock()
+        defer { lock.unlock() }
+        var current = loadUnlocked()
+        if let kc = keychainValue, !kc.isEmpty {
+            if current.adiBlob != kc {
+                current.adiBlob = kc
+                persistUnlocked(current)
+            }
+            return kc
+        }
+        return current.adiBlob
+    }
+
+    func writeAdiBlob(_ newValue: String?) {
+        lock.lock()
+        defer { lock.unlock() }
+        var current = loadUnlocked()
+        guard current.adiBlob != newValue else { return }
+        current.adiBlob = newValue
+        persistUnlocked(current)
+    }
+}
+
 public actor AnisetteConfigManager {
     public static let shared = AnisetteConfigManager()
     
     public nonisolated var anisetteIdentifier: String? {
-        get { Keychain.shared.identifier }
-        set { Keychain.shared.identifier = newValue }
+        get { OvernightAnisetteIdentityVault.shared.readIdentifier(keychainValue: Keychain.shared.identifier) }
+        set {
+            Keychain.shared.identifier = newValue
+            OvernightAnisetteIdentityVault.shared.writeIdentifier(newValue)
+        }
     }
     
     public nonisolated var anisetteAdiBlob: String? {
-        get { Keychain.shared.adiPb }
-        set { Keychain.shared.adiPb = newValue }
+        get { OvernightAnisetteIdentityVault.shared.readAdiBlob(keychainValue: Keychain.shared.adiPb) }
+        set {
+            Keychain.shared.adiPb = newValue
+            OvernightAnisetteIdentityVault.shared.writeAdiBlob(newValue)
+        }
     }
     
     public func resolveDeviceIdentifier() -> UUID {
@@ -89,7 +186,7 @@ public actor AnisetteConfigManager {
         let encoder = Foundation.JSONEncoder()
         encoder.outputFormatting = .prettyPrinted
         if let data = try? encoder.encode(existing) {
-            try? data.write(to: serverHeadersFileURL, options: .atomic)
+            try? data.write(to: serverHeadersFileURL, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
         }
     }
     
@@ -175,7 +272,7 @@ public actor AnisetteConfigManager {
         let encoder = Foundation.JSONEncoder()
         encoder.outputFormatting = .prettyPrinted
         if let data = try? encoder.encode(config) {
-            try? data.write(to: configFileURL, options: .atomic)
+            try? data.write(to: configFileURL, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
         }
         let ud = UserDefaults.standard
         ud.customAnisetteClientInfo   = config.clientInfo

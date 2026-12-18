@@ -648,8 +648,10 @@ private enum ShortcutRefreshAuditRecorder
             ("Unable to connect to device.", "Không thể kết nối với thiết bị. Hãy kiểm tra lại LocalDevVPN hoặc tệp Pairing."),
             ("Invalid pairing file", "Tệp ghép đôi (Pairing file) không hợp lệ hoặc đã hết hạn"),
             ("No pairing file found", "Không tìm thấy tệp ghép đôi (Pairing file)"),
-            ("Your session has expired. Please sign in again.", "Phiên đăng nhập ID Apple đã hết hạn. Vui lòng đăng nhập lại."),
-            ("Your session has expired. Please log in.", "Phiên đăng nhập ID Apple đã hết hạn. Vui lòng đăng nhập lại."),
+            ("Your session has expired. Please sign in again.", "Phiên đăng nhập ID Apple đã hết hạn. Vui lòng mở SideStore đăng nhập lại."),
+            ("Your session has expired. Please log in. (-1)", "Phiên đăng nhập ID Apple đã hết hạn. Vui lòng mở SideStore đăng nhập lại."),
+            ("Your session has expired. Please log in.", "Phiên đăng nhập ID Apple đã hết hạn. Vui lòng mở SideStore đăng nhập lại."),
+            ("Your session has expired", "Phiên đăng nhập ID Apple đã hết hạn"),
             ("Maximum number of App IDs reached", "Đã đạt giới hạn tối đa 10 App ID của tài khoản Apple miễn phí"),
             ("You cannot activate more than 3 apps", "Tài khoản miễn phí không thể kích hoạt quá 3 ứng dụng cùng lúc"),
             ("The app is invalid.", "Tệp ứng dụng (.ipa) không hợp lệ hoặc bị hỏng."),
@@ -708,12 +710,21 @@ private enum ShortcutRefreshAuditRecorder
         let rawTitle = (nsError.userInfo[NSLocalizedFailureErrorKey] as? String)
             ?? (appName != nil ? "Failed to Refresh \(appName!)" : "Failed to Refresh Apps")
 
-        var rawDesc = nsError.localizedDescription.trimmingCharacters(in: .whitespacesAndNewlines)
+        let techDetails = PipelineExecutor.extractTechnicalDetails(error)
+        var rawDesc = techDetails.detailText.trimmingCharacters(in: .whitespacesAndNewlines)
+        if rawDesc.isEmpty
+        {
+            rawDesc = nsError.localizedDescription.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
         if let reason = nsError.localizedFailureReason?.trimmingCharacters(in: .whitespacesAndNewlines),
            !reason.isEmpty,
            !rawDesc.localizedCaseInsensitiveContains(reason)
         {
             rawDesc = rawDesc.isEmpty ? reason : "\(rawDesc) (\(reason))"
+        }
+        if PipelineExecutor.isAppleSessionExpiredError(error)
+        {
+            rawDesc = "Phiên đăng nhập ID Apple đã hết hạn và không thể tự cấp lại ngầm (tài khoản yêu cầu xác thực 2 yếu tố 2FA). Vui lòng mở ứng dụng SideStore đăng nhập lại 1 lần."
         }
         if rawDesc.isEmpty
         {

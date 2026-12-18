@@ -55,15 +55,37 @@ final class PipelineExecutor: @unchecked Sendable {
                     }
                 }
                 
-                if let result = try await executeStep(
-                    step,
-                    context: context,
-                    appOperation: operation,
-                    group: group,
-                    downloadingApp: downloadingApp,
-                    permissionsMode: permissionsMode,
-                    progress: operationProgress
-                ) {
+                let stepOutput: InstalledApp?
+                do {
+                    stepOutput = try await executeStep(
+                        step,
+                        context: context,
+                        appOperation: operation,
+                        group: group,
+                        downloadingApp: downloadingApp,
+                        permissionsMode: permissionsMode,
+                        progress: operationProgress
+                    )
+                } catch {
+                    if !Self.isCancellationError(error) && Self.isAppleSessionExpiredError(error) {
+                        debugLog("[PipelineExecutor] Detected expired Apple session at step .\(step); recovering session silently and retrying once...")
+                        _ = try? await AuthManager.shared.recoverFromExpiredSession()
+                        context.prepareForStepRetry(step)
+                        stepOutput = try await executeStep(
+                            step,
+                            context: context,
+                            appOperation: operation,
+                            group: group,
+                            downloadingApp: downloadingApp,
+                            permissionsMode: permissionsMode,
+                            progress: nil
+                        )
+                    } else {
+                        throw error
+                    }
+                }
+                
+                if let result = stepOutput {
                     finalApp = result
                 }
             } catch {
@@ -72,9 +94,20 @@ final class PipelineExecutor: @unchecked Sendable {
                 }
                 
                 if let phase = Self.monitoredPhase(for: step) {
+                    let isRunningInBackgroundOrShortcut = CellularRefreshManager.shared.isShortcutTwoStageMode
+                        || CellularRefreshManager.shared.isActivelyInjectingInBackground
+                        || (await MainActor.run { UIApplication.shared.applicationState != .active })
+                    
+                    // Khi chạy ngầm / qua Phím tắt trên màn hình khóa:
+                    // KHÔNG bật hộp thoại UI (tránh treo 24s) và ném thẳng lỗi thật về PipelineRunner / RefreshAllAppsIntent
+                    // (không ghi trùng LoggedError lần 1 ở đây vì PipelineRunner/ShortcutRefreshAuditRecorder sẽ ghi chuẩn xác nguyên nhân gốc).
+                    if isRunningInBackgroundOrShortcut {
+                        throw error
+                    }
+
                     let actionTitle = Self.actionFailureTitle(for: operation)
                     
-                    // 1. Lưu lỗi trực tiếp vào CoreData (LoggedError) để hiển thị trong ErrorLogViewController
+                    // 1. Lưu lỗi trực tiếp vào CoreData (LoggedError) để hiển thị trong ErrorLogViewController (khi mở app trực tiếp)
                     await Self.recordDiagnosticErrorToDatabase(
                         for: group,
                         error: error,
@@ -83,7 +116,7 @@ final class PipelineExecutor: @unchecked Sendable {
                         operation: operation
                     )
                     
-                    // 2. Hiển thị bảng thông báo lỗi CSS duy nhất 1 lần với Chi tiết kỹ thuật trực tiếp
+                    // 2. Hiển thị bảng thông báo lỗi CSS duy nhất 1 lần với Chi tiết kỹ thuật trực tiếp (chỉ khi mở app trực tiếp)
                     await Self.presentDiagnosticErrorAlertOnce(
                         for: group,
                         phase: phase,
@@ -392,9 +425,9 @@ extension PipelineExecutor {
     private static var lastAlertDismissTimestamp: CFAbsoluteTime = 0
     private static var lastDatabaseLogTimestamp: CFAbsoluteTime = 0
 
-    /// Kiểm tra xem lỗi có phải là lỗi đã bị huỷ (bao gồm cả `OperationError.cancelled`)
+    /// Kiểm tra xem bản thân `error` có phải là lỗi huỷ hay không (Không dùng `Task.isCancelled` để tránh xoá nhầm lỗi thật)
     static func isCancellationError(_ error: Error) -> Bool {
-        if Task.isCancelled || error is CancellationError {
+        if error is CancellationError {
             return true
         }
         let nsErr = error as NSError
@@ -411,6 +444,20 @@ extension PipelineExecutor {
             return true
         }
         return false
+    }
+
+    /// Kiểm tra lỗi hết hạn phiên đăng nhập Apple ID trên cả tiếng Anh, tiếng Việt và mã lỗi nội bộ
+    static func isAppleSessionExpiredError(_ error: Error) -> Bool {
+        let tech = Self.extractTechnicalDetails(error)
+        let combined = "\(tech.detailText) \(String(describing: error))".lowercased()
+        return combined.contains("session has expired")
+            || combined.contains("session expired")
+            || combined.contains("invalidsession")
+            || combined.contains("invalid session")
+            || combined.contains("please log in")
+            || combined.contains("please sign in")
+            || combined.contains("phiên đăng nhập")
+            || (combined.contains("phiên") && combined.contains("hết hạn"))
     }
 
     /// Kiểm tra xem `RefreshGroup` này đã từng hiển thị bảng thông báo lỗi hay chưa
@@ -781,6 +828,15 @@ extension PipelineExecutor {
             loggedOperation: inferredOperation,
             fallbackApp: nil
         )
+        
+        // Tuyệt đối không bật hộp thoại UI chờ bấm nút khi đang chạy ngầm dưới màn hình khóa hoặc chạy qua Phím tắt
+        if CellularRefreshManager.shared.isShortcutTwoStageMode
+            || CellularRefreshManager.shared.isActivelyInjectingInBackground
+            || UIApplication.shared.applicationState != .active
+        {
+            debugLog("[PipelineExecutor] Skipping interactive error modal in background/Shortcut mode for step: \(stepName)")
+            return
+        }
         
         guard Self.tryAcquireAlertPresentation(for: group) else {
             debugLog("[PipelineExecutor] Suppressed duplicate diagnostic alert for step: \(stepName)")

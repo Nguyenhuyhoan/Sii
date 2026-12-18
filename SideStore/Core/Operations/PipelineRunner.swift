@@ -190,9 +190,10 @@ final class PipelineRunner: Sendable
         let isCellularRefreshGroup = isCellularActive && allAreRefresh
         group.isCellularRefreshGroup = isCellularRefreshGroup
         
+        let isAppInactive = await MainActor.run { UIApplication.shared.applicationState != .active }
         let isRunningInBackgroundOrShortcut = CellularRefreshManager.shared.isShortcutTwoStageMode
             || CellularRefreshManager.shared.isActivelyInjectingInBackground
-            || (await MainActor.run { UIApplication.shared.applicationState != .active })
+            || isAppInactive
 
         // Không bắt buộc Wi-Fi ở đầu nếu đang ở chế độ 4G (cả khi Cài IPA lẫn Làm mới ứng dụng)
         if !isCellularActive {

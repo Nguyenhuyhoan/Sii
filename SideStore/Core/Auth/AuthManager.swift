@@ -471,6 +471,7 @@ public final class AuthManager: @unchecked Sendable {
     public func recoverFromExpiredSession() async throws -> ALTAppleAPISession {
         return try await TaskChainCoalescer.shared.coalesce(key: "apple_auth_session_recovery") {
             debugLog("[AuthManager] Recovering from expired Apple API session...")
+            let previousToken = self.xcodeToken
             self.session = nil
             self.sessionTimestampLock.withLock {
                 self.lastSessionTimestamp = 0
@@ -479,8 +480,9 @@ public final class AuthManager: @unchecked Sendable {
 
             let freshAnisetteData = try await AnisetteProvider.fetch()
             let xcodeVersion = await AnisetteConfigManager.shared.resolvedXcodeVersion()
+            var renewalError: Error?
 
-            // Nếu có lưu sẵn Apple ID & mật khẩu, tự động xin cấp lại xcodeToken mới ngầm với chốt ngắt cứng phi cấu trúc 5.5 giây (không bao giờ treo TaskGroup khi khóa màn hình)
+            // Nếu có lưu sẵn Apple ID & mật khẩu, tự động xin cấp lại xcodeToken mới ngầm với chốt ngắt cứng phi cấu trúc 12 giây (đủ thời gian bắt tay SRP trên 4G, không treo TaskGroup khi khóa màn hình)
             if let appleID = self.currentAppleID?.trimmingCharacters(in: .whitespacesAndNewlines),
                !appleID.isEmpty,
                let password = self.password,
@@ -503,7 +505,7 @@ public final class AuthManager: @unchecked Sendable {
                         }
                     }
                     let timerTask = Task {
-                        try? await Task.sleep(nanoseconds: 5_500_000_000)
+                        try? await Task.sleep(nanoseconds: 12_000_000_000)
                         guard !Task.isCancelled else { return }
                         timeoutGate.resumeOnce(with: .failure(CancellationError()))
                         signInWorker.cancel()
@@ -525,14 +527,17 @@ public final class AuthManager: @unchecked Sendable {
                     debugLog("[AuthManager] Silently renewed expired Apple API session token successfully.")
                     return renewedSession
                 } catch {
-                    debugLog("[AuthManager] Silent Apple ID token renewal skipped/failed (\(error)); falling back to fresh Anisette session.")
+                    renewalError = error
+                    debugLog("[AuthManager] Silent Apple ID token renewal failed (\(error)).")
                 }
             }
 
+            // Không dùng lại xcodeToken cũ vừa bị máy chủ Apple từ chối hết hạn để tránh retry vô ích gây chạm mốc timeout 2003
             guard let adsid = self.adsid,
-                  let xcodeToken = self.xcodeToken else
+                  let xcodeToken = self.xcodeToken,
+                  xcodeToken != previousToken else
             {
-                throw OperationError.notAuthenticated
+                throw renewalError ?? OperationError.notAuthenticated
             }
 
             let rebuiltSession = ALTAppleAPISession(

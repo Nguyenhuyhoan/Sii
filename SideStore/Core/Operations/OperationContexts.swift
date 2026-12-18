@@ -13,6 +13,52 @@ import Network
 import SideSign
 
 
+public enum AutomatedExecutionScope {
+    @TaskLocal public static var isUnattendedShortcutTask: Bool = false
+
+    private final class ActiveSessionsTracker: @unchecked Sendable {
+        static let shared = ActiveSessionsTracker()
+        private let lock = NSLock()
+        private var activeTokens = Set<UUID>()
+
+        func begin() -> UUID {
+            let token = UUID()
+            lock.lock()
+            activeTokens.insert(token)
+            lock.unlock()
+            return token
+        }
+
+        func end(_ token: UUID) {
+            lock.lock()
+            activeTokens.remove(token)
+            lock.unlock()
+        }
+
+        var hasActiveSession: Bool {
+            lock.lock()
+            defer { lock.unlock() }
+            return !activeTokens.isEmpty
+        }
+    }
+
+    @discardableResult
+    public static func beginSession() -> UUID {
+        ActiveSessionsTracker.shared.begin()
+    }
+
+    public static func endSession(_ token: UUID) {
+        ActiveSessionsTracker.shared.end(token)
+    }
+
+    public static var hasActiveAutomatedSession: Bool {
+        if isUnattendedShortcutTask {
+            return true
+        }
+        return ActiveSessionsTracker.shared.hasActiveSession
+    }
+}
+
 enum AlternateIconMode {
     case preserve
     case set(URL)
@@ -251,6 +297,12 @@ final class SharedPipelineContext: @unchecked Sendable
 
     private var rawPendingProfiles: [String: PendingProfileBatch] = [:]
     private var rawHasInjectedProfiles: Bool = false
+    private var rawIsAutomatedBackgroundRun: Bool = false
+
+    var isAutomatedBackgroundRun: Bool {
+        get { lock.withLock { rawIsAutomatedBackgroundRun } }
+        set { lock.withLock { rawIsAutomatedBackgroundRun = newValue } }
+    }
 
     var pendingProfiles: [String: PendingProfileBatch] {
         get { lock.withLock { rawPendingProfiles } }
@@ -299,6 +351,7 @@ class InstallAppOperationContext: PipelineOperationContext
     var useMainProfile = false
     var isFinished = false
     var isCellularRefreshGroup: Bool = false
+    var isAutomatedBackgroundRun: Bool = false
     var groupOperationsCount: Int = 1
 
     var overrideSigningCertificate: ALTCertificate?

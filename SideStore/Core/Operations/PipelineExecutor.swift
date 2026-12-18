@@ -80,6 +80,20 @@ final class PipelineExecutor: @unchecked Sendable {
                             permissionsMode: permissionsMode,
                             progress: nil
                         )
+                    } else if !Self.isCancellationError(error) && Self.isTransientWakeNetworkError(error, for: step) {
+                        debugLog("[PipelineExecutor] Detected transient cold-wake network/VPN hiccup at step .\(step); waiting 1.2s and retrying once...")
+                        try? await Task.sleep(nanoseconds: 1_200_000_000)
+                        AnisetteDataManager.shared.clearCache()
+                        context.prepareForStepRetry(step)
+                        stepOutput = try await executeStep(
+                            step,
+                            context: context,
+                            appOperation: operation,
+                            group: group,
+                            downloadingApp: downloadingApp,
+                            permissionsMode: permissionsMode,
+                            progress: nil
+                        )
                     } else {
                         throw error
                     }
@@ -459,6 +473,43 @@ extension PipelineExecutor {
             || combined.contains("please sign in")
             || combined.contains("phiên đăng nhập")
             || (combined.contains("phiên") && combined.contains("hết hạn"))
+    }
+
+    /// Kiểm tra lỗi rớt gói mạng/DNS/TLS thoáng qua lúc 6h sáng khi sóng 4G + VPN máy chủ vừa thức dậy sau đêm ngủ sâu
+    static func isTransientWakeNetworkError(_ error: Error, for step: PipelineStep) -> Bool {
+        switch step {
+        case .verifyCertificate,
+             .fetchProvisioningProfiles,
+             .prepareAppExtensionBundleIDs,
+             .updateAppCertificate:
+            break
+        default:
+            return false
+        }
+
+        let tech = Self.extractTechnicalDetails(error)
+        if tech.domain == NSURLErrorDomain {
+            let transientCodes: Set<Int> = [
+                NSURLErrorTimedOut,
+                NSURLErrorCannotFindHost,
+                NSURLErrorCannotConnectToHost,
+                NSURLErrorNetworkConnectionLost,
+                NSURLErrorDNSLookupFailed,
+                NSURLErrorNotConnectedToInternet,
+                NSURLErrorSecureConnectionFailed
+            ]
+            if transientCodes.contains(tech.code) {
+                return true
+            }
+        }
+
+        let lower = tech.detailText.lowercased()
+        return lower.contains("anisette")
+            || lower.contains("timed out")
+            || lower.contains("network connection was lost")
+            || lower.contains("appears to be offline")
+            || lower.contains("could not connect to the server")
+            || lower.contains("hostname could not be found")
     }
 
     /// Kiểm tra xem `RefreshGroup` này đã từng hiển thị bảng thông báo lỗi hay chưa

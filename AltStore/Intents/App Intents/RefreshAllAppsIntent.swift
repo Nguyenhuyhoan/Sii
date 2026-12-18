@@ -219,6 +219,70 @@ private final class LockedStringSet: @unchecked Sendable
     }
 }
 
+/// Xin ngay quyền thực thi nền (`beginBackgroundTask`) + chống bóp xung nhịp CPU/Socket lúc 6h sáng (`ProcessInfo.beginActivity`) ngay từ giây 0.00 của AppIntent
+@available(iOS 16, tvOS 16, *)
+private final class IntentBackgroundExecutionGuard: @unchecked Sendable
+{
+    private let lock = NSLock()
+    private var bgTaskID: UIBackgroundTaskIdentifier = .invalid
+    private var processActivityToken: NSObjectProtocol?
+    private let sessionToken: UUID
+
+    init(name: String)
+    {
+        self.sessionToken = AutomatedExecutionScope.beginSession()
+        self.processActivityToken = ProcessInfo.processInfo.beginActivity(
+            options: [.userInitiatedAllowingIdleSystemSleep, .latencyCritical],
+            reason: name
+        )
+    }
+
+    func acquireBackgroundAssertion(name: String) async
+    {
+        let newID = await MainActor.run {
+            UIApplication.shared.beginBackgroundTask(withName: name) { [weak self] in
+                guard let self else { return }
+                Task {
+                    await self.releaseBackgroundTaskOnly()
+                }
+            }
+        }
+        self.lock.lock()
+        self.bgTaskID = newID
+        self.lock.unlock()
+    }
+
+    private func releaseBackgroundTaskOnly() async
+    {
+        let idToEnd: UIBackgroundTaskIdentifier = self.lock.withLock {
+            let current = self.bgTaskID
+            self.bgTaskID = .invalid
+            return current
+        }
+        if idToEnd != .invalid
+        {
+            await MainActor.run {
+                UIApplication.shared.endBackgroundTask(idToEnd)
+            }
+        }
+    }
+
+    func endAll() async
+    {
+        let tokenToRelease: NSObjectProtocol? = self.lock.withLock {
+            let token = self.processActivityToken
+            self.processActivityToken = nil
+            return token
+        }
+        if let tokenToRelease
+        {
+            ProcessInfo.processInfo.endActivity(tokenToRelease)
+        }
+        AutomatedExecutionScope.endSession(self.sessionToken)
+        await self.releaseBackgroundTaskOnly()
+    }
+}
+
 /// Cầu giữ sống tiến trình SideStore trong RAM (tối đa 15s) giữa cuối Giai đoạn 1 và đầu Giai đoạn 2 để chống iOS Jetsam lúc ngủ qua đêm
 @available(iOS 16, tvOS 16, *)
 private final class StageTransitionKeepAlive: @unchecked Sendable
@@ -658,7 +722,10 @@ private enum ShortcutRefreshAuditRecorder
             ("Failed to verify code signature", "Xác thực chữ ký số (Code Signature) thất bại"),
             ("Certificate has been revoked", "Chứng chỉ phát triển đã bị thu hồi (Revoked)"),
             ("Anisette error", "Lỗi máy chủ xác thực Anisette"),
-            ("Failed to fetch Anisette data", "Không thể lấy dữ liệu xác thực Anisette")
+            ("Failed to fetch Anisette data", "Không thể lấy dữ liệu xác thực Anisette"),
+            ("Primary Anisette server timed out", "Máy chủ Anisette chính phản hồi quá thời gian chờ"),
+            ("Candidate Anisette server", "Máy chủ Anisette dự phòng"),
+            ("No Anisette servers configured", "Chưa có máy chủ Anisette nào khả dụng")
         ]
 
         for (en, vi) in phraseReplacements
@@ -1310,6 +1377,9 @@ struct RefreshAllAppsIntent: AppIntent, CustomIntentMigratedAppIntent, Predictab
     // nhưng nếu có lỗi sẽ tự bắn Thông báo đẩy và ghi đầy đủ vào Lịch Sử Làm Mới + Nhật Ký Lỗi Hệ Thống.
     func perform() async throws -> some IntentResult
     {
+        let executionGuard = IntentBackgroundExecutionGuard(name: "com.sidestore.shortcut.refresh-intent")
+        await executionGuard.acquireBackgroundAssertion(name: "com.sidestore.shortcut.refresh-intent.bg")
+
         let runStartDate = Date()
         let nowTimestamp = runStartDate.timeIntervalSince1970
         let defaults = UserDefaults.standard
@@ -1339,6 +1409,7 @@ struct RefreshAllAppsIntent: AppIntent, CustomIntentMigratedAppIntent, Predictab
                 CellularRefreshManager.shared.isShortcutTwoStageMode = false
                 debugLog("[RefreshAllAppsIntent] Giai đoạn 1 vừa báo lỗi trước đó, bỏ qua lượt gọi 2 để Phím tắt bật lại 4G/Wi-Fi và tắt VPN ngay.")
                 self.markProgressCompleted()
+                await executionGuard.endAll()
                 return .result()
             }
 
@@ -1351,85 +1422,89 @@ struct RefreshAllAppsIntent: AppIntent, CustomIntentMigratedAppIntent, Predictab
                 Stage1DiskPersistence.clear()
                 debugLog("[RefreshAllAppsIntent] Lượt 1 đã hoàn tất không có gói chờ tiêm, bỏ qua lượt gọi thứ 2.")
                 self.markProgressCompleted()
+                await executionGuard.endAll()
                 return .result()
             }
         }
 
-        do
-        {
-            if isStage2Injection
+        await AutomatedExecutionScope.$isUnattendedShortcutTask.withValue(true) {
+            do
             {
-                // Giữ tiếp UIBackgroundTask xuyên suốt Giai đoạn 2 để chống bị iOS suspend socket khi chuyển mạng sang LocalDevVPN
-                await StageTransitionKeepAlive.shared.holdForStage2Transition(maxSeconds: 26.0)
+                if isStage2Injection
+                {
+                    // Giữ tiếp UIBackgroundTask xuyên suốt Giai đoạn 2 để chống bị iOS suspend socket khi chuyển mạng sang LocalDevVPN
+                    await StageTransitionKeepAlive.shared.holdForStage2Transition(maxSeconds: 27.5)
 
-                // Tiêu thụ khóa Giai đoạn 1 ngay lập tức để không bao giờ bị lặp lại ở các lần chạy sau
-                defaults.removeObject(forKey: Self.stage1StagedTimestampKey)
-                defaults.removeObject(forKey: Self.stage1FailTimestampKey)
-                defaults.removeObject(forKey: Self.stage1NoStageCompleteTimestampKey)
-                Stage1DiskPersistence.clear()
+                    // Tiêu thụ khóa Giai đoạn 1 ngay lập tức để không bao giờ bị lặp lại ở các lần chạy sau
+                    defaults.removeObject(forKey: Self.stage1StagedTimestampKey)
+                    defaults.removeObject(forKey: Self.stage1FailTimestampKey)
+                    defaults.removeObject(forKey: Self.stage1NoStageCompleteTimestampKey)
+                    Stage1DiskPersistence.clear()
 
-                // GIAI ĐOẠN 2: Chạy ngầm hoàn toàn với chốt chặn an toàn cứng ở 23.5s (trước ngưỡng 30s SIGKILL của iOS)
-                try await self.runStage2WithHardSafetyTimeout(
-                    seconds: 23.5,
-                    stage1Timestamp: stagedTimestamp,
-                    persistedFallbackItems: persistedDiskItems
-                )
-                await StageTransitionKeepAlive.shared.end()
+                    // GIAI ĐOẠN 2: Chạy ngầm hoàn toàn với chốt chặn an toàn cứng ở 25.5s (trước ngưỡng 30s SIGKILL của iOS)
+                    try await self.runStage2WithHardSafetyTimeout(
+                        seconds: 25.5,
+                        stage1Timestamp: stagedTimestamp,
+                        persistedFallbackItems: persistedDiskItems
+                    )
+                    await StageTransitionKeepAlive.shared.end()
+                }
+                else
+                {
+                    await StageTransitionKeepAlive.shared.end()
+
+                    // Dọn sạch mọi dữ liệu tạm cũ nếu còn sót từ phiên trước để chạy Lượt 1 mới hoàn toàn sạch sẽ
+                    defaults.removeObject(forKey: Self.stage1StagedTimestampKey)
+                    defaults.removeObject(forKey: Self.stage1FailTimestampKey)
+                    defaults.removeObject(forKey: Self.stage1NoStageCompleteTimestampKey)
+                    Stage1DiskPersistence.clear()
+                    CellularRefreshManager.shared.stagedBatches = []
+
+                    // GIAI ĐOẠN 1 / WI-FI: Nếu màn hình đang khóa qua đêm thì không bao giờ đòi mở Foreground (tránh làm đứt Phím tắt),
+                    // nới ngân sách lên 26.5s (cùng 1.6s ghi lỗi = 28.1s < 30.0s XPC trần) để dò Anisette dự phòng + tải chứng chỉ dư dả 100%.
+                    try await self.runStage1OrWifiWithWatchdog(backgroundSeconds: 26.5, runStartDate: runStartDate)
+                }
             }
-            else
+            catch
             {
                 await StageTransitionKeepAlive.shared.end()
 
-                // Dọn sạch mọi dữ liệu tạm cũ nếu còn sót từ phiên trước để chạy Lượt 1 mới hoàn toàn sạch sẽ
+                // Dọn sạch trạng thái tạm để không gây lệch pha cho lần chạy sau
                 defaults.removeObject(forKey: Self.stage1StagedTimestampKey)
-                defaults.removeObject(forKey: Self.stage1FailTimestampKey)
                 defaults.removeObject(forKey: Self.stage1NoStageCompleteTimestampKey)
                 Stage1DiskPersistence.clear()
                 CellularRefreshManager.shared.stagedBatches = []
+                CellularRefreshManager.shared.isShortcutTwoStageMode = false
+                CellularRefreshManager.shared.isActivelyInjectingInBackground = false
 
-                // GIAI ĐOẠN 1 / WI-FI: Nếu màn hình đang khóa qua đêm thì không bao giờ đòi mở Foreground (tránh làm đứt Phím tắt),
-                // dừng an toàn ở 24.5s để kịp ghi lỗi + bắn thông báo đẩy và cho Phím tắt chạy hết bước bật lại Wi-Fi/tắt VPN.
-                try await self.runStage1OrWifiWithWatchdog(backgroundSeconds: 24.5, runStartDate: runStartDate)
-            }
-        }
-        catch
-        {
-            await StageTransitionKeepAlive.shared.end()
+                if !isStage2Injection
+                {
+                    defaults.set(Date().timeIntervalSince1970, forKey: Self.stage1FailTimestampKey)
+                }
 
-            // Dọn sạch trạng thái tạm để không gây lệch pha cho lần chạy sau
-            defaults.removeObject(forKey: Self.stage1StagedTimestampKey)
-            defaults.removeObject(forKey: Self.stage1NoStageCompleteTimestampKey)
-            Stage1DiskPersistence.clear()
-            CellularRefreshManager.shared.stagedBatches = []
-            CellularRefreshManager.shared.isShortcutTwoStageMode = false
-            CellularRefreshManager.shared.isActivelyInjectingInBackground = false
+                // Ghi lỗi vào cả RefreshAttempt + LoggedError VÀ bắn thông báo đẩy với trần 1.6s để tuyệt đối không chạm mốc 30s XPC kill
+                let auditGate = OneShotContinuationGate<Void>()
+                let auditWorker = Task {
+                    await ShortcutRefreshAuditRecorder.recordFailureAndNotify(error: error, since: runStartDate)
+                    auditGate.resumeOnce(returning: ())
+                }
+                let auditTimeout = Task {
+                    try? await Task.sleep(nanoseconds: 1_600_000_000)
+                    auditGate.resumeOnce(returning: ())
+                }
+                try? await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
+                    auditGate.install(cont)
+                }
+                auditTimeout.cancel()
+                _ = auditWorker
 
-            if !isStage2Injection
-            {
-                defaults.set(Date().timeIntervalSince1970, forKey: Self.stage1FailTimestampKey)
+                let cleanError = IntentError(error)
+                debugLog("[RefreshAllAppsIntent] Đã ghi lỗi & bắn thông báo an toàn để Phím tắt chạy tiếp tới cuối (Bật 4G/Wi-Fi & Tắt VPN): \(cleanError.message)")
             }
-
-            // Ghi lỗi vào cả RefreshAttempt + LoggedError VÀ bắn thông báo đẩy với trần 3.0s để tuyệt đối không chạm mốc 30s XPC kill
-            let auditGate = OneShotContinuationGate<Void>()
-            let auditWorker = Task {
-                await ShortcutRefreshAuditRecorder.recordFailureAndNotify(error: error, since: runStartDate)
-                auditGate.resumeOnce(returning: ())
-            }
-            let auditTimeout = Task {
-                try? await Task.sleep(nanoseconds: 3_000_000_000)
-                auditGate.resumeOnce(returning: ())
-            }
-            try? await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
-                auditGate.install(cont)
-            }
-            auditTimeout.cancel()
-            _ = auditWorker
-
-            let cleanError = IntentError(error)
-            debugLog("[RefreshAllAppsIntent] Đã ghi lỗi & bắn thông báo an toàn để Phím tắt chạy tiếp tới cuối (Bật 4G/Wi-Fi & Tắt VPN): \(cleanError.message)")
         }
 
         self.markProgressCompleted()
+        await executionGuard.endAll()
         return .result()
     }
 
@@ -1783,6 +1858,15 @@ private extension RefreshAllAppsIntent
         if !routeSnapshot.usesWifi {
             CellularRefreshManager.shared.isShortcutTwoStageMode = true
         }
+
+        // Khởi chạy song song bộ kiểm tra/đua máy chủ Anisette ngay giây đầu tiên có mạng trong lúc mở CoreData & Minimuxer,
+        // giúp phát hiện máy chủ chết và chuyển sang máy chủ sống từ servers.json sớm hơn ~1–1.5 giây!
+        let anisettePrewarmTask = Task(priority: .userInitiated) {
+            await AutomatedExecutionScope.$isUnattendedShortcutTask.withValue(true) {
+                await AnisetteProvider.prewarmForAutomatedRefreshIfNeeded()
+            }
+        }
+        defer { anisettePrewarmTask.cancel() }
 
         try await DatabaseManager.shared.start()
 

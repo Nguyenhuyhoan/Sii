@@ -49,6 +49,7 @@ private final class OvernightAnisetteIdentityVault: @unchecked Sendable {
     private struct Payload: Codable {
         var identifier: String?
         var adiBlob: String?
+        var isVaultAuthoritative: Bool?
     }
 
     private let lock = NSLock()
@@ -88,49 +89,222 @@ private final class OvernightAnisetteIdentityVault: @unchecked Sendable {
     }
 
     func readIdentifier(keychainValue: String?) -> String? {
-        lock.lock()
-        defer { lock.unlock() }
-        var current = loadUnlocked()
-        if let kc = keychainValue, !kc.isEmpty {
-            if current.identifier != kc {
-                current.identifier = kc
-                persistUnlocked(current)
+        var healKeychainTo: String?
+        let resolved: String? = {
+            lock.lock()
+            defer { lock.unlock() }
+            var current = loadUnlocked()
+
+            if let vaultId = current.identifier, !vaultId.isEmpty {
+                if current.isVaultAuthoritative != true {
+                    current.isVaultAuthoritative = true
+                    persistUnlocked(current)
+                }
+                if let kc = keychainValue, kc != vaultId {
+                    healKeychainTo = vaultId
+                }
+                return vaultId
             }
-            return kc
+
+            if let kc = keychainValue, !kc.isEmpty {
+                current.identifier = kc
+                current.isVaultAuthoritative = true
+                persistUnlocked(current)
+                return kc
+            }
+            return nil
+        }()
+
+        if let target = healKeychainTo {
+            Keychain.shared.identifier = target
         }
-        return current.identifier
+        return resolved
     }
 
     func writeIdentifier(_ newValue: String?) {
         lock.lock()
         defer { lock.unlock() }
         var current = loadUnlocked()
-        guard current.identifier != newValue else { return }
+        guard current.identifier != newValue || current.isVaultAuthoritative != true else { return }
         current.identifier = newValue
+        current.isVaultAuthoritative = true
         persistUnlocked(current)
     }
 
     func readAdiBlob(keychainValue: String?) -> String? {
-        lock.lock()
-        defer { lock.unlock() }
-        var current = loadUnlocked()
-        if let kc = keychainValue, !kc.isEmpty {
-            if current.adiBlob != kc {
-                current.adiBlob = kc
-                persistUnlocked(current)
+        var healKeychainTo: String?
+        let resolved: String? = {
+            lock.lock()
+            defer { lock.unlock() }
+            var current = loadUnlocked()
+
+            if let vaultBlob = current.adiBlob, !vaultBlob.isEmpty {
+                if current.isVaultAuthoritative != true {
+                    current.isVaultAuthoritative = true
+                    persistUnlocked(current)
+                }
+                if let kc = keychainValue, kc != vaultBlob {
+                    healKeychainTo = vaultBlob
+                }
+                return vaultBlob
             }
-            return kc
+
+            if current.isVaultAuthoritative == true {
+                return nil
+            }
+
+            if let kc = keychainValue, !kc.isEmpty {
+                current.adiBlob = kc
+                current.isVaultAuthoritative = true
+                persistUnlocked(current)
+                return kc
+            }
+            return nil
+        }()
+
+        if let target = healKeychainTo {
+            Keychain.shared.adiPb = target
         }
-        return current.adiBlob
+        return resolved
     }
 
     func writeAdiBlob(_ newValue: String?) {
         lock.lock()
         defer { lock.unlock() }
         var current = loadUnlocked()
-        guard current.adiBlob != newValue else { return }
+        guard current.adiBlob != newValue || current.isVaultAuthoritative != true else { return }
         current.adiBlob = newValue
+        current.isVaultAuthoritative = true
         persistUnlocked(current)
+    }
+
+    func atomicSnapshot(keychainIdentifier: String?, keychainAdiBlob: String?) -> (identifier: UUID, adiBlob: Data?) {
+        var generatedNewIdString: String?
+        var healId: String?
+        var healBlob: String?
+
+        let pair: (UUID, Data?) = {
+            lock.lock()
+            defer { lock.unlock() }
+            var current = loadUnlocked()
+            var dirty = false
+
+            let rawId: String?
+            if let vId = current.identifier, !vId.isEmpty {
+                rawId = vId
+                if let kcId = keychainIdentifier, kcId != vId {
+                    healId = vId
+                }
+            } else if let kcId = keychainIdentifier, !kcId.isEmpty {
+                current.identifier = kcId
+                dirty = true
+                rawId = kcId
+            } else {
+                rawId = nil
+            }
+
+            let resolvedUUID: UUID
+            if let str = rawId, let parsed = Self.parseUUID(str) {
+                resolvedUUID = parsed
+            } else {
+                let fresh = UUID()
+                current.identifier = fresh.uuidString
+                generatedNewIdString = fresh.uuidString
+                dirty = true
+                resolvedUUID = fresh
+            }
+
+            let rawBlobString: String?
+            if let vBlob = current.adiBlob, !vBlob.isEmpty {
+                rawBlobString = vBlob
+                if let kcBlob = keychainAdiBlob, kcBlob != vBlob {
+                    healBlob = vBlob
+                }
+            } else if current.isVaultAuthoritative == true {
+                rawBlobString = nil
+            } else if let kcBlob = keychainAdiBlob, !kcBlob.isEmpty {
+                current.adiBlob = kcBlob
+                dirty = true
+                rawBlobString = kcBlob
+            } else {
+                rawBlobString = nil
+            }
+
+            if current.isVaultAuthoritative != true {
+                current.isVaultAuthoritative = true
+                dirty = true
+            }
+            if dirty {
+                persistUnlocked(current)
+            }
+
+            let blobData = rawBlobString.flatMap { Data(base64Encoded: $0) }
+            return (resolvedUUID, blobData)
+        }()
+
+        if let newId = generatedNewIdString {
+            Keychain.shared.identifier = newId
+        } else if let targetId = healId {
+            Keychain.shared.identifier = targetId
+        }
+        if let targetBlob = healBlob {
+            Keychain.shared.adiPb = targetBlob
+        }
+        return pair
+    }
+
+    func atomicCommit(identifier: UUID, newAdiBlob: Data?, clearExistingBlobIfNil: Bool) {
+        let idStr = identifier.uuidString
+        let encodedBlob = newAdiBlob?.base64EncodedString()
+        var finalBlobToSync: String?
+        var shouldSyncBlob = false
+
+        lock.lock()
+        var current = loadUnlocked()
+        var changed = false
+
+        if current.identifier != idStr {
+            current.identifier = idStr
+            changed = true
+        }
+        if let blobStr = encodedBlob {
+            if current.adiBlob != blobStr {
+                current.adiBlob = blobStr
+                changed = true
+            }
+            finalBlobToSync = blobStr
+            shouldSyncBlob = true
+        } else if clearExistingBlobIfNil {
+            if current.adiBlob != nil {
+                current.adiBlob = nil
+                changed = true
+            }
+            finalBlobToSync = nil
+            shouldSyncBlob = true
+        }
+        if current.isVaultAuthoritative != true {
+            current.isVaultAuthoritative = true
+            changed = true
+        }
+        if changed {
+            persistUnlocked(current)
+        }
+        lock.unlock()
+
+        Keychain.shared.identifier = idStr
+        if shouldSyncBlob {
+            Keychain.shared.adiPb = finalBlobToSync
+        }
+    }
+
+    fileprivate static func parseUUID(_ storedId: String) -> UUID? {
+        if let parsed = UUID(uuidString: storedId) {
+            return parsed
+        }
+        if let data = Data(base64Encoded: storedId), data.count == 16 {
+            return data.withUnsafeBytes { UUID(uuid: $0.load(as: uuid_t.self)) }
+        }
+        return nil
     }
 }
 
@@ -152,20 +326,28 @@ public actor AnisetteConfigManager {
             OvernightAnisetteIdentityVault.shared.writeAdiBlob(newValue)
         }
     }
+
+    public nonisolated func currentIdentitySnapshot() -> (identifier: UUID, adiBlob: Data?) {
+        return OvernightAnisetteIdentityVault.shared.atomicSnapshot(
+            keychainIdentifier: Keychain.shared.identifier,
+            keychainAdiBlob: Keychain.shared.adiPb
+        )
+    }
+
+    public nonisolated func commitIdentity(
+        identifier: UUID,
+        newAdiBlob: Data?,
+        clearExistingBlobIfNil: Bool = false
+    ) {
+        OvernightAnisetteIdentityVault.shared.atomicCommit(
+            identifier: identifier,
+            newAdiBlob: newAdiBlob,
+            clearExistingBlobIfNil: clearExistingBlobIfNil
+        )
+    }
     
     public func resolveDeviceIdentifier() -> UUID {
-        if let storedId = anisetteIdentifier, !storedId.isEmpty {
-            if let parsed = UUID(uuidString: storedId) {
-                return parsed
-            }
-            if let data = Data(base64Encoded: storedId), data.count == 16 {
-                let uuid = data.withUnsafeBytes { UUID(uuid: $0.load(as: uuid_t.self)) }
-                return uuid
-            }
-        }
-        let generated = UUID()
-        anisetteIdentifier = generated.uuidString
-        return generated
+        return currentIdentitySnapshot().identifier
     }
     
     private nonisolated var configFileURL: URL {

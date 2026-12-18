@@ -70,71 +70,165 @@ private final class SingleResumeGate<T: Sendable>: @unchecked Sendable {
     }
 }
 
+private struct UncheckedHandlerBox: @unchecked Sendable {
+    let handler: AnisetteServerHandler?
+}
+
+private enum AnisettePayloadValidationError: LocalizedError {
+    case emptyOTPHeaders(String)
+
+    var errorDescription: String? {
+        switch self {
+        case .emptyOTPHeaders(let host):
+            return "Anisette server (\(host)) returned empty OTP or MachineID headers."
+        }
+    }
+}
+
 private struct ProbedCandidate: Sendable {
     let urlString: String
-    let tier: Int // 1 = Verified Anisette JSON 200, 2 = Reachable HTTPS non-5xx
+    let tier: Int // 1 = JSON 200 (/v3/client_info or V1 /), 2 = Reachable HTTPS < 500, 3 = Dead/5xx/Unreachable
     let rttMilliseconds: Double
+}
+
+private struct PoolVerificationOutcome: @unchecked Sendable {
+    let rescuedData: ALTAnisetteData?
+    let triedNormalized: Set<String>
+    let adiRejectedServers: [String]
+    let lastError: Error?
+}
+
+private actor AnisetteBadServerQuarantine {
+    static let shared = AnisetteBadServerQuarantine()
+
+    private var quarantinedUntil: [String: CFAbsoluteTime] = [:]
+    private let defaultTTL: CFAbsoluteTime = 600.0 // 10 minutes quarantine for -45061 / broken servers
+
+    func markFailed(_ urlString: String, ttl: CFAbsoluteTime? = nil) {
+        let norm = AnisetteServersManager.normalizeServerURLString(urlString)
+        guard !norm.isEmpty else { return }
+        quarantinedUntil[norm] = CFAbsoluteTimeGetCurrent() + (ttl ?? defaultTTL)
+    }
+
+    func markHealthy(_ urlString: String) {
+        let norm = AnisetteServersManager.normalizeServerURLString(urlString)
+        guard !norm.isEmpty else { return }
+        quarantinedUntil.removeValue(forKey: norm)
+    }
+
+    func isQuarantined(_ urlString: String) -> Bool {
+        let norm = AnisetteServersManager.normalizeServerURLString(urlString)
+        guard let expiry = quarantinedUntil[norm] else { return false }
+        if CFAbsoluteTimeGetCurrent() >= expiry {
+            quarantinedUntil.removeValue(forKey: norm)
+            return false
+        }
+        return true
+    }
+
+    func prioritizeHealthy(_ urls: [String]) -> [String] {
+        let now = CFAbsoluteTimeGetCurrent()
+        var healthy: [String] = []
+        var quarantinedTail: [String] = []
+
+        for raw in urls {
+            let norm = AnisetteServersManager.normalizeServerURLString(raw)
+            if let expiry = quarantinedUntil[norm] {
+                if now < expiry {
+                    quarantinedTail.append(raw)
+                } else {
+                    quarantinedUntil.removeValue(forKey: norm)
+                    healthy.append(raw)
+                }
+            } else {
+                healthy.append(raw)
+            }
+        }
+        return healthy + quarantinedTail
+    }
 }
 
 private actor ParallelProbeCollector {
     private var tier1: [ProbedCandidate] = []
     private var tier2: [ProbedCandidate] = []
+    private var tier3Dead: [ProbedCandidate] = []
+    private var recordedNormalized = Set<String>()
     private var completedCount: Int = 0
     private let totalCount: Int
-    private var earlyWaitContinuation: CheckedContinuation<Void, Never>?
-    private var didTriggerEarlyRelease = false
+    private let minTier1ForEarlyRelease: Int
+    private var waitContinuation: CheckedContinuation<Void, Never>?
+    private var didRelease = false
 
-    init(totalCount: Int) {
+    init(totalCount: Int, minTier1ForEarlyRelease: Int = 5) {
         self.totalCount = totalCount
+        self.minTier1ForEarlyRelease = max(1, min(minTier1ForEarlyRelease, totalCount))
     }
 
-    func record(_ candidate: ProbedCandidate?) {
+    func record(originalURL: String, outcome: ProbedCandidate?) {
         completedCount += 1
-        if let candidate = candidate {
-            if candidate.tier == 1 {
+        let norm = AnisetteServersManager.normalizeServerURLString(originalURL)
+        recordedNormalized.insert(norm)
+
+        if let candidate = outcome {
+            switch candidate.tier {
+            case 1:
                 tier1.append(candidate)
-                if !didTriggerEarlyRelease {
-                    didTriggerEarlyRelease = true
-                    let cont = earlyWaitContinuation
-                    earlyWaitContinuation = nil
-                    cont?.resume()
-                }
-            } else {
+            case 2:
                 tier2.append(candidate)
+            default:
+                tier3Dead.append(candidate)
             }
+        } else {
+            tier3Dead.append(ProbedCandidate(urlString: originalURL, tier: 3, rttMilliseconds: 99_999))
         }
-        if completedCount >= totalCount, !didTriggerEarlyRelease {
-            didTriggerEarlyRelease = true
-            let cont = earlyWaitContinuation
-            earlyWaitContinuation = nil
+
+        if !didRelease, (completedCount >= totalCount || tier1.count >= minTier1ForEarlyRelease) {
+            didRelease = true
+            let cont = waitContinuation
+            waitContinuation = nil
             cont?.resume()
         }
     }
 
-    func waitForFirstTier1OrAllDone() async {
-        if didTriggerEarlyRelease || completedCount >= totalCount || !tier1.isEmpty {
+    func waitForEnoughCandidatesOrAllDone() async {
+        if didRelease || completedCount >= totalCount || tier1.count >= minTier1ForEarlyRelease {
             return
         }
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            if didTriggerEarlyRelease || completedCount >= totalCount || !tier1.isEmpty {
+            if didRelease || completedCount >= totalCount || tier1.count >= minTier1ForEarlyRelease {
                 cont.resume()
             } else {
-                earlyWaitContinuation = cont
+                waitContinuation = cont
             }
         }
     }
 
     func forceReleaseWaiters() {
-        didTriggerEarlyRelease = true
-        let cont = earlyWaitContinuation
-        earlyWaitContinuation = nil
+        didRelease = true
+        let cont = waitContinuation
+        waitContinuation = nil
         cont?.resume()
     }
 
-    func rankedURLs() -> [String] {
+    /// Never drops slower/overseas servers:
+    /// 1) Tier 1 sorted by RTT -> 2) Tier 2 sorted by RTT -> 3) Still-in-flight unconfirmed servers -> 4) Dead/5xx tail
+    func orderedCandidatesPreservingAll(from originalURLs: [String]) -> [String] {
         let sortedTier1 = tier1.sorted { $0.rttMilliseconds < $1.rttMilliseconds }.map(\.urlString)
         let sortedTier2 = tier2.sorted { $0.rttMilliseconds < $1.rttMilliseconds }.map(\.urlString)
-        return sortedTier1 + sortedTier2
+        let inFlight = originalURLs.filter { raw in
+            !recordedNormalized.contains(AnisetteServersManager.normalizeServerURLString(raw))
+        }
+        let sortedDeadTail = tier3Dead.sorted { $0.rttMilliseconds < $1.rttMilliseconds }.map(\.urlString)
+
+        var seen = Set<String>()
+        var result: [String] = []
+        for url in (sortedTier1 + sortedTier2 + inFlight + sortedDeadTail) {
+            let norm = AnisetteServersManager.normalizeServerURLString(url)
+            if !norm.isEmpty, seen.insert(norm).inserted {
+                result.append(url)
+            }
+        }
+        return result
     }
 }
 
@@ -183,14 +277,15 @@ private actor AnisetteFetchCoordinator {
 
 enum AnisetteProvider {
     private static let primaryUnattendedTimeout: TimeInterval = 2.4
-    private static let candidateUnattendedTimeout: TimeInterval = 2.8
+    private static let candidateUnattendedTimeout: TimeInterval = 2.6
+    private static let manualSingleServerTimeout: TimeInterval = 3.6
 
     static func invalidateHotCache() async {
         await AnisetteFetchCoordinator.shared.invalidateCache()
     }
 
     /// Pre-warms Anisette in parallel with Database/Minimuxer boot during 6 AM Shortcut runs
-    /// so dead primary servers are detected and replaced before Apple Developer authentication even starts.
+    /// so dead or -45061 primary servers are detected and replaced before Apple Developer authentication starts.
     static func prewarmForAutomatedRefreshIfNeeded() async {
         guard !UserDefaults.standard.useOnDeviceAnisette else { return }
         do {
@@ -211,16 +306,16 @@ enum AnisetteProvider {
                 guard unattended else { throw error }
                 debugLog("[AnisetteProvider] ODA failed during unattended background run (\(error.localizedDescription)). Falling back to emergency remote Anisette race...")
                 return try await AnisetteFetchCoordinator.shared.fetchCoalescedUnattended {
-                    let result = try await fetchRemoteUnattendedResilient()
+                    let result = try await fetchRemoteVerifiedFailover(unattended: true, handler: nil)
                     return UncheckedAnisetteBox(data: result)
                 }
             }
         }
 
         if unattended {
-            debugLog("[AnisetteProvider] Fetching anisette in unattended/background mode with fast failover protection...")
+            debugLog("[AnisetteProvider] Fetching anisette in unattended/background mode with real-OTP verified failover...")
             return try await AnisetteFetchCoordinator.shared.fetchCoalescedUnattended {
-                let result = try await fetchRemoteUnattendedResilient()
+                let result = try await fetchRemoteVerifiedFailover(unattended: true, handler: nil)
                 return UncheckedAnisetteBox(data: result)
             }
         } else {
@@ -240,65 +335,65 @@ enum AnisetteProvider {
         }
     }
 
-    // MARK: - Foreground Manual Mode (Respects disableAnisetteRotation)
+    // MARK: - Foreground Manual Mode (Respects disableAnisetteRotation, Uses Verified OTP Failover Otherwise)
 
     private static func fetchRemoteManual(handler: AnisetteServerHandler? = nil) async throws -> ALTAnisetteData {
-        let serverUrlStrings = await AnisetteServersManager.shared.getActiveServerURLs()
-        let servers = serverUrlStrings.compactMap { URL(string: $0) }
-        guard !servers.isEmpty else {
-            throw AnisetteError.noServersConfigured
+        if UserDefaults.standard.disableAnisetteRotation {
+            let serverUrlStrings = await AnisetteServersManager.shared.getActiveServerURLs()
+            let configured = UserDefaults.standard.menuAnisetteURL.trimmingCharacters(in: .whitespacesAndNewlines)
+            let chosenString: String
+            if !configured.isEmpty {
+                chosenString = configured
+            } else if let first = serverUrlStrings.first {
+                chosenString = first
+            } else {
+                throw AnisetteError.noServersConfigured
+            }
+            guard let chosenURL = URL(string: chosenString) else {
+                throw AnisetteError.noServersConfigured
+            }
+
+            let snapshot = AnisetteConfigManager.shared.currentIdentitySnapshot()
+            do {
+                let res = try await fetchSingleServerWithHardTimeout(
+                    serverURL: chosenURL,
+                    timeout: 6.0,
+                    isPrimary: true,
+                    unattended: false,
+                    handlerBox: UncheckedHandlerBox(handler: handler),
+                    identityOverride: snapshot
+                )
+                AnisetteConfigManager.shared.commitIdentity(identifier: snapshot.identifier, newAdiBlob: res.newAdiBlob)
+                await AnisetteBadServerQuarantine.shared.markHealthy(res.serverURL.absoluteString)
+                UserDefaults.standard.menuAnisetteURL = res.serverURL.absoluteString
+                return res.data
+            } catch {
+                // If rotation is disabled by user and local adi.pb got rejected (-45061), try one clean RAM re-provision on this server
+                if isAdiProvisionError(error) {
+                    let freshID = UUID()
+                    if let rescued = try? await fetchSingleServerWithHardTimeout(
+                        serverURL: chosenURL,
+                        timeout: 6.0,
+                        isPrimary: true,
+                        unattended: false,
+                        handlerBox: UncheckedHandlerBox(handler: handler),
+                        identityOverride: (freshID, nil)
+                    ) {
+                        AnisetteConfigManager.shared.commitIdentity(
+                            identifier: freshID,
+                            newAdiBlob: rescued.newAdiBlob,
+                            clearExistingBlobIfNil: true
+                        )
+                        await AnisetteBadServerQuarantine.shared.markHealthy(rescued.serverURL.absoluteString)
+                        return rescued.data
+                    }
+                }
+                throw error
+            }
         }
 
-        let lastServer = UserDefaults.standard.menuAnisetteURL
-        let normalizedLast = AnisetteServersManager.normalizeServerURLString(lastServer)
-        let startIndex = servers.firstIndex(where: {
-            AnisetteServersManager.normalizeServerURLString($0.absoluteString) == normalizedLast
-        }) ?? 0
-
-        let provider = SideSign.AnisetteDataManager.shared
-        let existingBlob = AnisetteConfigManager.shared.anisetteAdiBlob.flatMap { Data(base64Encoded: $0) }
-        let identifier = await AnisetteConfigManager.shared.resolveDeviceIdentifier()
-        let headers = await AnisetteConfigManager.shared.makeRequestHeaders()
-
-        var winningServerURL: URL?
-
         do {
-            let (anisetteData, newAdiBlob) = try await provider.fetchAnisetteDataWithFailover(
-                servers: UserDefaults.standard.disableAnisetteRotation ? [servers[startIndex]] : servers,
-                startIndex: UserDefaults.standard.disableAnisetteRotation ? 0 : startIndex,
-                identifier: identifier,
-                existingAdiBlob: existingBlob,
-                headers: headers,
-                onError: { error in
-                    if let anisetteError = error as? SideSign.AnisetteError,
-                       case .outdatedV1Server(let serverURL, _) = anisetteError {
-                        if UserDefaults.standard.defaultServerURL == serverURL.absoluteString {
-                            return true
-                        }
-                        if let handler = handler {
-                            let shouldContinue = try await handler.warnOutdatedAnisetteServer()
-                            if shouldContinue {
-                                UserDefaults.standard.defaultServerURL = serverURL.absoluteString
-                            }
-                            return shouldContinue
-                        }
-                    }
-                    return false
-                },
-                onSuccess: { successfulServer in
-                    winningServerURL = successfulServer
-                    UserDefaults.standard.menuAnisetteURL = successfulServer.absoluteString
-                    debugLog("[AnisetteProvider] Successfully fetched Anisette data from \(successfulServer.absoluteString)")
-                }
-            )
-
-            if let freshBlob = newAdiBlob {
-                AnisetteConfigManager.shared.anisetteAdiBlob = freshBlob.base64EncodedString()
-            }
-            if let winner = winningServerURL {
-                await AnisetteServersManager.shared.promoteWorkingServerAsCurrent(winner.absoluteString)
-            }
-            return anisetteData
+            return try await fetchRemoteVerifiedFailover(unattended: false, handler: handler)
         } catch {
             Task.detached(priority: .utility) {
                 await AnisetteServersManager.shared.syncOnFailureIfNeeded()
@@ -307,102 +402,204 @@ enum AnisetteProvider {
         }
     }
 
-    // MARK: - 6 AM Unattended / Shortcut Mode (Fast Cap + Emergency Parallel Race + Option A Save)
+    // MARK: - 100% Real-OTP Verified Multi-Server Failover (Unattended 6 AM + Manual Rotation)
 
-    private static func fetchRemoteUnattendedResilient() async throws -> ALTAnisetteData {
+    private static func fetchRemoteVerifiedFailover(
+        unattended: Bool,
+        handler: AnisetteServerHandler?
+    ) async throws -> ALTAnisetteData {
+        let handlerBox = UncheckedHandlerBox(handler: handler)
+        let snapshot = AnisetteConfigManager.shared.currentIdentitySnapshot()
+
         var triedNormalized = Set<String>()
+        var adiRejectedServers: [String] = []
         var lastError: Error?
 
-        // 1. Fast-Track Primary Server Probe (2.4s hard wall-clock ceiling)
+        let primaryTimeout = unattended ? primaryUnattendedTimeout : manualSingleServerTimeout
+        let candidateTimeout = unattended ? candidateUnattendedTimeout : manualSingleServerTimeout
+
+        // 1. Fast-Track Primary Server (Skipped immediately if already quarantined from -45061)
         let configuredPrimary = UserDefaults.standard.menuAnisetteURL.trimmingCharacters(in: .whitespacesAndNewlines)
         let activeURLs = await AnisetteServersManager.shared.getActiveServerURLs()
         let initialURLString = !configuredPrimary.isEmpty ? configuredPrimary : (activeURLs.first ?? "")
 
-        if !initialURLString.isEmpty, let primaryURL = URL(string: initialURLString) {
+        if !initialURLString.isEmpty,
+           let primaryURL = URL(string: initialURLString),
+           !(await AnisetteBadServerQuarantine.shared.isQuarantined(initialURLString)) {
             triedNormalized.insert(AnisetteServersManager.normalizeServerURLString(initialURLString))
             do {
                 let primaryResult = try await fetchSingleServerWithHardTimeout(
                     serverURL: primaryURL,
-                    timeout: primaryUnattendedTimeout,
-                    isPrimary: true
+                    timeout: primaryTimeout,
+                    isPrimary: true,
+                    unattended: unattended,
+                    handlerBox: handlerBox,
+                    identityOverride: snapshot
                 )
-                if let freshBlob = primaryResult.newAdiBlob {
-                    AnisetteConfigManager.shared.anisetteAdiBlob = freshBlob.base64EncodedString()
-                }
+                AnisetteConfigManager.shared.commitIdentity(
+                    identifier: snapshot.identifier,
+                    newAdiBlob: primaryResult.newAdiBlob
+                )
+                await AnisetteBadServerQuarantine.shared.markHealthy(primaryResult.serverURL.absoluteString)
                 UserDefaults.standard.menuAnisetteURL = primaryResult.serverURL.absoluteString
-                debugLog("[AnisetteProvider] Unattended primary server succeeded quickly: \(primaryResult.serverURL.absoluteString)")
+                debugLog("[AnisetteProvider] Primary server verified with genuine OTP: \(primaryResult.serverURL.absoluteString)")
                 return primaryResult.data
             } catch is CancellationError {
                 throw CancellationError()
             } catch {
                 lastError = error
-                debugLog("[AnisetteProvider] Unattended primary server '\(initialURLString)' failed/slow (\(error.localizedDescription)). Triggering emergency servers.json parallel failover (overriding disableAnisetteRotation if set)...")
+                await AnisetteBadServerQuarantine.shared.markFailed(initialURLString)
+                if isAdiProvisionError(error) {
+                    adiRejectedServers.append(initialURLString)
+                }
+                debugLog("[AnisetteProvider] Primary server '\(initialURLString)' failed real OTP check (\(error.localizedDescription)). Quarantine applied; launching full pool failover...")
             }
         }
 
-        // 2. Emergency Failover: Race local backup candidates immediately while pulling fresh GitHub servers.json in parallel
+        // 2. Pull fresh GitHub servers.json in background while immediately testing all active + cached backup servers
         let initialExcluded = triedNormalized
         let liveGitHubTask = Task<[String], Never> {
             await AnisetteServersManager.shared.fetchLiveEmergencyCandidateURLs(
-                timeout: 2.0,
+                timeout: 2.2,
                 excluding: initialExcluded
             )
         }
         defer { liveGitHubTask.cancel() }
 
-        let cachedCandidates = await AnisetteServersManager.shared.getCachedEmergencyCandidateURLs(excluding: triedNormalized)
-        if !cachedCandidates.isEmpty {
-            if let rescued = try await probeAndFetchFromPool(
-                candidateURLStrings: cachedCandidates,
-                triedNormalized: &triedNormalized,
-                lastError: &lastError
-            ) {
+        var localPool: [String] = []
+        var localSeen = triedNormalized
+        for raw in activeURLs {
+            let norm = AnisetteServersManager.normalizeServerURLString(raw)
+            if !norm.isEmpty, localSeen.insert(norm).inserted {
+                localPool.append(raw)
+            }
+        }
+        let cachedBackups = await AnisetteServersManager.shared.getCachedEmergencyCandidateURLs(excluding: localSeen)
+        for raw in cachedBackups {
+            let norm = AnisetteServersManager.normalizeServerURLString(raw)
+            if !norm.isEmpty, localSeen.insert(norm).inserted {
+                localPool.append(raw)
+            }
+        }
+
+        if !localPool.isEmpty {
+            let pass1Local = try await probeAndVerifyPool(
+                candidateURLStrings: localPool,
+                alreadyTried: triedNormalized,
+                timeoutPerCandidate: candidateTimeout,
+                unattended: unattended,
+                handlerBox: handlerBox,
+                identitySnapshot: snapshot
+            )
+            triedNormalized = pass1Local.triedNormalized
+            adiRejectedServers.append(contentsOf: pass1Local.adiRejectedServers)
+            if let err = pass1Local.lastError {
+                lastError = err
+            }
+            if let rescued = pass1Local.rescuedData {
                 return rescued
             }
         }
 
-        // 3. If cached candidates were exhausted or stale, immediately try newly fetched GitHub servers.json candidates
+        // 3. Test any newly discovered servers from live GitHub servers.json
         let freshGitHubCandidates = await liveGitHubTask.value.filter { raw in
-            !triedNormalized.contains(AnisetteServersManager.normalizeServerURLString(raw))
+            let norm = AnisetteServersManager.normalizeServerURLString(raw)
+            return !norm.isEmpty && !triedNormalized.contains(norm)
         }
 
         if !freshGitHubCandidates.isEmpty {
-            debugLog("[AnisetteProvider] Trying \(freshGitHubCandidates.count) newly fetched server(s) from GitHub servers.json...")
-            if let rescued = try await probeAndFetchFromPool(
+            debugLog("[AnisetteProvider] Testing \(freshGitHubCandidates.count) newly fetched server(s) from GitHub servers.json...")
+            let pass1Remote = try await probeAndVerifyPool(
                 candidateURLStrings: freshGitHubCandidates,
-                triedNormalized: &triedNormalized,
-                lastError: &lastError
-            ) {
+                alreadyTried: triedNormalized,
+                timeoutPerCandidate: candidateTimeout,
+                unattended: unattended,
+                handlerBox: handlerBox,
+                identitySnapshot: snapshot
+            )
+            triedNormalized = pass1Remote.triedNormalized
+            adiRejectedServers.append(contentsOf: pass1Remote.adiRejectedServers)
+            if let err = pass1Remote.lastError {
+                lastError = err
+            }
+            if let rescued = pass1Remote.rescuedData {
                 return rescued
+            }
+        }
+
+        // 4. Pass 2 Safety Net: If EVERY live server failed and at least one threw -45061 / not provisioned,
+        // our local adi.pb itself may be stale/corrupted. Re-provision in RAM without touching saved identity unless it succeeds!
+        if !adiRejectedServers.isEmpty {
+            var uniqueAdiCandidates: [String] = []
+            var seenAdi = Set<String>()
+            // Prefer alternative servers over the originally broken primary first
+            for urlStr in (adiRejectedServers.dropFirst() + adiRejectedServers.prefix(1)) {
+                let norm = AnisetteServersManager.normalizeServerURLString(urlStr)
+                if !norm.isEmpty, seenAdi.insert(norm).inserted {
+                    uniqueAdiCandidates.append(urlStr)
+                }
+            }
+
+            debugLog("[AnisetteProvider] All servers exhausted with ADI -45061 rejection. Attempting clean in-RAM ADI re-provision across \(min(4, uniqueAdiCandidates.count)) reachable V3 server(s)...")
+            for candidateString in uniqueAdiCandidates.prefix(4) {
+                try Task.checkCancellation()
+                guard let candidateURL = URL(string: candidateString) else { continue }
+                let freshID = UUID()
+                do {
+                    let rescued = try await fetchSingleServerWithHardTimeout(
+                        serverURL: candidateURL,
+                        timeout: candidateTimeout,
+                        isPrimary: false,
+                        unattended: unattended,
+                        handlerBox: handlerBox,
+                        identityOverride: (freshID, nil)
+                    )
+                    AnisetteConfigManager.shared.commitIdentity(
+                        identifier: freshID,
+                        newAdiBlob: rescued.newAdiBlob,
+                        clearExistingBlobIfNil: true
+                    )
+                    await AnisetteBadServerQuarantine.shared.markHealthy(rescued.serverURL.absoluteString)
+                    await AnisetteServersManager.shared.promoteWorkingServerAsCurrent(rescued.serverURL.absoluteString)
+                    debugLog("[AnisetteProvider] Clean in-RAM re-provision succeeded on '\(rescued.serverURL.absoluteString)' and saved as active server!")
+                    return rescued.data
+                } catch is CancellationError {
+                    throw CancellationError()
+                } catch {
+                    lastError = error
+                }
             }
         }
 
         throw lastError ?? AnisetteError.noServersConfigured
     }
 
-    private static func probeAndFetchFromPool(
+    private static func probeAndVerifyPool(
         candidateURLStrings: [String],
-        triedNormalized: inout Set<String>,
-        lastError: inout Error?
-    ) async throws -> ALTAnisetteData? {
+        alreadyTried: Set<String>,
+        timeoutPerCandidate: TimeInterval,
+        unattended: Bool,
+        handlerBox: UncheckedHandlerBox,
+        identitySnapshot: (identifier: UUID, adiBlob: Data?)
+    ) async throws -> PoolVerificationOutcome {
         try Task.checkCancellation()
 
-        let rankedLiveURLs = await probeAndRankCandidates(
-            candidateURLStrings,
-            graceAfterFirstTier1: 0.18,
-            hardProbeTimeout: 1.6
-        )
+        var tried = alreadyTried
+        var adiRejected: [String] = []
+        var latestError: Error?
 
-        // Fallback tail: if strict probing found 0 due to unusual proxy behavior, still test up to 2 raw candidates
-        var orderedToTry = rankedLiveURLs
-        if orderedToTry.isEmpty {
-            orderedToTry = Array(candidateURLStrings.prefix(2))
-        }
+        let prioritizedPool = await AnisetteBadServerQuarantine.shared.prioritizeHealthy(candidateURLStrings)
+        let orderedToTry = await probeAndRankCandidates(
+            prioritizedPool,
+            graceAfterEnoughTier1: 0.22,
+            hardProbeTimeout: 1.5
+        )
 
         for candidateString in orderedToTry {
             try Task.checkCancellation()
             let norm = AnisetteServersManager.normalizeServerURLString(candidateString)
-            guard triedNormalized.insert(norm).inserted,
+            guard !norm.isEmpty,
+                  tried.insert(norm).inserted,
                   let candidateURL = URL(string: candidateString) else {
                 continue
             }
@@ -410,32 +607,50 @@ enum AnisetteProvider {
             do {
                 let result = try await fetchSingleServerWithHardTimeout(
                     serverURL: candidateURL,
-                    timeout: candidateUnattendedTimeout,
-                    isPrimary: false
+                    timeout: timeoutPerCandidate,
+                    isPrimary: false,
+                    unattended: unattended,
+                    handlerBox: handlerBox,
+                    identityOverride: identitySnapshot
                 )
-                if let freshBlob = result.newAdiBlob {
-                    AnisetteConfigManager.shared.anisetteAdiBlob = freshBlob.base64EncodedString()
-                }
-                // Option A: Permanently save the newly discovered fastest working server as current
+                AnisetteConfigManager.shared.commitIdentity(
+                    identifier: identitySnapshot.identifier,
+                    newAdiBlob: result.newAdiBlob
+                )
+                await AnisetteBadServerQuarantine.shared.markHealthy(result.serverURL.absoluteString)
                 await AnisetteServersManager.shared.promoteWorkingServerAsCurrent(result.serverURL.absoluteString)
-                debugLog("[AnisetteProvider] Emergency failover rescued refresh using '\(result.serverURL.absoluteString)' and saved as new active server!")
-                return result.data
+                debugLog("[AnisetteProvider] Verified live server with genuine OTP: '\(result.serverURL.absoluteString)' -> promoted as new active server!")
+                return PoolVerificationOutcome(
+                    rescuedData: result.data,
+                    triedNormalized: tried,
+                    adiRejectedServers: adiRejected,
+                    lastError: latestError
+                )
             } catch is CancellationError {
                 throw CancellationError()
             } catch {
-                lastError = error
-                debugLog("[AnisetteProvider] Candidate '\(candidateString)' rejected during full Anisette fetch: \(error.localizedDescription)")
+                latestError = error
+                await AnisetteBadServerQuarantine.shared.markFailed(candidateString)
+                if isAdiProvisionError(error) {
+                    adiRejected.append(candidateString)
+                }
+                debugLog("[AnisetteProvider] Candidate '\(candidateString)' failed real OTP fetch (\(error.localizedDescription)) -> quarantined, trying next...")
             }
         }
 
-        return nil
+        return PoolVerificationOutcome(
+            rescuedData: nil,
+            triedNormalized: tried,
+            adiRejectedServers: adiRejected,
+            lastError: latestError
+        )
     }
 
-    // MARK: - Parallel Low-Latency Anisette Endpoint Prober
+    // MARK: - Parallel Reachability Ranker (Preserves 100% of Candidates)
 
     private static func probeAndRankCandidates(
         _ urls: [String],
-        graceAfterFirstTier1: TimeInterval,
+        graceAfterEnoughTier1: TimeInterval,
         hardProbeTimeout: TimeInterval
     ) async -> [String] {
         guard !urls.isEmpty else { return [] }
@@ -448,13 +663,17 @@ enum AnisetteProvider {
         let session = URLSession(configuration: config)
         defer { session.finishTasksAndInvalidate() }
 
-        let cappedCandidates = Array(urls.prefix(12))
-        let collector = ParallelProbeCollector(totalCount: cappedCandidates.count)
+        let cappedCandidates = Array(urls.prefix(20))
+        let overflowTail = Array(urls.dropFirst(20))
+        let collector = ParallelProbeCollector(
+            totalCount: cappedCandidates.count,
+            minTier1ForEarlyRelease: 5
+        )
 
         let probeTasks: [Task<Void, Never>] = cappedCandidates.map { urlString in
             Task {
                 let outcome = await probeSingleCandidate(urlString, session: session, timeout: hardProbeTimeout)
-                await collector.record(outcome)
+                await collector.record(originalURL: urlString, outcome: outcome)
             }
         }
 
@@ -463,10 +682,9 @@ enum AnisetteProvider {
             await collector.forceReleaseWaiters()
         }
 
-        await collector.waitForFirstTier1OrAllDone()
+        await collector.waitForEnoughCandidatesOrAllDone()
         if !Task.isCancelled {
-            // Brief 180ms grace window so any even-lower-latency server finishing right alongside Winner #1 is captured
-            try? await Task.sleep(nanoseconds: UInt64(graceAfterFirstTier1 * 1_000_000_000))
+            try? await Task.sleep(nanoseconds: UInt64(graceAfterEnoughTier1 * 1_000_000_000))
         }
 
         hardCeilingTask.cancel()
@@ -474,11 +692,11 @@ enum AnisetteProvider {
             task.cancel()
         }
 
-        let ranked = await collector.rankedURLs()
-        if !ranked.isEmpty {
-            debugLog("[AnisetteProvider] Parallel probe ranked \(ranked.count)/\(cappedCandidates.count) live server(s). Fastest: \(ranked.first ?? "")")
+        let ordered = await collector.orderedCandidatesPreservingAll(from: cappedCandidates) + overflowTail
+        if !ordered.isEmpty {
+            debugLog("[AnisetteProvider] Ranked \(ordered.count) candidate server(s) for real-OTP verification. Top candidate: \(ordered.first ?? "")")
         }
-        return ranked
+        return ordered
     }
 
     private static func probeSingleCandidate(
@@ -495,7 +713,6 @@ enum AnisetteProvider {
 
         let start = CFAbsoluteTimeGetCurrent()
 
-        // 1. Check standard Anisette V3 `/v3/client_info` endpoint
         var v3Req = URLRequest(url: v3ClientInfoURL)
         v3Req.httpMethod = "GET"
         v3Req.timeoutInterval = timeout
@@ -509,16 +726,14 @@ enum AnisetteProvider {
 
             if (200...299).contains(http.statusCode),
                let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-               (json["client_info"] != nil || json["user_agent"] != nil) {
+               (json["client_info"] != nil || json["user_agent"] != nil || json["X-Apple-I-MD"] != nil) {
                 return ProbedCandidate(urlString: trimmed, tier: 1, rttMilliseconds: rtt)
             }
 
-            // Reject server-side / Cloudflare dead origin codes immediately
             if http.statusCode >= 500 {
-                return nil
+                return ProbedCandidate(urlString: trimmed, tier: 3, rttMilliseconds: rtt + 50_000)
             }
 
-            // If 404/405 on /v3/client_info, check if it's a live V1 server on root `/`
             let remaining = max(0.45, timeout - (rtt / 1000.0))
             var v1Req = URLRequest(url: rootURL)
             v1Req.httpMethod = "GET"
@@ -533,7 +748,7 @@ enum AnisetteProvider {
                     return ProbedCandidate(urlString: trimmed, tier: 1, rttMilliseconds: totalRtt)
                 }
                 if v1Http.statusCode >= 500 {
-                    return nil
+                    return ProbedCandidate(urlString: trimmed, tier: 3, rttMilliseconds: totalRtt + 50_000)
                 }
             }
 
@@ -543,19 +758,21 @@ enum AnisetteProvider {
         }
     }
 
-    // MARK: - Hard Wall-Clock Bounded SideSign Fetch
+    // MARK: - Hard Wall-Clock Bounded SideSign Fetch + Genuine OTP Header Inspection
 
     private static func fetchSingleServerWithHardTimeout(
         serverURL: URL,
         timeout: TimeInterval,
-        isPrimary: Bool
+        isPrimary: Bool,
+        unattended: Bool,
+        handlerBox: UncheckedHandlerBox,
+        identityOverride: (identifier: UUID, adiBlob: Data?)
     ) async throws -> SingleServerFetchResult {
         try Task.checkCancellation()
 
-        let existingBlob = AnisetteConfigManager.shared.anisetteAdiBlob.flatMap { Data(base64Encoded: $0) }
-        let identifier = await AnisetteConfigManager.shared.resolveDeviceIdentifier()
+        let identifier = identityOverride.identifier
+        let existingBlob = identityOverride.adiBlob
         let headers = await AnisetteConfigManager.shared.makeRequestHeaders()
-
         let gate = SingleResumeGate<SingleServerFetchResult>()
 
         let workerTask = Task<Void, Never> {
@@ -568,15 +785,28 @@ enum AnisetteProvider {
                     existingAdiBlob: existingBlob,
                     headers: headers,
                     onError: { error in
-                        // During unattended 6 AM refresh, allow functional V1 servers without interactive modal
                         if let anisetteError = error as? SideSign.AnisetteError,
-                           case .outdatedV1Server = anisetteError {
-                            return true
+                           case .outdatedV1Server(let v1URL, _) = anisetteError {
+                            if unattended || UserDefaults.standard.defaultServerURL == v1URL.absoluteString {
+                                return true
+                            }
+                            if let handler = handlerBox.handler {
+                                let shouldContinue = try await handler.warnOutdatedAnisetteServer()
+                                if shouldContinue {
+                                    UserDefaults.standard.defaultServerURL = v1URL.absoluteString
+                                }
+                                return shouldContinue
+                            }
                         }
                         return false
                     },
                     onSuccess: { _ in }
                 )
+
+                guard isGenuineAnisetteData(anisetteData) else {
+                    throw AnisettePayloadValidationError.emptyOTPHeaders(serverURL.host ?? serverURL.absoluteString)
+                }
+
                 gate.resolve(.success(SingleServerFetchResult(
                     data: anisetteData,
                     newAdiBlob: newAdiBlob,
@@ -610,5 +840,52 @@ enum AnisetteProvider {
             timeoutTask.cancel()
             gate.resolve(.failure(CancellationError()))
         }
+    }
+
+    private static func isGenuineAnisetteData(_ data: ALTAnisetteData) -> Bool {
+        // 1. Check Objective-C properties safely if ALTAnisetteData bridges as NSObject
+        if let nsObj = (data as Any) as? NSObject {
+            let otpSel = NSSelectorFromString("oneTimePassword")
+            if nsObj.responds(to: otpSel) {
+                if let otp = nsObj.perform(otpSel)?.takeUnretainedValue() as? String {
+                    if otp.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        return false
+                    }
+                } else {
+                    return false
+                }
+            }
+            let midSel = NSSelectorFromString("machineID")
+            if nsObj.responds(to: midSel) {
+                if let mid = nsObj.perform(midSel)?.takeUnretainedValue() as? String {
+                    if mid.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        return false
+                    }
+                } else {
+                    return false
+                }
+            }
+        }
+
+        // 2. Check Swift Mirror stored properties if ALTAnisetteData is a native Swift struct/class
+        let mirror = Mirror(reflecting: data)
+        for child in mirror.children {
+            guard let label = child.label else { continue }
+            if label == "oneTimePassword" || label == "machineID" {
+                if let str = child.value as? String,
+                   str.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    return false
+                }
+            }
+        }
+        return true
+    }
+
+    private static func isAdiProvisionError(_ error: Error) -> Bool {
+        let lower = "\(error.localizedDescription) \(String(describing: error))".lowercased()
+        return lower.contains("-45061")
+            || lower.contains("not provisioned")
+            || lower.contains("adiexception")
+            || lower.contains("provision.adi")
     }
 }

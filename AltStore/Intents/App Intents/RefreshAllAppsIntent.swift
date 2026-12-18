@@ -278,6 +278,65 @@ private final class StageTransitionKeepAlive: @unchecked Sendable
     }
 }
 
+/// Lưu bền vững gói Profile của Giai đoạn 1 xuống đĩa (AfterFirstUnlock) để nếu iOS Jetsam thu hồi RAM giữa Giai đoạn 1 & 2 lúc 6h sáng thì Giai đoạn 2 vẫn khôi phục và tiêm đủ 100%
+@available(iOS 16, tvOS 16, *)
+private enum Stage1DiskPersistence
+{
+    struct PersistedBatchItem: Codable, Sendable
+    {
+        let bundleID: String
+        let profiles: [Data]
+    }
+
+    private struct Payload: Codable, Sendable
+    {
+        let timestamp: TimeInterval
+        let items: [PersistedBatchItem]
+    }
+
+    private static var fileURL: URL {
+        let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
+            ?? FileManager.default.temporaryDirectory
+        return caches.appendingPathComponent("SideStore.ShortcutStage1Batches.plist")
+    }
+
+    static func save(batches: [PendingProfileBatch], timestamp: TimeInterval)
+    {
+        let items = batches.map { PersistedBatchItem(bundleID: $0.bundleID, profiles: $0.profiles) }
+        guard !items.isEmpty else {
+            Self.clear()
+            return
+        }
+        let payload = Payload(timestamp: timestamp, items: items)
+        let encoder = PropertyListEncoder()
+        encoder.outputFormat = .binary
+        guard let data = try? encoder.encode(payload) else { return }
+        try? data.write(to: Self.fileURL, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+    }
+
+    static func loadValidItems(maxAgeSeconds: TimeInterval = 180.0, now: TimeInterval = Date().timeIntervalSince1970) -> [PersistedBatchItem]?
+    {
+        guard let data = try? Data(contentsOf: Self.fileURL),
+              let payload = try? PropertyListDecoder().decode(Payload.self, from: data)
+        else {
+            return nil
+        }
+        guard payload.timestamp > 0,
+              (now - payload.timestamp) < maxAgeSeconds,
+              !payload.items.isEmpty
+        else {
+            Self.clear()
+            return nil
+        }
+        return payload.items
+    }
+
+    static func clear()
+    {
+        try? FileManager.default.removeItem(at: Self.fileURL)
+    }
+}
+
 // MARK: - Bộ ổn định định tuyến mạng cho cả Giai đoạn 1 (Wi-Fi -> 4G + VPN) và Giai đoạn 2 (Tắt 4G -> LocalDevVPN)
 
 @available(iOS 16, tvOS 16, *)
@@ -447,10 +506,10 @@ private enum NetworkRouteStabilizer
 
                 if pathSatisfied && (usesWifi || usesCellular || usesWired)
                 {
-                    if hadToWaitForTransition
+                    if hadToWaitForTransition || tunnels.hasAnyActiveTunnel
                     {
-                        // Đệm ngắn 200ms nếu mạng vừa mới chuyển giao từ Wi-Fi sang 4G+VPN xong để DNS/NECP ổn định
-                        try? await Task.sleep(nanoseconds: 200_000_000)
+                        // Đệm ngắn 350ms khi sóng 4G + VPN máy chủ vừa thức dậy sau đêm ngủ sâu để bảng định tuyến utun/DNS ổn định hẳn
+                        try? await Task.sleep(nanoseconds: 350_000_000)
                     }
                     return RouteSnapshot(
                         isSatisfied: true,
@@ -521,7 +580,8 @@ private enum NetworkRouteStabilizer
                 )
             }
 
-            if cellularDropped && tunnels.hasAnyActiveTunnel && elapsed >= 1.0
+            // Chỉ fallback sang tunnel dải IP khác sau 5.0s để tránh nhìn nhầm cổng utun* của VPN 4G cũ còn sót khi LocalDevVPN (10.7.*) đang cold-boot lúc 6h sáng
+            if cellularDropped && tunnels.hasAnyActiveTunnel && elapsed >= 5.0
             {
                 try? await Task.sleep(nanoseconds: 250_000_000)
                 debugLog("[NetworkRouteStabilizer] Custom tunnel route settled in \(String(format: "%.2fs", CFAbsoluteTimeGetCurrent() - startTime))")
@@ -1244,22 +1304,26 @@ struct RefreshAllAppsIntent: AppIntent, CustomIntentMigratedAppIntent, Predictab
         let defaults = UserDefaults.standard
 
         let stagedTimestamp = defaults.double(forKey: Self.stage1StagedTimestampKey)
-        let hasFreshStage1Token = stagedTimestamp > 0 && (nowTimestamp - stagedTimestamp) < 120.0
-        let hasStagedBatches = CellularRefreshManager.shared.hasRecentStagedBatches
+        let hasFreshStage1Token = stagedTimestamp > 0 && (nowTimestamp - stagedTimestamp) < 180.0
+        let hasMemoryStagedBatches = CellularRefreshManager.shared.hasRecentStagedBatches
             && !CellularRefreshManager.shared.stagedBatches.isEmpty
+        let persistedDiskItems = hasFreshStage1Token
+            ? Stage1DiskPersistence.loadValidItems(maxAgeSeconds: 180.0, now: nowTimestamp)
+            : nil
 
-        let isStage2Injection = hasFreshStage1Token && hasStagedBatches
+        let isStage2Injection = hasFreshStage1Token && (hasMemoryStagedBatches || persistedDiskItems != nil)
 
         if !isStage2Injection
         {
             // Trường hợp 1: Giai đoạn 1 vừa thất bại (đã báo thông báo + ghi lỗi rồi),
             // Phím tắt vẫn đi qua bước Tắt 4G -> gọi lượt 2: Thoát ngay trong 0.01s để Phím tắt bật lại 4G/Wi-Fi & tắt VPN.
             let lastFail = defaults.double(forKey: Self.stage1FailTimestampKey)
-            if lastFail > 0 && (nowTimestamp - lastFail) < 120.0
+            if lastFail > 0 && (nowTimestamp - lastFail) < 180.0
             {
                 await StageTransitionKeepAlive.shared.end()
                 defaults.removeObject(forKey: Self.stage1FailTimestampKey)
                 defaults.removeObject(forKey: Self.stage1StagedTimestampKey)
+                Stage1DiskPersistence.clear()
                 CellularRefreshManager.shared.stagedBatches = []
                 CellularRefreshManager.shared.isShortcutTwoStageMode = false
                 debugLog("[RefreshAllAppsIntent] Giai đoạn 1 vừa báo lỗi trước đó, bỏ qua lượt gọi 2 để Phím tắt bật lại 4G/Wi-Fi và tắt VPN ngay.")
@@ -1267,19 +1331,16 @@ struct RefreshAllAppsIntent: AppIntent, CustomIntentMigratedAppIntent, Predictab
                 return .result()
             }
 
-            // Trường hợp 2: Lượt 1 vừa hoàn tất mà không cần lưu tạm (ví dụ không có app nào hoặc đã chạy xong trên Wi-Fi),
-            // sang Lượt 2 máy đang tắt cả Wi-Fi & 4G: Thoát êm ngay để tránh sinh lỗi Offline giả.
+            // Trường hợp 2: Lượt 1 vừa hoàn tất 100% mà không cần lưu tạm (ví dụ không có app nào hoặc đã tiêm xong trực tiếp qua Wi-Fi),
+            // sang Lượt 2: Thoát êm ngay lập tức để tránh chạy lặp lần 2 hoặc sinh lỗi Offline giả.
             let lastNoStageDone = defaults.double(forKey: Self.stage1NoStageCompleteTimestampKey)
-            if lastNoStageDone > 0 && (nowTimestamp - lastNoStageDone) < 120.0
+            if lastNoStageDone > 0 && (nowTimestamp - lastNoStageDone) < 90.0
             {
-                let snap = await NetworkRouteStabilizer.currentSnapshot()
-                if !snap.usesWifi && !snap.usesCellular
-                {
-                    defaults.removeObject(forKey: Self.stage1NoStageCompleteTimestampKey)
-                    debugLog("[RefreshAllAppsIntent] Lượt 1 đã hoàn tất không có gói chờ tiêm, bỏ qua lượt gọi offline thứ 2.")
-                    self.markProgressCompleted()
-                    return .result()
-                }
+                defaults.removeObject(forKey: Self.stage1NoStageCompleteTimestampKey)
+                Stage1DiskPersistence.clear()
+                debugLog("[RefreshAllAppsIntent] Lượt 1 đã hoàn tất không có gói chờ tiêm, bỏ qua lượt gọi thứ 2.")
+                self.markProgressCompleted()
+                return .result()
             }
         }
 
@@ -1287,16 +1348,22 @@ struct RefreshAllAppsIntent: AppIntent, CustomIntentMigratedAppIntent, Predictab
         {
             if isStage2Injection
             {
-                // Đã vào Giai đoạn 2 an toàn -> giải phóng cầu giữ RAM của Giai đoạn 1
-                await StageTransitionKeepAlive.shared.end()
+                // Giữ tiếp UIBackgroundTask xuyên suốt Giai đoạn 2 để chống bị iOS suspend socket khi chuyển mạng sang LocalDevVPN
+                await StageTransitionKeepAlive.shared.holdForStage2Transition(maxSeconds: 26.0)
 
                 // Tiêu thụ khóa Giai đoạn 1 ngay lập tức để không bao giờ bị lặp lại ở các lần chạy sau
                 defaults.removeObject(forKey: Self.stage1StagedTimestampKey)
                 defaults.removeObject(forKey: Self.stage1FailTimestampKey)
                 defaults.removeObject(forKey: Self.stage1NoStageCompleteTimestampKey)
+                Stage1DiskPersistence.clear()
 
                 // GIAI ĐOẠN 2: Chạy ngầm hoàn toàn với chốt chặn an toàn cứng ở 23.5s (trước ngưỡng 30s SIGKILL của iOS)
-                try await self.runStage2WithHardSafetyTimeout(seconds: 23.5, stage1Timestamp: stagedTimestamp)
+                try await self.runStage2WithHardSafetyTimeout(
+                    seconds: 23.5,
+                    stage1Timestamp: stagedTimestamp,
+                    persistedFallbackItems: persistedDiskItems
+                )
+                await StageTransitionKeepAlive.shared.end()
             }
             else
             {
@@ -1306,6 +1373,7 @@ struct RefreshAllAppsIntent: AppIntent, CustomIntentMigratedAppIntent, Predictab
                 defaults.removeObject(forKey: Self.stage1StagedTimestampKey)
                 defaults.removeObject(forKey: Self.stage1FailTimestampKey)
                 defaults.removeObject(forKey: Self.stage1NoStageCompleteTimestampKey)
+                Stage1DiskPersistence.clear()
                 CellularRefreshManager.shared.stagedBatches = []
 
                 // GIAI ĐOẠN 1 / WI-FI: Nếu màn hình đang khóa qua đêm thì không bao giờ đòi mở Foreground (tránh làm đứt Phím tắt),
@@ -1320,6 +1388,7 @@ struct RefreshAllAppsIntent: AppIntent, CustomIntentMigratedAppIntent, Predictab
             // Dọn sạch trạng thái tạm để không gây lệch pha cho lần chạy sau
             defaults.removeObject(forKey: Self.stage1StagedTimestampKey)
             defaults.removeObject(forKey: Self.stage1NoStageCompleteTimestampKey)
+            Stage1DiskPersistence.clear()
             CellularRefreshManager.shared.stagedBatches = []
             CellularRefreshManager.shared.isShortcutTwoStageMode = false
             CellularRefreshManager.shared.isActivelyInjectingInBackground = false
@@ -1329,8 +1398,21 @@ struct RefreshAllAppsIntent: AppIntent, CustomIntentMigratedAppIntent, Predictab
                 defaults.set(Date().timeIntervalSince1970, forKey: Self.stage1FailTimestampKey)
             }
 
-            // Ghi lỗi vào cả RefreshAttempt + LoggedError VÀ bắn thông báo đẩy lên màn hình
-            await ShortcutRefreshAuditRecorder.recordFailureAndNotify(error: error, since: runStartDate)
+            // Ghi lỗi vào cả RefreshAttempt + LoggedError VÀ bắn thông báo đẩy với trần 3.0s để tuyệt đối không chạm mốc 30s XPC kill
+            let auditGate = OneShotContinuationGate<Void>()
+            let auditWorker = Task {
+                await ShortcutRefreshAuditRecorder.recordFailureAndNotify(error: error, since: runStartDate)
+                auditGate.resumeOnce(returning: ())
+            }
+            let auditTimeout = Task {
+                try? await Task.sleep(nanoseconds: 3_000_000_000)
+                auditGate.resumeOnce(returning: ())
+            }
+            try? await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
+                auditGate.install(cont)
+            }
+            auditTimeout.cancel()
+            _ = auditWorker
 
             let cleanError = IntentError(error)
             debugLog("[RefreshAllAppsIntent] Đã ghi lỗi & bắn thông báo an toàn để Phím tắt chạy tiếp tới cuối (Bật 4G/Wi-Fi & Tắt VPN): \(cleanError.message)")
@@ -1353,7 +1435,11 @@ struct RefreshAllAppsIntent: AppIntent, CustomIntentMigratedAppIntent, Predictab
 private extension RefreshAllAppsIntent
 {
     /// Bảo vệ Giai đoạn 2 khỏi bị iOS SIGKILL ở giây 30 ngay cả khi hàm FFI của Minimuxer bị treo cứng
-    func runStage2WithHardSafetyTimeout(seconds: TimeInterval, stage1Timestamp: TimeInterval) async throws
+    func runStage2WithHardSafetyTimeout(
+        seconds: TimeInterval,
+        stage1Timestamp: TimeInterval,
+        persistedFallbackItems: [Stage1DiskPersistence.PersistedBatchItem]?
+    ) async throws
     {
         let gate = OneShotContinuationGate<Void>()
         let lease = ExecutionLease()
@@ -1361,7 +1447,11 @@ private extension RefreshAllAppsIntent
         let workerTask = Task {
             do
             {
-                try await self.performStage2BatchInjection(lease: lease, stage1Timestamp: stage1Timestamp)
+                try await self.performStage2BatchInjection(
+                    lease: lease,
+                    stage1Timestamp: stage1Timestamp,
+                    persistedFallbackItems: persistedFallbackItems
+                )
                 gate.resumeOnce(returning: ())
             }
             catch
@@ -1511,7 +1601,11 @@ private extension RefreshAllAppsIntent
     }
 
     /// Luồng thực thi chuyên biệt cho Giai đoạn 2 (Tiêm Profile đã lưu tạm sau khi tắt 4G)
-    func performStage2BatchInjection(lease: ExecutionLease, stage1Timestamp: TimeInterval) async throws
+    func performStage2BatchInjection(
+        lease: ExecutionLease,
+        stage1Timestamp: TimeInterval,
+        persistedFallbackItems: [Stage1DiskPersistence.PersistedBatchItem]?
+    ) async throws
     {
         CellularRefreshManager.shared.isShortcutTwoStageMode = false
         CellularRefreshManager.shared.isActivelyInjectingInBackground = true
@@ -1526,14 +1620,15 @@ private extension RefreshAllAppsIntent
         }
 
         let rawBatches = CellularRefreshManager.shared.stagedBatches
-        guard !rawBatches.isEmpty else {
+        let fallbackItems = persistedFallbackItems ?? []
+        guard !rawBatches.isEmpty || !fallbackItems.isEmpty else {
             return
         }
 
         let stage2StartTime = CFAbsoluteTimeGetCurrent()
 
-        // BƯỚC 1: Đợi iOS hạ hẳn giao diện mạng 4G vừa tắt và đợi LocalDevVPN khởi động xong (tối đa 6.5s khi cold-boot qua đêm)
-        let settleSnapshot = await NetworkRouteStabilizer.waitForPostCellularVPNSettle(maxWaitSeconds: 6.5)
+        // BƯỚC 1: Đợi iOS hạ hẳn giao diện mạng 4G vừa tắt và đợi LocalDevVPN khởi động xong (tối đa 7.0s khi cold-boot qua đêm)
+        let settleSnapshot = await NetworkRouteStabilizer.waitForPostCellularVPNSettle(maxWaitSeconds: 7.0)
         try Task.checkCancellation()
         guard lease.isActive else { throw CancellationError() }
 
@@ -1545,9 +1640,10 @@ private extension RefreshAllAppsIntent
             )
         }
 
-        // BƯỚC 2: Khởi động DB & nạp Pairing File (InjectBatchProfilesOperation sẽ tự reset Minimuxer chuẩn xác)
+        // BƯỚC 2: Khởi động DB, nạp Pairing File & cập nhật ngay định tuyến LocalDevVPN mới cho Minimuxer
         try await DatabaseManager.shared.start()
         await AppBootManager.shared.performBootSequence()
+        await minimuxer.network.refreshEndpoint()
         try Task.checkCancellation()
         guard lease.isActive else { throw CancellationError() }
 
@@ -1556,21 +1652,41 @@ private extension RefreshAllAppsIntent
         let dbContext = DatabaseManager.shared.persistentContainer.newBackgroundContext()
         dbContext.mergePolicy = NSMergeByPropertyObjectTrumpMergePolicy
 
-        // Nạp lại InstalledApp trực tiếp trên dbContext của Giai đoạn 2 để an toàn bộ nhớ CoreData 100%
+        // Nạp lại InstalledApp trực tiếp trên dbContext của Giai đoạn 2 (hỗ trợ cả từ RAM lẫn khôi phục từ ổ cứng sau Jetsam)
         let batches: [PendingProfileBatch] = await dbContext.perform {
-            rawBatches.map { batch in
-                let predicate = NSPredicate(
-                    format: "%K == %@ OR %K == %@",
-                    #keyPath(InstalledApp.bundleIdentifier), batch.bundleID,
-                    #keyPath(InstalledApp.resignedBundleIdentifier), batch.bundleID
-                )
-                let resolvedApp = InstalledApp.first(satisfying: predicate, in: dbContext) ?? batch.app
-                return PendingProfileBatch(
-                    bundleID: batch.bundleID,
-                    profiles: batch.profiles,
-                    app: resolvedApp,
-                    certStatus: batch.certStatus
-                )
+            if !rawBatches.isEmpty
+            {
+                return rawBatches.map { batch in
+                    let predicate = NSPredicate(
+                        format: "%K == %@ OR %K == %@",
+                        #keyPath(InstalledApp.bundleIdentifier), batch.bundleID,
+                        #keyPath(InstalledApp.resignedBundleIdentifier), batch.bundleID
+                    )
+                    let resolvedApp = InstalledApp.first(satisfying: predicate, in: dbContext) ?? batch.app
+                    return PendingProfileBatch(
+                        bundleID: batch.bundleID,
+                        profiles: batch.profiles,
+                        app: resolvedApp,
+                        certStatus: batch.certStatus
+                    )
+                }
+            }
+            else
+            {
+                return fallbackItems.map { item in
+                    let predicate = NSPredicate(
+                        format: "%K == %@ OR %K == %@",
+                        #keyPath(InstalledApp.bundleIdentifier), item.bundleID,
+                        #keyPath(InstalledApp.resignedBundleIdentifier), item.bundleID
+                    )
+                    let resolvedApp = InstalledApp.first(satisfying: predicate, in: dbContext)
+                    return PendingProfileBatch(
+                        bundleID: item.bundleID,
+                        profiles: item.profiles,
+                        app: resolvedApp,
+                        certStatus: nil
+                    )
+                }
             }
         }
 
@@ -1596,6 +1712,21 @@ private extension RefreshAllAppsIntent
             {
                 // Ghi nhận 1 bản ghi "✓ Thành công" duy nhất vào Lịch Sử Làm Mới sau khi đã tiêm xong 100%
                 await ShortcutRefreshAuditRecorder.recordStage2Success(stage1Timestamp: stage1Timestamp)
+
+                // Đặt lại lịch thông báo nhắc hết hạn cho SideStore thêm 7 ngày mới
+                if let sideStoreApp = batches.first(where: { $0.bundleID == StoreApp.altstoreAppID || $0.bundleID.isAltStoreAppID })?.app
+                {
+                    do {
+                        let notifContext = StandaloneOperationContext(steps: .scheduleExpirationWarningNotification, dbBackgroundContext: dbContext)
+                        let scheduleNotifOp = try ScheduleExpirationWarningNotificationOperation(
+                            installedApp: sideStoreApp,
+                            context: notifContext
+                        )
+                        try await scheduleNotifOp.execute()
+                    } catch {
+                        debugLog("[RefreshAllAppsIntent] Non-fatal expiration warning reschedule skipped: \(error)")
+                    }
+                }
 
                 // Cập nhật dữ liệu Widget
                 if (CFAbsoluteTimeGetCurrent() - stage2StartTime) < 18.5
@@ -1628,8 +1759,8 @@ private extension RefreshAllAppsIntent
     /// Luồng thực thi Giai đoạn 1 (Tải Profile qua 4G) hoặc Làm mới trực tiếp qua Wi-Fi
     func performStage1OrWifiRefresh(runStartDate: Date) async throws
     {
-        // Đợi tuyến Internet (4G vừa bật hoặc Wi-Fi) thực sự sẵn sàng trước khi gọi máy chủ Apple / Anisette
-        let routeSnapshot = await NetworkRouteStabilizer.waitForStage1InternetReady(maxWaitSeconds: 4.5)
+        // Đợi tuyến Internet (4G + VPN máy chủ vừa đánh thức sau đêm ngủ sâu hoặc Wi-Fi) thực sự sẵn sàng (tối đa 8.5s nếu mạng lên chậm, 0.05s nếu đã sẵn sàng)
+        let routeSnapshot = await NetworkRouteStabilizer.waitForStage1InternetReady(maxWaitSeconds: 8.5)
         if !routeSnapshot.isSatisfied
         {
             throw IntentError(
@@ -1658,8 +1789,11 @@ private extension RefreshAllAppsIntent
             }
         }
 
-        // Chỉ coi là chế độ Wi-Fi 1 giai đoạn khi cả hệ điều hành lẫn Minimuxer xác nhận Wi-Fi đang thực sự kết nối
-        let isWifiTrulyActive = routeSnapshot.usesWifi && minimuxer.network.isWifiSatisfied
+        // Chỉ coi là chế độ Wi-Fi 1 giai đoạn khi thực sự có Wi-Fi, Minimuxer xác nhận Wi-Fi VÀ không phải đang chạy trên giao diện 4G (pdp_ip*)
+        let isWifiTrulyActive = routeSnapshot.usesWifi
+            && !routeSnapshot.usesCellular
+            && !routeSnapshot.tunnels.hasCellularInterface
+            && minimuxer.network.isWifiSatisfied
         let isFourGMode = !isWifiTrulyActive
 
         if isFourGMode {
@@ -1759,10 +1893,12 @@ private extension RefreshAllAppsIntent
 
             if isFourGMode && !CellularRefreshManager.shared.stagedBatches.isEmpty
             {
-                // Xóa bản ghi "✓ Thành công" sớm của Giai đoạn 1 và giữ sống tiến trình 15s chờ Phím tắt chuyển sang Giai đoạn 2
+                // Xóa bản ghi "✓ Thành công" sớm của Giai đoạn 1, lưu gói Profile xuống đĩa phòng Jetsam và giữ sống tiến trình chờ sang Giai đoạn 2
                 await ShortcutRefreshAuditRecorder.removePrematureStage1SuccessAttempt(since: runStartDate)
-                UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: Self.stage1StagedTimestampKey)
-                await StageTransitionKeepAlive.shared.holdForStage2Transition(maxSeconds: 15.0)
+                let stagedNow = Date().timeIntervalSince1970
+                Stage1DiskPersistence.save(batches: CellularRefreshManager.shared.stagedBatches, timestamp: stagedNow)
+                UserDefaults.standard.set(stagedNow, forKey: Self.stage1StagedTimestampKey)
+                await StageTransitionKeepAlive.shared.holdForStage2Transition(maxSeconds: 25.0)
             }
             else
             {

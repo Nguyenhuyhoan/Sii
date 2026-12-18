@@ -155,7 +155,7 @@ final class PipelineRunner: Sendable
         }
         
         await MainActor.run {
-            if !UIApplication.shared.isIdleTimerDisabled {
+            if UIApplication.shared.applicationState == .active && !UIApplication.shared.isIdleTimerDisabled {
                 UIApplication.shared.isIdleTimerDisabled = UserDefaults.standard.isIdleTimeoutDisableEnabled
             }
         }
@@ -225,8 +225,9 @@ final class PipelineRunner: Sendable
                 throw cancelError
             }
         } else if (try? await fetchUDID(forceLive: false)) == nil {
-            // Đảm bảo luôn có UDID từ Keychain hoặc Minimuxer trước khi gọi Apple API
-            _ = await CellularRefreshManager.shared.waitForMinimuxerReady(timeout: 5.0)
+            // Đảm bảo luôn có UDID từ Keychain hoặc Minimuxer trước khi gọi Apple API (giới hạn 1.5s ở Stage 1 để không lẹm quỹ 24.5s)
+            let udidTimeout: TimeInterval = CellularRefreshManager.shared.isShortcutTwoStageMode ? 1.5 : 5.0
+            _ = await CellularRefreshManager.shared.waitForMinimuxerReady(timeout: udidTimeout)
         }
         
         group.progress.totalUnitCount = Int64(operations.count * 100)

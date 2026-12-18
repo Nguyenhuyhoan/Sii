@@ -317,12 +317,153 @@ public final class AuthManager: @unchecked Sendable {
         }
     }
 
-    /// Nạp trước thông tin Keychain vào bộ nhớ đệm (gọi lúc App khởi chạy/mở khóa) để chạy ngầm qua đêm luôn đọc được
+    private static let overnightPrepLock = NSLock()
+    private static var lastOvernightPrepTimestamp: CFAbsoluteTime = 0
+
+    /// Nạp trước thông tin Keychain vào bộ nhớ đệm & chuẩn hóa quyền đọc Keychain/File sang AfterFirstUnlock để chạy ngầm lúc 6h sáng luôn đọc được 100%
     public func warmUpCredentialsCache() {
         _ = self.currentAppleID
         _ = self.password
         _ = self.adsid
         _ = self.xcodeToken
+
+        Task { @MainActor in
+            guard UIApplication.shared.isProtectedDataAvailable else { return }
+            let shouldRunPrep = Self.overnightPrepLock.withLock {
+                let now = CFAbsoluteTimeGetCurrent()
+                guard now - Self.lastOvernightPrepTimestamp > 30.0 else { return false }
+                Self.lastOvernightPrepTimestamp = now
+                return true
+            }
+            guard shouldRunPrep else { return }
+
+            Task.detached(priority: .utility) {
+                Self.upgradeAppKeychainForOvernightAccess()
+                Self.normalizeSandboxFileProtectionForOvernightAccess()
+            }
+        }
+    }
+
+    /// Chuyển tại chỗ (không xóa dữ liệu) TẤT CẢ các lớp Keychain của App (Generic, Internet, Cert, PrivateKey, Identity) từ WhenUnlocked sang AfterFirstUnlock
+    private static func upgradeAppKeychainForOvernightAccess() {
+        let secClasses: [CFString] = [
+            kSecClassGenericPassword,
+            kSecClassInternetPassword,
+            kSecClassCertificate,
+            kSecClassKey,
+            kSecClassIdentity
+        ]
+        let whenUnlocked = kSecAttrAccessibleWhenUnlocked as String
+        let whenUnlockedDeviceOnly = kSecAttrAccessibleWhenUnlockedThisDeviceOnly as String
+
+        for secClass in secClasses {
+            let query: [String: Any] = [
+                kSecClass as String: secClass,
+                kSecMatchLimit as String: kSecMatchLimitAll,
+                kSecReturnAttributes as String: true
+            ]
+            var result: CFTypeRef?
+            guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess,
+                  let items = result as? [[String: Any]] else {
+                continue
+            }
+
+            for item in items {
+                guard let accessible = item[kSecAttrAccessible as String] as? String else { continue }
+                let targetAccessible: CFString
+                if accessible == whenUnlocked {
+                    targetAccessible = kSecAttrAccessibleAfterFirstUnlock
+                } else if accessible == whenUnlockedDeviceOnly {
+                    targetAccessible = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+                } else {
+                    continue
+                }
+
+                var matchQuery: [String: Any] = [
+                    kSecClass as String: secClass
+                ]
+                let idKeys: [CFString] = [
+                    kSecAttrService,
+                    kSecAttrAccount,
+                    kSecAttrAccessGroup,
+                    kSecAttrServer,
+                    kSecAttrLabel,
+                    kSecAttrApplicationLabel,
+                    kSecAttrApplicationTag,
+                    kSecAttrSerialNumber
+                ]
+                for key in idKeys {
+                    if let val = item[key as String] {
+                        matchQuery[key as String] = val
+                    }
+                }
+
+                let attributesToUpdate: [String: Any] = [
+                    kSecAttrAccessible as String: targetAccessible
+                ]
+                SecItemUpdate(matchQuery as CFDictionary, attributesToUpdate as CFDictionary)
+            }
+        }
+    }
+
+    /// Hạ cấp cờ NSFileProtectionComplete (kể cả trong App Group Container chứa Pairing File / Database) xuống completeUntilFirstUserAuthentication
+    private static func normalizeSandboxFileProtectionForOvernightAccess() {
+        let fm = FileManager.default
+        let searchDomains: [FileManager.SearchPathDirectory] = [
+            .documentDirectory,
+            .applicationSupportDirectory,
+            .cachesDirectory,
+            .libraryDirectory
+        ]
+        var roots = searchDomains.compactMap { fm.urls(for: $0, in: .userDomainMask).first }
+
+        if let appGroups = Bundle.main.object(forInfoDictionaryKey: "ALTAppGroups") as? [String] {
+            for groupID in appGroups {
+                if let groupURL = fm.containerURL(forSecurityApplicationGroupIdentifier: groupID) {
+                    roots.append(groupURL)
+                }
+            }
+        }
+        if let singleGroup = Bundle.main.object(forInfoDictionaryKey: "ALTAppGroup") as? String,
+           let groupURL = fm.containerURL(forSecurityApplicationGroupIdentifier: singleGroup) {
+            roots.append(groupURL)
+        }
+
+        for root in roots {
+            try? fm.setAttributes(
+                [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication],
+                ofItemAtPath: root.path
+            )
+            guard let enumerator = fm.enumerator(
+                at: root,
+                includingPropertiesForKeys: [.fileProtectionKey],
+                options: [.skipsPackageDescendants]
+            ) else {
+                continue
+            }
+
+            for case let fileURL as URL in enumerator {
+                let protection = (try? fileURL.resourceValues(forKeys: [.fileProtectionKey]))?.fileProtection
+                if protection == .complete || protection == .completeUnlessOpen {
+                    try? fm.setAttributes(
+                        [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication],
+                        ofItemAtPath: fileURL.path
+                    )
+                }
+                if fileURL.pathExtension.lowercased() == "app",
+                   let appEnum = fm.enumerator(at: fileURL, includingPropertiesForKeys: [.fileProtectionKey]) {
+                    for case let innerURL as URL in appEnum {
+                        let innerProt = (try? innerURL.resourceValues(forKeys: [.fileProtectionKey]))?.fileProtection
+                        if innerProt == .complete || innerProt == .completeUnlessOpen {
+                            try? fm.setAttributes(
+                                [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication],
+                                ofItemAtPath: innerURL.path
+                            )
+                        }
+                    }
+                }
+            }
+        }
     }
 
     /// Tự động phục hồi phiên Apple ngầm khi gặp lỗi `Your session has expired` sau khi để qua đêm (Không bao giờ bật UI/WebView gây treo)

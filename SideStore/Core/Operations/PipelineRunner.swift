@@ -129,12 +129,29 @@ final class PipelineRunner: Sendable
         let operations = operations.filter { progress.progress(for: $0) == nil || progress.progress(for: $0)?.isCancelled == true }
         guard !operations.isEmpty else { throw OperationError.cancelled }
         
-        let backgroundTaskID = await MainActor.run {
-            var taskID = UIBackgroundTaskIdentifier.invalid
-            taskID = UIApplication.shared.beginBackgroundTask(withName: "com.altstore.AppManager.perform") {
-                UIApplication.shared.endBackgroundTask(taskID)
+        final class BackgroundTaskBox: @unchecked Sendable {
+            private let lock = NSLock()
+            private var id: UIBackgroundTaskIdentifier = .invalid
+            func set(_ newID: UIBackgroundTaskIdentifier) {
+                lock.withLock { id = newID }
             }
-            return taskID
+            func takeForEnding() -> UIBackgroundTaskIdentifier {
+                lock.withLock {
+                    let current = id
+                    id = .invalid
+                    return current
+                }
+            }
+        }
+        let bgTaskBox = BackgroundTaskBox()
+        await MainActor.run {
+            let taskID = UIApplication.shared.beginBackgroundTask(withName: "com.altstore.AppManager.perform") {
+                let toEnd = bgTaskBox.takeForEnding()
+                if toEnd != .invalid {
+                    UIApplication.shared.endBackgroundTask(toEnd)
+                }
+            }
+            bgTaskBox.set(taskID)
         }
         
         await MainActor.run {
@@ -157,8 +174,9 @@ final class PipelineRunner: Sendable
                 if UIApplication.shared.isIdleTimerDisabled && !context.isActivelyManagingAnyApp {
                     UIApplication.shared.isIdleTimerDisabled = false
                 }
-                if backgroundTaskID != .invalid {
-                    UIApplication.shared.endBackgroundTask(backgroundTaskID)
+                let toEnd = bgTaskBox.takeForEnding()
+                if toEnd != .invalid {
+                    UIApplication.shared.endBackgroundTask(toEnd)
                 }
             }
         }
@@ -172,11 +190,23 @@ final class PipelineRunner: Sendable
         let isCellularRefreshGroup = isCellularActive && allAreRefresh
         group.isCellularRefreshGroup = isCellularRefreshGroup
         
+        let isRunningInBackgroundOrShortcut = CellularRefreshManager.shared.isShortcutTwoStageMode
+            || CellularRefreshManager.shared.isActivelyInjectingInBackground
+            || (await MainActor.run { UIApplication.shared.applicationState != .active })
+
         // Không bắt buộc Wi-Fi ở đầu nếu đang ở chế độ 4G (cả khi Cài IPA lẫn Làm mới ứng dụng)
         if !isCellularActive {
             do {
                 try await ensureMinimuxerReady()
             } catch {
+                if isRunningInBackgroundOrShortcut {
+                    group.error = error
+                    for operation in operations {
+                        let elapsed = CFAbsoluteTimeGetCurrent() - group.operationStartTime
+                        operation.logSummary(status: "FAILED", elapsed: elapsed, error: error)
+                    }
+                    throw error
+                }
                 let targetAppName = operations.first?.app.name ?? "SideStore"
                 await PipelineExecutor.presentDiagnosticErrorAlertOnce(
                     for: group,
@@ -237,6 +267,15 @@ final class PipelineRunner: Sendable
                     throw OperationError.cancelled
                 }
                 
+                if isRunningInBackgroundOrShortcut {
+                    group.error = error
+                    for operation in operations {
+                        let elapsed = CFAbsoluteTimeGetCurrent() - group.operationStartTime
+                        operation.logSummary(status: "FAILED", elapsed: elapsed, error: error)
+                    }
+                    throw error
+                }
+                
                 let targetAppName = operations.first?.app.name ?? "SideStore"
                 await PipelineExecutor.presentDiagnosticErrorAlertOnce(
                     for: group,
@@ -267,19 +306,29 @@ final class PipelineRunner: Sendable
         let operationsCount = sortedOperations.count
         debugLog("[PipelineRunner] Configured fast pipeline for \(operationsCount) operation(s): isCellularRefreshGroup = \(isCellularRefreshGroup)")
 
+        var shouldAbortRemainingInBackground = false
+
         for operation in sortedOperations {
-            // Nếu người dùng đã nhấn "Tắt Thông Báo" ở ứng dụng trước đó trong cùng group -> dừng ngay lập tức, không chạy tiếp ứng dụng sau
-            if PipelineExecutor.hasPresentedAlert(for: group) || Task.isCancelled {
+            // Nếu người dùng đã nhấn "Tắt Thông Báo" ở ứng dụng trước đó trong cùng group (hoặc đã lỗi khi chạy ngầm) -> dừng ngay lập tức, không chạy tiếp ứng dụng sau
+            if PipelineExecutor.hasPresentedAlert(for: group) || Task.isCancelled || shouldAbortRemainingInBackground {
                 progress.set(nil, for: operation)
                 group.set(.failure(OperationError.cancelled), forAppWithBundleIdentifier: operation.bundleIdentifier)
                 continue
             }
             
             try await self.performOperation(for: operation, handler: handler, group: group, operationsCount: operationsCount)
+
+            if isRunningInBackgroundOrShortcut,
+               case .failure(let opError) = group.results[operation.bundleIdentifier],
+               !PipelineExecutor.isCancellationError(opError)
+            {
+                shouldAbortRemainingInBackground = true
+                debugLog("[PipelineRunner] Background/Shortcut fail-fast triggered after error on \(operation.bundleIdentifier); skipping remaining apps.")
+            }
         }
 
         // Chỉ thực hiện tiêm batch profile nếu chưa từng bị lỗi / bấm tắt thông báo
-        if isCellularRefreshGroup && !group.sharedContext.pendingProfiles.isEmpty && !PipelineExecutor.hasPresentedAlert(for: group) {
+        if isCellularRefreshGroup && !group.sharedContext.pendingProfiles.isEmpty && !PipelineExecutor.hasPresentedAlert(for: group) && !shouldAbortRemainingInBackground {
             let orderedBatches = sortedOperations.compactMap { group.sharedContext.pendingProfiles[$0.bundleIdentifier] }
             
             if CellularRefreshManager.shared.isShortcutTwoStageMode {
@@ -303,6 +352,10 @@ final class PipelineRunner: Sendable
                     )
                     try await injectOp.execute()
                 } catch {
+                    if isRunningInBackgroundOrShortcut {
+                        group.error = error
+                        throw error
+                    }
                     await PipelineExecutor.presentDiagnosticErrorAlertOnce(
                         for: group,
                         phase: .systemPush,
@@ -368,13 +421,17 @@ final class PipelineRunner: Sendable
             let elapsed = CFAbsoluteTimeGetCurrent() - group.operationStartTime
             operation.logSummary(status: "SUCCESS", elapsed: elapsed)
             
-            if result.bundleIdentifier == StoreApp.altstoreAppID {
-                let context = StandaloneOperationContext(steps: .scheduleExpirationWarningNotification, dbBackgroundContext: group.dbContext)
-                let scheduleNotifOp = try ScheduleExpirationWarningNotificationOperation(
-                    installedApp: result,
-                    context: context
-                )
-                try await scheduleNotifOp.execute()
+            if result.bundleIdentifier == StoreApp.altstoreAppID && !CellularRefreshManager.shared.isShortcutTwoStageMode {
+                do {
+                    let context = StandaloneOperationContext(steps: .scheduleExpirationWarningNotification, dbBackgroundContext: group.dbContext)
+                    let scheduleNotifOp = try ScheduleExpirationWarningNotificationOperation(
+                        installedApp: result,
+                        context: context
+                    )
+                    try await scheduleNotifOp.execute()
+                } catch {
+                    debugLog("[PipelineRunner] Non-fatal warning notification scheduling skipped: \(error)")
+                }
             }
             
             if !group.isCellularRefreshGroup {

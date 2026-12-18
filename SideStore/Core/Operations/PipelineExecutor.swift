@@ -69,7 +69,12 @@ final class PipelineExecutor: @unchecked Sendable {
                 } catch {
                     if !Self.isCancellationError(error) && Self.isAppleSessionExpiredError(error) {
                         debugLog("[PipelineExecutor] Detected expired Apple session at step .\(step); recovering session silently and retrying once...")
-                        _ = try? await AuthManager.shared.recoverFromExpiredSession()
+                        do {
+                            _ = try await AuthManager.shared.recoverFromExpiredSession()
+                        } catch {
+                            debugLog("[PipelineExecutor] Silent session recovery failed (\(error)); aborting retry and throwing original session expired error immediately.")
+                            throw error
+                        }
                         context.prepareForStepRetry(step)
                         stepOutput = try await executeStep(
                             step,

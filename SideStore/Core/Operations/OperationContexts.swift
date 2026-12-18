@@ -1,5 +1,5 @@
 //
-//  Contexts.swift
+//  OperationContexts.swift
 //  AltStore
 //
 //  Created by Riley Testut on 6/20/19.
@@ -123,6 +123,21 @@ class OperationContext: WeightedOperationContext
             currentIndex = index + 1
             purgeCompletedProgressSlots()
             return item.weight
+        }
+    }
+
+    /// Khôi phục lại lượt chạy cho bước vừa thất bại để retry an toàn mà không văng lỗi `Missing progress weight`
+    func prepareForStepRetry(_ step: some OperationStep) {
+        guard let target = (step as Any) as? AnyHashable else { return }
+        if currentIndex > 0 {
+            let prevIndex = currentIndex - 1
+            if prevIndex < stepItems.count,
+               let itemTarget = (stepItems[prevIndex].step as Any) as? AnyHashable,
+               itemTarget == target
+            {
+                currentIndex = prevIndex
+                remainingReuses[prevIndex] = 1
+            }
         }
     }
 

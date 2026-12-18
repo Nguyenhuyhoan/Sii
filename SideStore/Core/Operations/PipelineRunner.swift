@@ -190,10 +190,20 @@ final class PipelineRunner: Sendable
         let isCellularRefreshGroup = isCellularActive && allAreRefresh
         group.isCellularRefreshGroup = isCellularRefreshGroup
         
-        let isAppInactive = await MainActor.run { UIApplication.shared.applicationState != .active }
-        let isRunningInBackgroundOrShortcut = CellularRefreshManager.shared.isShortcutTwoStageMode
+        let isAppInactive = await MainActor.run {
+            UIApplication.shared.applicationState != .active || !UIApplication.shared.isProtectedDataAvailable
+        }
+        let isRunningInBackgroundOrShortcut = AutomatedExecutionScope.hasActiveAutomatedSession
+            || CellularRefreshManager.shared.isShortcutTwoStageMode
             || CellularRefreshManager.shared.isActivelyInjectingInBackground
             || isAppInactive
+        group.sharedContext.isAutomatedBackgroundRun = isRunningInBackgroundOrShortcut
+        let automatedSessionToken: UUID? = isRunningInBackgroundOrShortcut ? AutomatedExecutionScope.beginSession() : nil
+        defer {
+            if let token = automatedSessionToken {
+                AutomatedExecutionScope.endSession(token)
+            }
+        }
 
         // Không bắt buộc Wi-Fi ở đầu nếu đang ở chế độ 4G (cả khi Cài IPA lẫn Làm mới ứng dụng)
         if !isCellularActive {
@@ -482,6 +492,7 @@ final class PipelineRunner: Sendable
             activeSigningCertificate: CertificateManager.shared.activeCertificate?.certificate
         )
         context.isCellularRefreshGroup = group.isCellularRefreshGroup
+        context.isAutomatedBackgroundRun = group.sharedContext.isAutomatedBackgroundRun
         context.groupOperationsCount = operationsCount
         
         // Luôn mặc định chỉ xin chứng chỉ/Provisioning Profile cho App chính

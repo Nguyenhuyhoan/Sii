@@ -67,14 +67,23 @@ final class VerifyCertificateOperation: BasePipelineOperation<InstallAppOperatio
 
                 let resolvedCert: ALTX509Certificate?
                 if let certURL = appSnapshot.certURL {
+                    let matchedPortalX509: ALTX509Certificate? = {
+                        if let serial = installedAppSerial, !serial.isEmpty,
+                           let match = portalCertificates.first(where: { $0.serialNumber == serial }) {
+                            return match
+                        }
+                        if portalCertificates.count == 1 {
+                            return portalCertificates[0]
+                        }
+                        return self.context.targetSigningCertificate?.x509
+                    }()
                     resolvedCert = CertificateManager.shared.resolveSigningCertificate(
                         appName: appName,
                         bundleID: appSnapshot.bundleID,
                         isSelf: appSnapshot.isSelf,
                         certURL: certURL,
                         recordedSerial: installedAppSerial,
-                        portalCertificates: portalCertificates,
-                        fallbackX509: self.context.targetSigningCertificate?.x509
+                        fallbackX509: matchedPortalX509
                     )
                 } else {
                     resolvedCert = CertificateManager.shared.getSigningCertificate(for: installedApp)

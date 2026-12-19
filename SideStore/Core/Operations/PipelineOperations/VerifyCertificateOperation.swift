@@ -15,6 +15,10 @@ private struct UncheckedPortalCertListBox: @unchecked Sendable {
     let certificates: [ALTX509Certificate]
 }
 
+private struct UncheckedSingleCertBox: @unchecked Sendable {
+    let certificate: ALTX509Certificate?
+}
+
 private actor PortalCertificateBatchCache {
     static let shared = PortalCertificateBatchCache()
 
@@ -123,18 +127,26 @@ final class VerifyCertificateOperation: BasePipelineOperation<InstallAppOperatio
                     throw OperationError.invalidParameters("VerifyCertificateOperation: installedApp is missing in context.")
                 }
 
+                // Đối chiếu sẵn chứng chỉ sống vừa tải từ Apple Portal để dự phòng khi màn hình khóa lúc 6h sáng chặn đọc file .cer trên đĩa
+                let matchedPortalX509: ALTX509Certificate? = {
+                    if let serial = installedAppSerial, !serial.isEmpty,
+                       let match = portalCertificates.first(where: { $0.serialNumber == serial }) {
+                        return match
+                    }
+                    if let targetX509 = self.context.targetSigningCertificate?.x509,
+                       let targetSerial = targetX509.serialNumber as String?,
+                       !targetSerial.isEmpty,
+                       portalCertificates.contains(where: { $0.serialNumber == targetSerial }) {
+                        return targetX509
+                    }
+                    if portalCertificates.count == 1 {
+                        return portalCertificates[0]
+                    }
+                    return self.context.targetSigningCertificate?.x509
+                }()
+
                 let resolvedCert: ALTX509Certificate?
                 if let certURL = appSnapshot.certURL {
-                    let matchedPortalX509: ALTX509Certificate? = {
-                        if let serial = installedAppSerial, !serial.isEmpty,
-                           let match = portalCertificates.first(where: { $0.serialNumber == serial }) {
-                            return match
-                        }
-                        if portalCertificates.count == 1 {
-                            return portalCertificates[0]
-                        }
-                        return self.context.targetSigningCertificate?.x509
-                    }()
                     resolvedCert = CertificateManager.shared.resolveSigningCertificate(
                         appName: appName,
                         bundleID: appSnapshot.bundleID,
@@ -142,9 +154,17 @@ final class VerifyCertificateOperation: BasePipelineOperation<InstallAppOperatio
                         certURL: certURL,
                         recordedSerial: installedAppSerial,
                         fallbackX509: matchedPortalX509
-                    )
+                    ) ?? matchedPortalX509
                 } else {
-                    resolvedCert = CertificateManager.shared.getSigningCertificate(for: installedApp)
+                    let dbContext = self.context.dbBackgroundContext
+                    let objID = installedApp.objectID
+                    let localBox: UncheckedSingleCertBox = await dbContext.perform {
+                        guard let safeApp = (try? dbContext.existingObject(with: objID) as? InstalledApp) else {
+                            return UncheckedSingleCertBox(certificate: nil)
+                        }
+                        return UncheckedSingleCertBox(certificate: CertificateManager.shared.getSigningCertificate(for: safeApp))
+                    }
+                    resolvedCert = localBox.certificate ?? matchedPortalX509
                 }
 
                 guard let lastSigningCert = resolvedCert else {
@@ -204,21 +224,39 @@ final class VerifyCertificateOperation: BasePipelineOperation<InstallAppOperatio
             return cachedStatus
         }
 
-        let resolvedStatus: CertificateStatus
-        do {
-            try await OCSPValidator.validate(certificate)
-            debugLog("[VerifyCertificateOperation] ocspCheck: Certificate \(serial) is valid (assuming cross-signed).")
-            resolvedStatus = .valid(isCrossSigned: true)
-        } catch OCSPValidationError.expired {
-            debugLog("[VerifyCertificateOperation] ocspCheck: Certificate \(serial) is EXPIRED.")
-            resolvedStatus = .expired
-        } catch OCSPValidationError.revoked {
-            debugLog("[VerifyCertificateOperation] ocspCheck: Certificate \(serial) is REVOKED.")
-            resolvedStatus = .revoked
-        } catch {
-            debugLog("[VerifyCertificateOperation] ocspCheck: OCSP validation error (\(error)). Assuming cross-signed.")
-            resolvedStatus = .valid(isCrossSigned: true)
+        let isAutomated = self.context.isAutomatedBackgroundRun || AutomatedExecutionScope.hasActiveAutomatedSession
+        if isAutomated && !OvernightRefreshBudgetClock.shared.hasAtLeast(4.5) {
+            debugLog("[VerifyCertificateOperation] ocspCheck: Tight overnight budget (<4.5s); skipping HTTP OCSP stall and assuming cross-signed valid.")
+            return .valid(isCrossSigned: true)
         }
+
+        let certBox = UncheckedSingleCertBox(certificate: certificate)
+        let ocspTimeoutSeconds: TimeInterval = isAutomated ? 2.4 : 6.0
+
+        let resolvedStatus: CertificateStatus = await withTaskGroup(of: CertificateStatus.self) { group in
+            group.addTask {
+                guard let cert = certBox.certificate else { return .valid(isCrossSigned: true) }
+                do {
+                    try await OCSPValidator.validate(cert)
+                    return .valid(isCrossSigned: true)
+                } catch OCSPValidationError.expired {
+                    return .expired
+                } catch OCSPValidationError.revoked {
+                    return .revoked
+                } catch {
+                    return .valid(isCrossSigned: true)
+                }
+            }
+            group.addTask {
+                try? await Task.sleep(nanoseconds: UInt64(ocspTimeoutSeconds * 1_000_000_000))
+                return .valid(isCrossSigned: true)
+            }
+            let first = await group.next() ?? .valid(isCrossSigned: true)
+            group.cancelAll()
+            return first
+        }
+
+        debugLog("[VerifyCertificateOperation] ocspCheck: Resolved status for \(serial) -> \(resolvedStatus)")
         await PortalCertificateBatchCache.shared.storeOCSP(resolvedStatus, serial: serial)
         return resolvedStatus
     }

@@ -68,19 +68,29 @@ final class InjectBatchProfilesOperation: BaseStandaloneOperation<StandaloneOper
             ? false
             : await CellularRefreshManager.shared.turnOffDataIfNeeded()
 
+        let isAutomated = AutomatedExecutionScope.hasActiveAutomatedSession
+
         do {
             if !didTurnOffAndReset {
                 // Trường hợp chạy qua Shortcut 2 giai đoạn (4G đã tắt sẵn từ bên ngoài) hoặc Wi-Fi:
-                // Làm mới endpoint và reset sạch Minimuxer với nhịp thử kép gọn gàng trước khi fallback.
+                // Mở khóa dò cổng rppairing mới ngay từ nhịp đầu để bắt kịp nếu iOS đổi cổng qua đêm.
+                resetRemotePairingPortResolveThrottle()
                 await minimuxer.network.refreshEndpoint()
-                var isReady = await CellularRefreshManager.shared.resetAndPrepareMinimuxer(timeout: 3.5)
+                let firstTimeout: TimeInterval = isAutomated
+                    ? OvernightRefreshBudgetClock.shared.clampedTimeout(ideal: 2.6, minimum: 1.4, reserveAfter: 3.5)
+                    : 3.5
+                var isReady = await CellularRefreshManager.shared.resetAndPrepareMinimuxer(timeout: firstTimeout)
 
-                if !isReady {
+                if !isReady && (!isAutomated || OvernightRefreshBudgetClock.shared.hasAtLeast(4.2)) {
                     try Task.checkCancellation()
-                    try? await Task.sleep(nanoseconds: 250_000_000)
+                    try? await Task.sleep(nanoseconds: 200_000_000)
                     try Task.checkCancellation()
+                    resetRemotePairingPortResolveThrottle()
                     await minimuxer.network.refreshEndpoint()
-                    isReady = await CellularRefreshManager.shared.resetAndPrepareMinimuxer(timeout: 2.8)
+                    let secondTimeout: TimeInterval = isAutomated
+                        ? OvernightRefreshBudgetClock.shared.clampedTimeout(ideal: 2.2, minimum: 1.2, reserveAfter: 2.4)
+                        : 2.8
+                    isReady = await CellularRefreshManager.shared.resetAndPrepareMinimuxer(timeout: secondTimeout)
                 }
 
                 if !isReady {
@@ -125,14 +135,26 @@ final class InjectBatchProfilesOperation: BaseStandaloneOperation<StandaloneOper
                             lastError = error
                             self.debugLog("[InjectBatchProfilesOperation] Attempt \(attempt)/\(maxAttempts) failed for \(batch.bundleID): \(error)")
 
+                            if Self.isNonRetriableInjectionError(error) {
+                                break
+                            }
+                            if isAutomated && !OvernightRefreshBudgetClock.shared.hasAtLeast(3.2) {
+                                self.debugLog("[InjectBatchProfilesOperation] Stopping retry early to preserve real error before overnight watchdog.")
+                                break
+                            }
+
                             // Chỉ sleep và reset Minimuxer khi VẪN CÒN lượt thử tiếp theo
                             if attempt < maxAttempts {
-                                let backoffNanoseconds: UInt64 = (attempt == 1) ? 350_000_000 : 500_000_000
+                                let backoffNanoseconds: UInt64 = (attempt == 1) ? 280_000_000 : 420_000_000
                                 try? await Task.sleep(nanoseconds: backoffNanoseconds)
                                 try Task.checkCancellation()
 
+                                resetRemotePairingPortResolveThrottle()
                                 await minimuxer.network.refreshEndpoint()
-                                _ = await CellularRefreshManager.shared.resetAndPrepareMinimuxer(timeout: 2.8)
+                                let retryTimeout: TimeInterval = isAutomated
+                                    ? OvernightRefreshBudgetClock.shared.clampedTimeout(ideal: 2.0, minimum: 1.0, reserveAfter: 1.8)
+                                    : 2.8
+                                _ = await CellularRefreshManager.shared.resetAndPrepareMinimuxer(timeout: retryTimeout)
                             }
                         }
                     }
@@ -285,5 +307,25 @@ final class InjectBatchProfilesOperation: BaseStandaloneOperation<StandaloneOper
             userInfo[Self.failingAppNameErrorKey] = appName
         }
         return NSError(domain: domain, code: code, userInfo: userInfo)
+    }
+
+    private static func isNonRetriableInjectionError(_ error: Error) -> Bool {
+        if let opErr = error as? OperationError {
+            switch opErr {
+            case .invalidPairingFile, .pairingNotComplete, .invalidVPN:
+                return true
+            default:
+                break
+            }
+        }
+        if let minErr = error as? MinimuxerError {
+            switch minErr {
+            case .invalidPairing, .pairingNotLoaded, .invalidVPN:
+                return true
+            default:
+                break
+            }
+        }
+        return false
     }
 }

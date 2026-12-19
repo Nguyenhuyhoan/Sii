@@ -59,10 +59,13 @@ final class PipelineExecutor: @unchecked Sendable {
                 var didRecoverExpiredSession = false
                 var transientRetryAttempt = 0
                 let maxTransientRetries = 2
+                var anisetteRotationAttempt = 0
+                let maxAnisetteRotations = AutomatedExecutionScope.hasActiveAutomatedSession ? 2 : 3
+                var rejectedServersInStep = Set<String>()
 
                 while true {
                     do {
-                        let stepProgress = (transientRetryAttempt == 0 && !didRecoverExpiredSession) ? operationProgress : nil
+                        let stepProgress = (transientRetryAttempt == 0 && !didRecoverExpiredSession && anisetteRotationAttempt == 0) ? operationProgress : nil
                         stepOutput = try await executeStep(
                             step,
                             context: context,
@@ -72,16 +75,86 @@ final class PipelineExecutor: @unchecked Sendable {
                             permissionsMode: permissionsMode,
                             progress: stepProgress
                         )
+                        if step == .verifyCertificate
+                            || step == .fetchProvisioningProfiles
+                            || step == .prepareAppExtensionBundleIDs
+                            || step == .updateAppCertificate
+                        {
+                            await AnisetteProvider.confirmDispatchedServerApprovedByApple()
+                        }
                         break
                     } catch {
-                        if !Self.isCancellationError(error) && !didRecoverExpiredSession && Self.isAppleSessionExpiredError(error) {
+                        if !Self.isCancellationError(error)
+                            && anisetteRotationAttempt < maxAnisetteRotations
+                            && AnisetteProvider.isAppleAnisetteRejectionError(error)
+                        {
+                            anisetteRotationAttempt += 1
+                            let rejectedURLString = await AnisetteProvider.lastDispatchedServerURL()
+                            let hadPurgedStaleAdi = await AnisetteProvider.quarantineAppleRejectedServer(rejectedURLString)
+                            if let rejectedURLString, !rejectedURLString.isEmpty {
+                                rejectedServersInStep.insert(rejectedURLString)
+                            }
+                            debugLog("[PipelineExecutor] Apple rejected Anisette (-22410) at step .\(step) from \(rejectedURLString ?? "unknown") (rotation \(anisetteRotationAttempt)/\(maxAnisetteRotations)); switching to next ranked server...")
+                            AuthManager.shared.invalidateCachedSession()
+                            var nextCandidate = await AnisetteProvider.prepareNextRankedCandidateForAppleVerification(
+                                excluding: rejectedServersInStep
+                            )
+                            // Nếu chỉ có duy nhất 1 máy chủ nhưng vừa xóa adi.pb cũ hết hạn -> cho phép tự cấp mới adi.pb sạch trên chính máy chủ đó
+                            if nextCandidate == nil, hadPurgedStaleAdi, let rejectedURLString, !rejectedURLString.isEmpty {
+                                var otherRejected = rejectedServersInStep
+                                otherRejected.remove(rejectedURLString)
+                                nextCandidate = await AnisetteProvider.prepareNextRankedCandidateForAppleVerification(
+                                    excluding: otherRejected,
+                                    forceFreshIdentity: true
+                                )
+                            }
+                            guard nextCandidate != nil else {
+                                throw error
+                            }
+                            AuthManager.shared.invalidateCachedSession()
+                            context.prepareForStepRetry(step)
+                            continue
+                        } else if !Self.isCancellationError(error) && !didRecoverExpiredSession && Self.isAppleSessionExpiredError(error) {
                             didRecoverExpiredSession = true
                             debugLog("[PipelineExecutor] Detected expired Apple session at step .\(step); flushing dead sockets, recovering session silently and retrying...")
                             await URLSession.shared.reset()
                             do {
                                 _ = try await AuthManager.shared.recoverFromExpiredSession()
-                            } catch {
-                                debugLog("[PipelineExecutor] Silent session recovery failed (\(error)); aborting retry and throwing original session expired error immediately.")
+                            } catch let recoveryError {
+                                if !Self.isCancellationError(recoveryError)
+                                    && anisetteRotationAttempt < maxAnisetteRotations
+                                    && AnisetteProvider.isAppleAnisetteRejectionError(recoveryError)
+                                {
+                                    anisetteRotationAttempt += 1
+                                    didRecoverExpiredSession = false
+                                    let rejectedURLString = await AnisetteProvider.lastDispatchedServerURL()
+                                    let hadPurgedStaleAdi = await AnisetteProvider.quarantineAppleRejectedServer(rejectedURLString)
+                                    if let rejectedURLString, !rejectedURLString.isEmpty {
+                                        rejectedServersInStep.insert(rejectedURLString)
+                                    }
+                                    debugLog("[PipelineExecutor] Silent session recovery hit -22410 from \(rejectedURLString ?? "unknown"); rotating Anisette server and retrying session recovery...")
+                                    AuthManager.shared.invalidateCachedSession()
+                                    var nextCandidate = await AnisetteProvider.prepareNextRankedCandidateForAppleVerification(
+                                        excluding: rejectedServersInStep
+                                    )
+                                    if nextCandidate == nil, hadPurgedStaleAdi, let rejectedURLString, !rejectedURLString.isEmpty {
+                                        var otherRejected = rejectedServersInStep
+                                        otherRejected.remove(rejectedURLString)
+                                        nextCandidate = await AnisetteProvider.prepareNextRankedCandidateForAppleVerification(
+                                            excluding: otherRejected,
+                                            forceFreshIdentity: true
+                                        )
+                                    }
+                                    guard nextCandidate != nil else {
+                                        throw recoveryError
+                                    }
+
+Mục 2: Chặn bật bảng báo lỗi UI (CSSErrorPromptModalView) trong khối catch của executePipeline ngay cả khi người dùng đang mở sẵn SideStore trên màn hình rồi bấm chạy Phím tắt qua Wi-Fi (AutomatedExecutionScope.hasActiveAutomatedSession == true)
+                                    AuthManager.shared.invalidateCachedSession()
+                                    context.prepareForStepRetry(step)
+                                    continue
+                                }
+                                debugLog("[PipelineExecutor] Silent session recovery failed (\(recoveryError)); aborting retry and throwing original session expired error immediately.")
                                 throw error
                             }
                             context.prepareForStepRetry(step)
@@ -98,7 +171,7 @@ final class PipelineExecutor: @unchecked Sendable {
                             // Chỉ xoá cache Anisette nếu chính Anisette bị lỗi; giữ nguyên OTP tốt trong RAM khi lỗi mạng từ phía Apple (-1005)
                             let lowerDesc = "\(error.localizedDescription) \(String(describing: error))".lowercased()
                             if lowerDesc.contains("anisette") {
-                                AnisetteDataManager.shared.clearCache()
+                                AuthManager.shared.invalidateCachedSession()
                                 await AnisetteProvider.invalidateHotCache()
                             }
                             context.prepareForStepRetry(step)
@@ -119,9 +192,12 @@ final class PipelineExecutor: @unchecked Sendable {
                 
                 if let phase = Self.monitoredPhase(for: step) {
                     let isAppInactive = await MainActor.run { UIApplication.shared.applicationState != .active }
-                    let isRunningInBackgroundOrShortcut = CellularRefreshManager.shared.isShortcutTwoStageMode
+                    let isRunningInBackgroundOrShortcut = AutomatedExecutionScope.hasActiveAutomatedSession
+                        || CellularRefreshManager.shared.isShortcutTwoStageMode
                         || CellularRefreshManager.shared.isActivelyInjectingInBackground
                         || isAppInactive
+
+Mục 3: Thêm chốt chặn AutomatedExecutionScope.hasActiveAutomatedSession tương tự bên trong presentDiagnosticErrorAlertOnce để không bao giờ treo chờ bấm nút “Tắt Thông Báo” khi Phím tắt đang chạy
                     
                     // Khi chạy ngầm / qua Phím tắt trên màn hình khóa:
                     // KHÔNG bật hộp thoại UI (tránh treo 24s) và ném thẳng lỗi thật về PipelineRunner / RefreshAllAppsIntent
@@ -930,7 +1006,8 @@ extension PipelineExecutor {
         )
         
         // Tuyệt đối không bật hộp thoại UI chờ bấm nút khi đang chạy ngầm dưới màn hình khóa hoặc chạy qua Phím tắt
-        if CellularRefreshManager.shared.isShortcutTwoStageMode
+        if AutomatedExecutionScope.hasActiveAutomatedSession
+            || CellularRefreshManager.shared.isShortcutTwoStageMode
             || CellularRefreshManager.shared.isActivelyInjectingInBackground
             || UIApplication.shared.applicationState != .active
         {

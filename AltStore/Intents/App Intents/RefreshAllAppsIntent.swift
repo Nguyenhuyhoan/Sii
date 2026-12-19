@@ -541,6 +541,28 @@ private enum NetworkRouteStabilizer
         )
     }
 
+    /// Gửi 1 gói kiểm tra HTTP 24-byte siêu nhẹ để đánh thức hoàn toàn bảng NAT nhà mạng 4G & kênh VPN (nếu có) trước khi gọi Apple
+    private static func verifyLiveDataPlaneReady(timeout: TimeInterval) async -> Bool
+    {
+        guard let url = URL(string: "http://captive.apple.com/hotspot-detect.html") else { return true }
+        let config = URLSessionConfiguration.ephemeral
+        config.waitsForConnectivity = false
+        config.timeoutIntervalForRequest = timeout
+        config.timeoutIntervalForResource = timeout
+        config.requestCachePolicy = .reloadIgnoringLocalAndRemoteCacheData
+        let session = URLSession(configuration: config)
+        defer { session.invalidateAndCancel() }
+
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData, timeoutInterval: timeout)
+        request.httpMethod = "HEAD"
+        do {
+            let (_, response) = try await session.data(for: request)
+            return (response as? HTTPURLResponse) != nil
+        } catch {
+            return false
+        }
+    }
+
     /// Đợi sóng 4G (kể cả khi vừa tắt Wi-Fi trong Phím tắt hoặc đi kèm VPN) hoặc Wi-Fi ổn định thật sự ở đầu Giai đoạn 1
     static func waitForStage1InternetReady(maxWaitSeconds: TimeInterval = 5.0) async -> RouteSnapshot
     {
@@ -582,8 +604,15 @@ private enum NetworkRouteStabilizer
                     {
                         if tunnels.hasAnyActiveTunnel || usesCellular
                         {
-                            // Đệm thêm 200ms khi sóng 4G / VPN vừa nhận tuyến để DNS & NAT nhà mạng thông suốt hẳn
-                            try? await Task.sleep(nanoseconds: 200_000_000)
+                            // Đánh thức thật sự kênh dữ liệu 4G / NAT nhà mạng bằng 1 gói kiểm tra 24-byte (nhanh ~120ms khi sóng tốt)
+                            let remaining = maxWaitSeconds - (CFAbsoluteTimeGetCurrent() - startTime)
+                            if remaining > 0.45 {
+                                let probeOK = await verifyLiveDataPlaneReady(timeout: min(1.15, remaining))
+                                if !probeOK && (CFAbsoluteTimeGetCurrent() - startTime + 0.35) < maxWaitSeconds {
+                                    try? await Task.sleep(nanoseconds: 250_000_000)
+                                    _ = await verifyLiveDataPlaneReady(timeout: 1.0)
+                                }
+                            }
                         }
                         return RouteSnapshot(
                             isSatisfied: true,
@@ -1919,6 +1948,9 @@ private extension RefreshAllAppsIntent
             )
         }
 
+        // Xả sạch mọi socket TCP cũ còn kẹt từ phiên Wi-Fi trước hoặc đêm qua trước khi mở kết nối tới Anisette & Apple
+        await URLSession.shared.reset()
+
         if !routeSnapshot.usesWifi {
             CellularRefreshManager.shared.isShortcutTwoStageMode = true
         }
@@ -2007,19 +2039,24 @@ private extension RefreshAllAppsIntent
             } catch {
                 let elapsedSoFar = Date().timeIntervalSince(runStartDate)
                 let canRetryHandoff = !Task.isCancelled
-                    && elapsedSoFar < 12.0
+                    && elapsedSoFar < 17.5
                     && Self.shouldRetryStage1AfterEarlyFailure(error)
 
                 guard canRetryHandoff else {
                     throw error
                 }
 
-                debugLog("[RefreshAllAppsIntent] Stage 1 hit early handoff/network hiccup at \(String(format: "%.2fs", elapsedSoFar)) (\(error.localizedDescription)); stabilizing route & retrying once...")
+                debugLog("[RefreshAllAppsIntent] Stage 1 hit network hiccup at \(String(format: "%.2fs", elapsedSoFar)) (\(error.localizedDescription)); resetting URLSession & retrying cleanly...")
                 await ShortcutRefreshAuditRecorder.removePrematureStage1SuccessAttempt(since: runStartDate)
-                await AnisetteProvider.invalidateHotCache()
-                try? await Task.sleep(nanoseconds: 850_000_000)
+                await URLSession.shared.reset()
+                let errLower = "\(error.localizedDescription) \(String(describing: error))".lowercased()
+                if errLower.contains("anisette") || AnisetteProvider.isAppleAnisetteRejectionError(error) {
+                    AnisetteDataManager.shared.clearCache()
+                    await AnisetteProvider.invalidateHotCache()
+                }
+                try? await Task.sleep(nanoseconds: 450_000_000)
 
-                let retryRoute = await NetworkRouteStabilizer.waitForStage1InternetReady(maxWaitSeconds: 3.5)
+                let retryRoute = await NetworkRouteStabilizer.waitForStage1InternetReady(maxWaitSeconds: 2.5)
                 await minimuxer.network.refreshEndpoint()
                 let retryWifiActive = retryRoute.usesWifi && !retryRoute.usesCellular && minimuxer.network.isWifiSatisfied
                 isFourGMode = !retryWifiActive

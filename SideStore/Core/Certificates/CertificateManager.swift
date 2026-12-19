@@ -7,6 +7,7 @@
 //
 
 import Foundation
+import CoreData
 import SideSign
 import CodeSignKit
 
@@ -371,32 +372,167 @@ public final class CertificateManager: @unchecked Sendable {
         }
     }
 
-    public func getSigningCertificate(for app: InstalledAppProtocol) -> ALTX509Certificate? {
-        let bundleID = app.bundleIdentifier
-        let isSelf = app.resignedBundleIdentifier.isAltStoreAppID || app.bundleIdentifier.isAltStoreAppID
+    private static func normalizedSerial(_ raw: String?) -> String {
+        guard let raw else { return "" }
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let stripped = String(trimmed.drop(while: { $0 == "0" }))
+        return stripped.isEmpty && !trimmed.isEmpty ? "0" : stripped
+    }
 
-        verboseLog("[CertificateManager] getSigningCertificate started for app: \(app.name), isSelf: \(isSelf), bundleID: \(bundleID)")
+    private static func serialsMatch(_ lhs: String?, _ rhs: String?) -> Bool {
+        let a = normalizedSerial(lhs)
+        let b = normalizedSerial(rhs)
+        return !a.isEmpty && a == b
+    }
+
+    /// Ghi file chứng chỉ cache vào App Group với cờ `.noFileProtection` để Phím tắt chạy lúc khóa màn hình đọc được 100% không bị chặn quyền (Error 257).
+    public func persistUnlockedSigningCertificateCache(_ x509: ALTX509Certificate, to certURL: URL) {
+        guard let derData = x509.data, !derData.isEmpty else { return }
+        let fm = FileManager.default
+        let parentDir = certURL.deletingLastPathComponent()
+        if !fm.fileExists(atPath: parentDir.path) {
+            try? fm.createDirectory(at: parentDir, withIntermediateDirectories: true)
+        }
+        do {
+            try derData.write(to: certURL, options: [.atomic, .noFileProtection])
+        } catch {
+            try? fm.removeItem(at: certURL)
+            try? derData.write(to: certURL, options: [.noFileProtection])
+        }
+        try? fm.setAttributes([.protectionKey: FileProtectionType.none], ofItemAtPath: certURL.path)
+    }
+
+    public func resolveSigningCertificate(
+        appName: String,
+        bundleID: String,
+        isSelf: Bool,
+        certURL: URL,
+        recordedSerial: String?,
+        portalCertificates: [ALTCertificate] = [],
+        fallbackX509: ALTX509Certificate? = nil
+    ) -> ALTX509Certificate? {
+        verboseLog("[CertificateManager] resolveSigningCertificate started for app: \(appName), isSelf: \(isSelf), bundleID: \(bundleID), recordedSerial: \(recordedSerial ?? "nil")")
 
         // STEP 1: Mach-O Binary Check (Only for SideStore itself)
         if isSelf {
-            return self.getSigningCertificate(at: Bundle.Info.activeBundleURL)
-        }
-
-        // STEP 2: App Group Cached Certificate Check (For third-party apps)
-        let certURL = app.signingCertificateURL
-        verboseLog("[CertificateManager] Step 2 (App Group Cached Cert): Checking \(certURL.path)...")
-
-        if FileManager.default.fileExists(atPath: certURL.path) {
-            if let derData = try? Data(contentsOf: certURL), let cert = ALTX509Certificate(data: derData) {
-                debugLog("[CertificateManager] getSigningCertificate: Loaded cached signing certificate from App Group \(certURL.path) (serial: \(cert.serialNumber))")
-                return cert
-            } else {
-                verboseLog("[CertificateManager] Step 2 (App Group Cached Cert): File exists at \(certURL.path) but failed to parse.")
+            if let machOCert = self.getSigningCertificate(at: Bundle.Info.activeBundleURL) {
+                return machOCert
+            }
+            if let embedded = self.loadEmbeddedCertificate(for: recordedSerial ?? "", fallbackPassword: nil)?.x509 {
+                return embedded
             }
         }
-        verboseLog("[CertificateManager] Step 2 (App Group Cached Cert): No cached certificate found in App Group at \(certURL.path).")
 
+        // STEP 2: App Group Cached Certificate Check (Mở khóa FileProtection để các lần chạy khóa màn hình sau luôn đọc mượt)
+        let fm = FileManager.default
+        if fm.fileExists(atPath: certURL.path) {
+            try? fm.setAttributes([.protectionKey: FileProtectionType.none], ofItemAtPath: certURL.path)
+            do {
+                let derData = try Data(contentsOf: certURL)
+                if let cert = ALTX509Certificate(data: derData) {
+                    debugLog("[CertificateManager] Loaded cached signing certificate from App Group \(certURL.path) (serial: \(cert.serialNumber))")
+                    return cert
+                }
+            } catch {
+                debugLog("[CertificateManager] Could not read cached cert at \(certURL.lastPathComponent) while locked/background (\(error.localizedDescription)). Falling back to RAM/Keychain/Portal...")
+            }
+        }
+
+        // STEP 3: Khôi phục theo Serial đã ghi trong CoreData từ RAM (activeCertificate), Keychain hoặc danh sách Portal vừa tải
+        if self.activeCertificate == nil {
+            _ = try? self.loadActiveCertificate()
+        }
+
+        let cleanSerial = recordedSerial?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if !cleanSerial.isEmpty {
+            if let active = self.activeCertificate,
+               Self.serialsMatch(active.serialNumber, cleanSerial) {
+                let x509 = active.certificate.x509
+                self.persistUnlockedSigningCertificateCache(x509, to: certURL)
+                debugLog("[CertificateManager] Recovered signing certificate for '\(appName)' from activeCertificate (serial: \(x509.serialNumber)) and healed App Group cache.")
+                return x509
+            }
+
+            if let exactLocal = self.getLocalX509Certificate(serialNumber: cleanSerial) {
+                self.persistUnlockedSigningCertificateCache(exactLocal, to: certURL)
+                debugLog("[CertificateManager] Recovered signing certificate for '\(appName)' from Keychain by exact serial (\(exactLocal.serialNumber)) and healed App Group cache.")
+                return exactLocal
+            }
+
+            if let caseMatchedLocal = self.getAllLocalX509Certificates().first(where: { Self.serialsMatch($0.serialNumber, cleanSerial) }) {
+                self.persistUnlockedSigningCertificateCache(caseMatchedLocal, to: certURL)
+                debugLog("[CertificateManager] Recovered signing certificate for '\(appName)' from Keychain local pool (\(caseMatchedLocal.serialNumber)) and healed App Group cache.")
+                return caseMatchedLocal
+            }
+
+            if let portalMatch = portalCertificates.first(where: { Self.serialsMatch($0.serialNumber, cleanSerial) }) {
+                let x509 = portalMatch.x509
+                self.persistUnlockedSigningCertificateCache(x509, to: certURL)
+                debugLog("[CertificateManager] Recovered signing certificate for '\(appName)' from Apple Developer Portal (\(x509.serialNumber)) and healed App Group cache.")
+                return x509
+            }
+
+            if let fallbackX509, Self.serialsMatch(fallbackX509.serialNumber, cleanSerial) {
+                self.persistUnlockedSigningCertificateCache(fallbackX509, to: certURL)
+                debugLog("[CertificateManager] Recovered signing certificate for '\(appName)' from context target certificate (\(fallbackX509.serialNumber)) and healed App Group cache.")
+                return fallbackX509
+            }
+
+            if let embedded = self.loadEmbeddedCertificate(for: cleanSerial, fallbackPassword: nil)?.x509,
+               Self.serialsMatch(embedded.serialNumber, cleanSerial) {
+                self.persistUnlockedSigningCertificateCache(embedded, to: certURL)
+                return embedded
+            }
+        } else {
+            // STEP 4: Trường hợp bản ghi cũ trong DB chưa lưu Serial -> dùng chứng chỉ ký hiện hành và tự động hàn gắn lại file cache
+            let candidate = fallbackX509
+                ?? self.activeCertificate?.certificate.x509
+                ?? self.getAllLocalX509Certificates().first
+                ?? (portalCertificates.count == 1 ? portalCertificates.first?.x509 : nil)
+
+            if let candidate {
+                self.persistUnlockedSigningCertificateCache(candidate, to: certURL)
+                debugLog("[CertificateManager] Recovered signing certificate for '\(appName)' (missing DB serial) using active/portal certificate (\(candidate.serialNumber)) and healed App Group cache.")
+                return candidate
+            }
+        }
+
+        verboseLog("[CertificateManager] Could not locate signing certificate for '\(appName)' (\(bundleID)) across App Group, Keychain, or Portal.")
         return nil
+    }
+
+    public func getSigningCertificate(for app: InstalledAppProtocol) -> ALTX509Certificate? {
+        if let managedApp = app as? InstalledApp, let ctx = managedApp.managedObjectContext {
+            var snapshot: (name: String, bundleID: String, isSelf: Bool, certURL: URL, serial: String?)!
+            ctx.performAndWait {
+                let bID = managedApp.bundleIdentifier
+                let selfFlag = managedApp.resignedBundleIdentifier.isAltStoreAppID || bID.isAltStoreAppID
+                snapshot = (
+                    name: managedApp.name,
+                    bundleID: bID,
+                    isSelf: selfFlag,
+                    certURL: managedApp.signingCertificateURL,
+                    serial: managedApp.certificateSerialNumber
+                )
+            }
+            return self.resolveSigningCertificate(
+                appName: snapshot.name,
+                bundleID: snapshot.bundleID,
+                isSelf: snapshot.isSelf,
+                certURL: snapshot.certURL,
+                recordedSerial: snapshot.serial
+            )
+        }
+
+        let bundleID = app.bundleIdentifier
+        let isSelf = app.resignedBundleIdentifier.isAltStoreAppID || bundleID.isAltStoreAppID
+        return self.resolveSigningCertificate(
+            appName: app.name,
+            bundleID: bundleID,
+            isSelf: isSelf,
+            certURL: app.signingCertificateURL,
+            recordedSerial: nil
+        )
     }
 
     public func isCertificateLocallyCached(serialNumber: String) -> Bool {

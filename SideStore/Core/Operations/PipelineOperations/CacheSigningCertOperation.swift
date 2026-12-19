@@ -7,6 +7,7 @@
 //
 
 import Foundation
+import CoreData
 import SideSign
 
 final class CacheSigningCertOperation: BasePipelineOperation<InstallAppOperationContext, Void>, @unchecked Sendable {
@@ -24,7 +25,15 @@ final class CacheSigningCertOperation: BasePipelineOperation<InstallAppOperation
             return
         }
         
-        let resignedID = installedApp.resignedBundleIdentifier
+        let dbContext = installedApp.managedObjectContext ?? self.context.dbBackgroundContext
+        let objectID = installedApp.objectID
+        let (resignedID, certURL): (String, URL) = await dbContext.perform {
+            if let app = try? dbContext.existingObject(with: objectID) as? InstalledApp {
+                return (app.resignedBundleIdentifier, app.signingCertificateURL)
+            }
+            return (installedApp.resignedBundleIdentifier, installedApp.signingCertificateURL)
+        }
+
         if resignedID.isAltStoreAppID {
             debugLog("[CacheSigningCertOperation] Skipping caching of signing cert for self (\(resignedID)) in favor of embedded certificate.")
             return
@@ -41,14 +50,18 @@ final class CacheSigningCertOperation: BasePipelineOperation<InstallAppOperation
             return
         }
         
-        // 2. Resolve target App Group directory
-        let certURL = installedApp.signingCertificateURL
+        // 2. Resolve target App Group directory and persist with `.noFileProtection` so locked-screen Shortcut runs can always read it
         let certDirectory = certURL.deletingLastPathComponent()
         
         do {
-            try FileManager.default.createDirectory(at: certDirectory, withIntermediateDirectories: true, attributes: nil)
-            try certData.write(to: certURL, options: .atomic)
-            debugLog("[CacheSigningCertOperation] Successfully cached signing certificate to \(certURL.path)")
+            try FileManager.default.createDirectory(
+                at: certDirectory,
+                withIntermediateDirectories: true,
+                attributes: [.protectionKey: FileProtectionType.none]
+            )
+            try certData.write(to: certURL, options: [.atomic, .noFileProtection])
+            try? FileManager.default.setAttributes([.protectionKey: FileProtectionType.none], ofItemAtPath: certURL.path)
+            debugLog("[CacheSigningCertOperation] Successfully cached unlocked signing certificate to \(certURL.path)")
         } catch {
             debugLog("[CacheSigningCertOperation] ERROR: Failed to write signing certificate to disk: \(error)")
             throw error

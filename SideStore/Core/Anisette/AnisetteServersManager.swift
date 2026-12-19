@@ -561,7 +561,7 @@ public actor AnisetteServersManager {
 
     private func hardenExistingFilesForLockScreen() {
         let fm = FileManager.default
-        let urls = [userFacingFileURL, privateBackupFileURL, emergencyGitHubBackupFileURL, rawImportedBackupFileURL]
+        let urls = [userFacingFileURL, privateBackupFileURL, rawImportedBackupFileURL]
         for fileURL in urls where fm.fileExists(atPath: fileURL.path) {
             try? fm.setAttributes(
                 [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication],
@@ -570,14 +570,12 @@ public actor AnisetteServersManager {
         }
         let currentLocal = loadLocalServers()
         if !currentLocal.isEmpty,
-           UserDefaults.standard.data(forKey: lockScreenLocalMirrorKey) == nil,
            let encoded = try? Foundation.JSONEncoder().encode(currentLocal) {
             UserDefaults.standard.set(encoded, forKey: lockScreenLocalMirrorKey)
         }
     }
 
-    /// Silently called when the user opens the app in foreground (or > 24h) to keep an up-to-date
-    /// lock-screen readable `servers.json` backup on disk.
+    /// Prepares lock-screen readable mirror of in-app servers without downloading redundant GitHub `servers.json`.
     public func ensureEmergencyBackupOnForegroundOpen() async {
         hardenExistingFilesForLockScreen()
 
@@ -585,53 +583,12 @@ public actor AnisetteServersManager {
         guard now - lastForegroundSyncAttemptTime >= 60 else { return }
         lastForegroundSyncAttemptTime = now
 
-        let lastBackupTime = UserDefaults.standard.double(forKey: lastEmergencyBackupSyncKey)
-        let twentyFourHours: TimeInterval = 24 * 60 * 60
-        let hasExistingBackup = !loadEmergencyBackupItems().isEmpty
-            && FileManager.default.fileExists(atPath: emergencyGitHubBackupFileURL.path)
-
-        let shouldRefreshEmergencyBackup = !hasSyncedEmergencyBackupThisLaunch
-            || !hasExistingBackup
-            || (now - lastBackupTime >= twentyFourHours)
-
-        if shouldRefreshEmergencyBackup && !isSyncingEmergencyBackup {
-            isSyncingEmergencyBackup = true
-            defer { isSyncingEmergencyBackup = false }
-
-            var sourcesToFetch: [String] = [Self.githubCanonicalSource]
-            let customSource = UserDefaults.standard.menuAnisetteList.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !customSource.isEmpty,
-               Self.normalizeServerURLString(customSource) != Self.normalizeServerURLString(Self.githubCanonicalSource) {
-                sourcesToFetch.append(customSource)
-            }
-
-            var collected: [AnisetteServerItem] = []
-            var seen = Set<String>()
-
-            for source in sourcesToFetch {
-                if let remote = try? await fetchRemoteServers(serverSource: source, timeoutInterval: 8.0) {
-                    for srv in remote {
-                        let norm = Self.normalizeServerURLString(srv.address)
-                        if !norm.isEmpty && seen.insert(norm).inserted {
-                            collected.append(AnisetteServerItem(name: srv.name, address: srv.address, isHidden: false))
-                        }
-                    }
-                }
-            }
-
-            if !collected.isEmpty {
-                saveEmergencyBackupItems(collected)
-                hasSyncedEmergencyBackupThisLaunch = true
-                UserDefaults.standard.set(now, forKey: lastEmergencyBackupSyncKey)
-                debugLog("[AnisetteServersManager] Foreground emergency servers.json backup saved (\(collected.count) servers).")
-            }
-        }
-
         await performDailySyncIfNeeded()
+        hardenExistingFilesForLockScreen()
     }
 
-    /// Returns all cached candidate Anisette server URLs immediately (< 1ms, zero network)
-    /// for instant parallel racing when the primary server fails in background/Shortcut mode.
+    /// Returns all in-app Anisette server URLs immediately (< 1ms, zero network)
+    /// for instant parallel racing when the primary server fails.
     public func getCachedEmergencyCandidateURLs(excluding excludedURLs: Set<String> = []) -> [String] {
         let normalizedExcluded = Set(excludedURLs.map { Self.normalizeServerURLString($0) })
         var seen = normalizedExcluded
@@ -652,84 +609,33 @@ public actor AnisetteServersManager {
             }
         }
 
-        // 1. Active user-configured servers
+        // 1. Active servers configured inside the app
         for url in getActiveServerURLs() {
             appendCandidate(url)
         }
-        // 2. Emergency GitHub backup saved on disk / UserDefaults
-        for item in loadEmergencyBackupItems() {
-            appendCandidate(item.address)
-        }
-        // 3. Currently selected URL & any remaining local items (even if hidden, as tail rescue)
+        // 2. Currently selected URL & any remaining in-app local servers
         appendCandidate(UserDefaults.standard.menuAnisetteURL)
         for item in loadLocalServers() {
             appendCandidate(item.address)
         }
-        // 4. Hardcoded canonical seed in case fresh install never synced yet
-        appendCandidate("https://ani.sidestore.io")
+        // 3. Fallback canonical seed only if the in-app list is completely empty
+        if result.isEmpty {
+            appendCandidate("https://ani.sidestore.io")
+        }
 
         return result
     }
 
-    /// Pulls live `servers.json` from GitHub (and custom list if configured) with a tight timeout,
-    /// persists the updated emergency backup, and returns fresh candidate URLs.
+    /// Deprecated live GitHub pull: directly returns remaining in-app servers with zero network overhead.
     public func fetchLiveEmergencyCandidateURLs(
         timeout: TimeInterval = 2.2,
         excluding excludedURLs: Set<String> = []
     ) async -> [String] {
-        let normalizedExcluded = Set(excludedURLs.map { Self.normalizeServerURLString($0) })
-        var sources: [String] = [Self.githubCanonicalSource]
-        let customSource = UserDefaults.standard.menuAnisetteList.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !customSource.isEmpty,
-           Self.normalizeServerURLString(customSource) != Self.normalizeServerURLString(Self.githubCanonicalSource) {
-            sources.append(customSource)
-        }
-
-        var fetchedServers: [Server] = []
-        await withTaskGroup(of: [Server].self) { group in
-            for src in sources {
-                group.addTask {
-                    (try? await self.fetchRemoteServers(
-                        serverSource: src,
-                        timeoutInterval: timeout,
-                        useEphemeralSession: true
-                    )) ?? []
-                }
-            }
-            for await partial in group {
-                fetchedServers.append(contentsOf: partial)
-            }
-        }
-
-        guard !fetchedServers.isEmpty else { return [] }
-
-        var backupItems: [AnisetteServerItem] = []
-        var seenForBackup = Set<String>()
-        for srv in fetchedServers {
-            let norm = Self.normalizeServerURLString(srv.address)
-            if !norm.isEmpty && seenForBackup.insert(norm).inserted {
-                backupItems.append(AnisetteServerItem(name: srv.name, address: srv.address, isHidden: false))
-            }
-        }
-        if !backupItems.isEmpty {
-            saveEmergencyBackupItems(backupItems)
-            UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: lastEmergencyBackupSyncKey)
-        }
-
-        var seenResult = normalizedExcluded
-        var cleanURLs: [String] = []
-        for item in backupItems {
-            let trimmed = item.address.trimmingCharacters(in: .whitespacesAndNewlines)
-            let norm = Self.normalizeServerURLString(trimmed)
-            if !trimmed.isEmpty && seenResult.insert(norm).inserted {
-                cleanURLs.append(trimmed)
-            }
-        }
-        return cleanURLs
+        return getCachedEmergencyCandidateURLs(excluding: excludedURLs)
     }
 
-    /// Promotes a newly discovered working server to be the active `menuAnisetteURL` permanently
-    /// (Option A) and ensures it exists as a visible entry in local servers so Settings UI stays synced.
+    /// Promotes an Apple-verified working server to be the active `menuAnisetteURL` permanently
+    /// and ensures it exists as a visible entry in local servers so Settings UI stays synced.
     public func promoteWorkingServerAsCurrent(_ serverURL: String) {
         let trimmed = serverURL.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
@@ -742,18 +648,14 @@ public actor AnisetteServersManager {
             items[existingIndex].isHidden = false
             resolvedAddress = items[existingIndex].address
         } else {
-            let knownName = loadEmergencyBackupItems()
-                .first(where: { Self.normalizeServerURLString($0.address) == targetNorm })?
-                .name
             let fallbackHost = URL(string: trimmed)?.host ?? trimmed
-            let finalName = (knownName?.isEmpty == false) ? knownName! : fallbackHost
-            items.append(AnisetteServerItem(name: finalName, address: trimmed, isHidden: false))
+            items.append(AnisetteServerItem(name: fallbackHost, address: trimmed, isHidden: false))
         }
 
         UserDefaults.standard.menuAnisetteURL = resolvedAddress
         saveLocalServers(items)
         UserDefaults.standard.menuAnisetteURL = resolvedAddress
-        debugLog("[AnisetteServersManager] Promoted working server as current menuAnisetteURL: \(resolvedAddress)")
+        debugLog("[AnisetteServersManager] Promoted Apple-verified working server as current menuAnisetteURL: \(resolvedAddress)")
     }
 }
 

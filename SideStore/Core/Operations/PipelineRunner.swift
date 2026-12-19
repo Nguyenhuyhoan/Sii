@@ -492,6 +492,13 @@ final class PipelineRunner: Sendable
             await AnisetteProvider.confirmDispatchedServerApprovedByApple()
             return verifiedApp
         } catch {
+            // Nếu bản thân AnisetteProvider đã quét cạn toàn bộ dàn máy chủ mà không máy nào sống (ví dụ mất sóng 4G),
+            // thoát ngay để ghi log sạch trước vạch 26.5s thay vì quay vòng lại từ đầu!
+            if error is AnisetteFailoverExhaustedError {
+                await AnisetteProvider.invalidateHotCache()
+                throw error
+            }
+
             let allowRotation = group.sharedContext.isAutomatedBackgroundRun || !UserDefaults.standard.disableAnisetteRotation
             let canAttemptFailover = !Task.isCancelled
                 && allowRotation
@@ -499,6 +506,7 @@ final class PipelineRunner: Sendable
                 && !PipelineExecutor.hasPresentedAlert(for: group)
                 && group.sharedContext.pendingProfiles.isEmpty
                 && (!UserDefaults.standard.useOnDeviceAnisette || group.sharedContext.isAutomatedBackgroundRun)
+                && OvernightRefreshBudgetClock.shared.hasAtLeast(5.5)
                 && AnisetteProvider.isAppleAnisetteRejectionError(error)
 
             guard canAttemptFailover else {
@@ -511,24 +519,24 @@ final class PipelineRunner: Sendable
                 primaryFailedSet.insert(failedURL)
                 excludedServers.insert(failedURL)
                 await AnisetteProvider.quarantineAppleRejectedServer(failedURL)
-                debugLog("[PipelineRunner] Anisette server '\(failedURL)' failed Apple verification for installed App ID '\(operation.bundleIdentifier)' (\(error.localizedDescription)). Ranking in-app servers to test with Apple...")
+                debugLog("[PipelineRunner] Anisette server '\(failedURL)' failed Apple verification for installed App ID '\(operation.bundleIdentifier)' (\(error.localizedDescription)). Switching to next pre-baked server compartment...")
             } else {
                 await AnisetteProvider.quarantineAppleRejectedServer(nil)
-                debugLog("[PipelineRunner] Current Anisette server failed Apple verification for installed App ID '\(operation.bundleIdentifier)' (\(error.localizedDescription)). Ranking in-app servers to test with Apple...")
+                debugLog("[PipelineRunner] Current Anisette server failed Apple verification for installed App ID '\(operation.bundleIdentifier)' (\(error.localizedDescription)). Switching to next pre-baked server compartment...")
             }
 
             var lastFailoverError: Error = error
 
             let isBackgroundRun = group.sharedContext.isAutomatedBackgroundRun
-            let maxPhaseAAttempts = isBackgroundRun ? 1 : 3
-            let candidateTimeout: TimeInterval = isBackgroundRun ? 2.0 : 2.4
+            let maxPhaseAAttempts = isBackgroundRun ? 2 : 3
+            let candidateTimeout: TimeInterval = isBackgroundRun ? 2.6 : 3.2
 
-            // Pha A: Lấy máy chủ Hạng 1 nhanh nhất từ danh sách có sẵn trong App -> mang thẳng ID của App đã cài lên xin thử Apple
-            // (Khi chạy ngầm Phím tắt chỉ thử tối đa 1 lượt adi.pb cũ để chuyển nhanh sang định danh RAM mới, giữ trọn quỹ thời gian 26.5s)
+            // Pha A: Ưu tiên chọn ngay máy chủ dự phòng ĐÃ CÓ SẴN ngăn thẻ adi.pb riêng trong Vault (chỉ mất ~0.8s lấy OTP)
             for attemptIndex in 1...maxPhaseAAttempts {
                 try Task.checkCancellation()
-                if isBackgroundRun && (CFAbsoluteTimeGetCurrent() - group.operationStartTime) > 15.5 {
-                    debugLog("[PipelineRunner] Shortcut time budget tight (>15.5s); skipping remaining Phase A retries to preserve budget for clean RAM identity.")
+                if !OvernightRefreshBudgetClock.shared.hasAtLeast(5.5)
+                    || (isBackgroundRun && (CFAbsoluteTimeGetCurrent() - group.operationStartTime) > 18.0) {
+                    debugLog("[PipelineRunner] Overnight budget tight; stopping Phase A failover loop safely.")
                     break
                 }
                 guard let candidate = await AnisetteProvider.prepareNextRankedCandidateForAppleVerification(
@@ -544,7 +552,7 @@ final class PipelineRunner: Sendable
                 progress.progress(for: operation)?.completedUnitCount = 0
                 await AnisetteProvider.stagePreparedCandidateForNextFetch(candidate)
 
-                debugLog("[PipelineRunner] Ranked In-App Tier-1 Try #\(attemptIndex): verifying server '\(candidate.serverURLString)' with Apple using installed App ID '\(operation.bundleIdentifier)'...")
+                debugLog("[PipelineRunner] Pre-baked Server Failover Try #\(attemptIndex): verifying '\(candidate.serverURLString)' with Apple using App ID '\(operation.bundleIdentifier)'...")
                 do {
                     let rescued = try await performSinglePipelineAttempt(
                         for: operation,
@@ -561,31 +569,32 @@ final class PipelineRunner: Sendable
                         throw error
                     }
                     await AnisetteProvider.quarantineAppleRejectedServer(candidate.serverURLString)
-                    if !AnisetteProvider.isAppleAnisetteRejectionError(error) {
-                        debugLog("[PipelineRunner] Candidate '\(candidate.serverURLString)' hit non-Anisette error (\(error.localizedDescription)); stopping rotation to protect Apple ID.")
+                    if !AnisetteProvider.isAppleAnisetteRejectionError(error) || (error is AnisetteFailoverExhaustedError) {
+                        debugLog("[PipelineRunner] Candidate '\(candidate.serverURLString)' hit terminal/non-Anisette error (\(error.localizedDescription)); stopping rotation safely.")
                         await AnisetteProvider.invalidateHotCache()
                         throw error
                     }
                     debugLog("[PipelineRunner] Candidate '\(candidate.serverURLString)' rejected by Apple for App ID '\(operation.bundleIdentifier)'.")
-                    try? await Task.sleep(nanoseconds: 100_000_000)
+                    try? await Task.sleep(nanoseconds: 80_000_000)
                 }
             }
 
-            // Pha B (Lượt chốt an toàn): Nếu tệp adi.pb cũ bị Apple đánh dấu chặn trên máy chủ mới,
-            // tạo 1 định danh mới sạch trên RAM với máy chủ Hạng 1 nhanh nhất (chỉ lưu nếu Apple duyệt ID App!)
+            // Pha B (Lượt chốt an toàn): Chỉ khi các ngăn adi.pb sẵn có đều bị Apple từ chối VÀ đồng hồ vẫn còn >= 7.0s,
+            // mới tạo 1 định danh mới sạch trên máy chủ V3 nhanh nhất (tránh đứt gánh 4-roundtrip GSA ở giây cuối!).
             try Task.checkCancellation()
-            let canRunPhaseB = !isBackgroundRun || (CFAbsoluteTimeGetCurrent() - group.operationStartTime) < 20.5
+            let canRunPhaseB = OvernightRefreshBudgetClock.shared.hasAtLeast(7.0)
+                && (!isBackgroundRun || (CFAbsoluteTimeGetCurrent() - group.operationStartTime) < 19.0)
             if canRunPhaseB, let freshCandidate = await AnisetteProvider.prepareNextRankedCandidateForAppleVerification(
                 excluding: primaryFailedSet,
                 forceFreshIdentity: true,
-                timeoutPerServer: isBackgroundRun ? 1.9 : 2.3
+                timeoutPerServer: isBackgroundRun ? 4.5 : 5.0
             ) {
                 try Task.checkCancellation()
                 group.sharedContext.resetForAnisetteFailoverRetry()
                 progress.progress(for: operation)?.completedUnitCount = 0
                 await AnisetteProvider.stagePreparedCandidateForNextFetch(freshCandidate)
 
-                debugLog("[PipelineRunner] Final clean RAM identity verification via top Tier-1 server '\(freshCandidate.serverURLString)' using App ID '\(operation.bundleIdentifier)'...")
+                debugLog("[PipelineRunner] Final clean identity verification via V3 server '\(freshCandidate.serverURLString)' using App ID '\(operation.bundleIdentifier)'...")
                 do {
                     let rescued = try await performSinglePipelineAttempt(
                         for: operation,

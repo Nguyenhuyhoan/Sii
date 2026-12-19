@@ -482,6 +482,12 @@ extension PipelineExecutor {
 
     /// Kiểm tra lỗi rớt gói mạng/DNS/TLS thoáng qua lúc 6h sáng khi sóng 4G + VPN máy chủ vừa thức dậy sau đêm ngủ sâu
     static func isTransientWakeNetworkError(_ error: Error, for step: PipelineStep) -> Bool {
+        // Nếu Apple từ chối gói Anisette (-22410), tuyệt đối KHÔNG ngủ chờ 1.2s thử lại máy chủ cũ ở đây,
+        // mà trả thẳng về cho PipelineRunner gom đạn V3 song song và đổi máy chủ ngay lập tức!
+        if AnisetteProvider.isAppleAnisetteRejectionError(error) {
+            return false
+        }
+
         switch step {
         case .verifyCertificate,
              .fetchProvisioningProfiles,
@@ -1147,5 +1153,3 @@ private struct CSSErrorPromptModalView: SwiftUI.View {
         .disabled(didTapDismiss)
     }
 }
-
-

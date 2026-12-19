@@ -92,13 +92,30 @@ public final class AuthManager: @unchecked Sendable {
             kSecAttrService as String: Self.overnightKeychainService,
             kSecAttrAccount as String: account
         ]
-        SecItemDelete(baseQuery as CFDictionary)
-        guard let value, !value.isEmpty, let data = value.data(using: .utf8) else { return }
-        var addQuery = baseQuery
-        addQuery[kSecValueData as String] = data
-        addQuery[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
-        SecItemAdd(addQuery as CFDictionary, nil)
+        guard let value, !value.isEmpty, let data = value.data(using: .utf8) else {
+            SecItemDelete(baseQuery as CFDictionary)
+            return
+        }
+        let attributesToUpdate: [String: Any] = [
+            kSecValueData as String: data,
+            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+        ]
+        let updateStatus = SecItemUpdate(baseQuery as CFDictionary, attributesToUpdate as CFDictionary)
+        if updateStatus == errSecItemNotFound {
+            var addQuery = baseQuery
+            addQuery[kSecValueData as String] = data
+            addQuery[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+            SecItemAdd(addQuery as CFDictionary, nil)
+        } else if updateStatus != errSecSuccess {
+            SecItemDelete(baseQuery as CFDictionary)
+            var addQuery = baseQuery
+            addQuery[kSecValueData as String] = data
+            addQuery[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+            SecItemAdd(addQuery as CFDictionary, nil)
+        }
     }
+
+Mục 2: Ở 4 getter (currentAppleID, password, adsid, xcodeToken), chỉ gọi saveOvernightKeychain khi giá trị đọc được khác với bản lưu sẵn trong RAM
 
     private static func loadOvernightKeychain(account: String) -> String? {
         let query: [String: Any] = [
@@ -137,8 +154,14 @@ public final class AuthManager: @unchecked Sendable {
     public var currentAppleID: String? {
         get {
             if let val = Keychain.shared.appleIDEmailAddress, !val.isEmpty {
-                self.sessionTimestampLock.withLock { self.cachedAppleID = val }
-                Self.saveOvernightKeychain(val, account: "appleID")
+                let didChange = self.sessionTimestampLock.withLock { () -> Bool in
+                    guard self.cachedAppleID != val else { return false }
+                    self.cachedAppleID = val
+                    return true
+                }
+                if didChange {
+                    Self.saveOvernightKeychain(val, account: "appleID")
+                }
                 return val
             }
             if let mem = self.sessionTimestampLock.withLock({ self.cachedAppleID }), !mem.isEmpty {
@@ -160,8 +183,14 @@ public final class AuthManager: @unchecked Sendable {
     public var password: String? {
         get {
             if let val = Keychain.shared.appleIDPassword, !val.isEmpty {
-                self.sessionTimestampLock.withLock { self.cachedPassword = val }
-                Self.saveOvernightKeychain(val, account: "password")
+                let didChange = self.sessionTimestampLock.withLock { () -> Bool in
+                    guard self.cachedPassword != val else { return false }
+                    self.cachedPassword = val
+                    return true
+                }
+                if didChange {
+                    Self.saveOvernightKeychain(val, account: "password")
+                }
                 return val
             }
             if let mem = self.sessionTimestampLock.withLock({ self.cachedPassword }), !mem.isEmpty {
@@ -183,8 +212,14 @@ public final class AuthManager: @unchecked Sendable {
     public var adsid: String? {
         get {
             if let val = Keychain.shared.appleIDAdsid, !val.isEmpty {
-                self.sessionTimestampLock.withLock { self.cachedAdsid = val }
-                Self.saveOvernightKeychain(val, account: "adsid")
+                let didChange = self.sessionTimestampLock.withLock { () -> Bool in
+                    guard self.cachedAdsid != val else { return false }
+                    self.cachedAdsid = val
+                    return true
+                }
+                if didChange {
+                    Self.saveOvernightKeychain(val, account: "adsid")
+                }
                 return val
             }
             if let mem = self.sessionTimestampLock.withLock({ self.cachedAdsid }), !mem.isEmpty {
@@ -206,8 +241,14 @@ public final class AuthManager: @unchecked Sendable {
     public var xcodeToken: String? {
         get {
             if let val = Keychain.shared.appleIDXcodeToken, !val.isEmpty {
-                self.sessionTimestampLock.withLock { self.cachedXcodeToken = val }
-                Self.saveOvernightKeychain(val, account: "xcodeToken")
+                let didChange = self.sessionTimestampLock.withLock { () -> Bool in
+                    guard self.cachedXcodeToken != val else { return false }
+                    self.cachedXcodeToken = val
+                    return true
+                }
+                if didChange {
+                    Self.saveOvernightKeychain(val, account: "xcodeToken")
+                }
                 return val
             }
             if let mem = self.sessionTimestampLock.withLock({ self.cachedXcodeToken }), !mem.isEmpty {
@@ -225,6 +266,8 @@ public final class AuthManager: @unchecked Sendable {
             Keychain.shared.appleIDXcodeToken = newValue
         }
     }
+
+Mục 3: Trong signOut, nếu keepAnisetteData == false thì xóa luôn cả OvernightAnisetteIdentityVault và hot cache để không bị Vault bơm ngược định danh cũ trở lại Keychain
     
     public var hasStoredPassword: Bool {
         return self.password != nil
@@ -264,9 +307,15 @@ public final class AuthManager: @unchecked Sendable {
 
         debugLog("[AuthManager] Clearing sign-in info from keychain.")
         Keychain.shared.clearSignInInfo(keepAnisetteData: keepAnisetteData)
+        if !keepAnisetteData {
+            AnisetteConfigManager.shared.clearStoredIdentity()
+        }
+        await AnisetteProvider.invalidateHotCache()
         debugLog("[AuthManager] Cleared sign-in info from keychain.")
 
         if !keepAnisetteHeaders {
+
+Mục 4: Xác nhận với AnisetteProvider ngay sau khi xin lại phiên thành công trong recoverFromExpiredSession() và sau khi signIn(...) thành công (để chốt máy chủ V3 đã được Apple GSA phê duyệt làm Sticky Champion)
             debugLog("[AuthManager] Resetting Anisette header customizations to defaults.")
             AnisetteConfigManager.shared.resetToDefaults()
         }
@@ -279,6 +328,14 @@ public final class AuthManager: @unchecked Sendable {
         AnisetteDataManager.shared.clearCache()
     }
     
+    public func invalidateCachedSession() {
+        self.session = nil
+        self.sessionTimestampLock.withLock {
+            self.lastSessionTimestamp = 0
+        }
+        AnisetteDataManager.shared.clearCache()
+    }
+
     @discardableResult
     public func getAuthenticatedSession() async throws -> ALTAppleAPISession {
         return try await TaskChainCoalescer.shared.coalesce(key: "apple_auth_session") {
@@ -289,9 +346,9 @@ public final class AuthManager: @unchecked Sendable {
                 throw OperationError.notAuthenticated
             }
 
-            // Nếu app nằm sống trong RAM qua đêm (> 60 giây) HOẶC đang chạy Phím tắt/Failover ngầm,
-            // luôn xóa cache nội bộ của SideSign để ưu tiên gói Anisette V3 mới nhất từ AnisetteProvider.
-            let shouldRefreshAnisetteCache = self.sessionTimestampLock.withLock {
+            // Nếu phiên vừa được làm mới khi đổi máy chủ Anisette, nằm trong RAM qua đêm (> 60s) HOẶC đang chạy Phím tắt ngầm,
+            // luôn xóa cache nội bộ của SideSign để bắt buộc lấy gói Anisette V3 mới nhất từ AnisetteProvider.
+            let shouldRefreshAnisetteCache = self.session == nil || self.sessionTimestampLock.withLock {
                 let now = CFAbsoluteTimeGetCurrent()
                 return AutomatedExecutionScope.hasActiveAutomatedSession
                     || (self.lastSessionTimestamp == 0)
@@ -526,8 +583,11 @@ public final class AuthManager: @unchecked Sendable {
                     self.sessionTimestampLock.withLock {
                         self.lastSessionTimestamp = CFAbsoluteTimeGetCurrent()
                     }
+                    await AnisetteProvider.confirmDispatchedServerApprovedByApple()
                     debugLog("[AuthManager] Silently renewed expired Apple API session token successfully.")
                     return renewedSession
+
+Mục 5: Xác nhận confirmDispatchedServerApprovedByApple() ở cuối hàm signIn(presentingViewController:...)
                 } catch {
                     renewalError = error
                     debugLog("[AuthManager] Silent Apple ID token renewal failed (\(error)).")
@@ -609,6 +669,7 @@ public final class AuthManager: @unchecked Sendable {
         self.sessionTimestampLock.withLock {
             self.lastSessionTimestamp = CFAbsoluteTimeGetCurrent()
         }
+        await AnisetteProvider.confirmDispatchedServerApprovedByApple()
         self.warmUpCredentialsCache()
         return result
     }

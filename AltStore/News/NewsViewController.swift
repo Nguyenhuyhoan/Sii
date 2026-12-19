@@ -13,9 +13,6 @@ import AuthenticationServices
 import CryptoKit
 import Security
 import PhotosUI
-import UniformTypeIdentifiers
-import AVKit
-import AVFoundation
 import Photos
 
 fileprivate enum ChatBackendConfig {
@@ -397,404 +394,13 @@ fileprivate struct CSSDashboardScrollableBannerAndTabs: SwiftUI.View {
     }
 }
 
-fileprivate final class FastCDNDownloadEngine: NSObject, URLSessionDownloadDelegate, @unchecked Sendable {
-    static let shared = FastCDNDownloadEngine()
-
-    private final class TaskBox {
-        let destinationURL: URL
-        let onProgress: @Sendable (Double) -> Void
-        let continuation: CheckedContinuation<URL, Error>
-        var lastReportedTime: CFAbsoluteTime = 0
-        var savedLocalURL: URL? = nil
-        var serverError: Error? = nil
-
-        init(
-            destinationURL: URL,
-            onProgress: @escaping @Sendable (Double) -> Void,
-            continuation: CheckedContinuation<URL, Error>
-        ) {
-            self.destinationURL = destinationURL
-            self.onProgress = onProgress
-            self.continuation = continuation
-        }
-    }
-
-    private let lock = NSLock()
-    private var tasks: [Int: TaskBox] = [:]
-    private lazy var session: URLSession = {
-        let config = URLSessionConfiguration.default
-        config.httpMaximumConnectionsPerHost = 8
-        config.waitsForConnectivity = false
-        config.networkServiceType = .responsiveData
-        config.requestCachePolicy = .reloadIgnoringLocalCacheData
-        config.timeoutIntervalForRequest = 60
-        config.timeoutIntervalForResource = 900
-        let queue = OperationQueue()
-        queue.name = "com.sidestore.fastcdn.download"
-        queue.qualityOfService = .userInitiated
-        return URLSession(configuration: config, delegate: self, delegateQueue: queue)
-    }()
-
-    private override init() {
-        super.init()
-    }
-
-    func downloadFile(
-        from remoteURL: URL,
-        to destinationURL: URL,
-        bearerToken: String? = nil,
-        onProgress: @escaping @Sendable (Double) -> Void
-    ) async throws -> URL {
-        do {
-            return try await performNativeDownload(
-                url: remoteURL,
-                destinationURL: destinationURL,
-                bearerToken: bearerToken,
-                onProgress: onProgress
-            )
-        } catch let err as NSError where (err.code == 401 || err.code == 404) && bearerToken == nil {
-            if let fallbackToken = try? await NetlifyUnknowTokenResolver.shared.resolveGitHubToken(),
-               !fallbackToken.isEmpty {
-                return try await performNativeDownload(
-                    url: remoteURL,
-                    destinationURL: destinationURL,
-                    bearerToken: fallbackToken,
-                    onProgress: onProgress
-                )
-            }
-            throw err
-        }
-    }
-
-    private func performNativeDownload(
-        url: URL,
-        destinationURL: URL,
-        bearerToken: String?,
-        onProgress: @escaping @Sendable (Double) -> Void
-    ) async throws -> URL {
-        var req = URLRequest(url: url)
-        req.httpMethod = "GET"
-        req.setValue("*/*", forHTTPHeaderField: "Accept")
-        req.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15", forHTTPHeaderField: "User-Agent")
-        if let token = bearerToken, !token.isEmpty {
-            req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-        }
-
-        return try await withCheckedThrowingContinuation { continuation in
-            let task = self.session.downloadTask(with: req)
-            let box = TaskBox(
-                destinationURL: destinationURL,
-                onProgress: onProgress,
-                continuation: continuation
-            )
-            self.lock.withLock {
-                self.tasks[task.taskIdentifier] = box
-            }
-            task.resume()
-        }
-    }
-
-    func urlSession(
-        _ session: URLSession,
-        downloadTask: URLSessionDownloadTask,
-        didWriteData bytesWritten: Int64,
-        totalBytesWritten: Int64,
-        totalBytesExpectedToWrite: Int64
-    ) {
-        guard totalBytesExpectedToWrite > 0 else { return }
-        let now = CFAbsoluteTimeGetCurrent()
-
-        let progressCallback: (@Sendable (Double) -> Void)? = lock.withLock {
-            guard let box = tasks[downloadTask.taskIdentifier] else { return nil }
-            if now - box.lastReportedTime >= 0.06 || totalBytesWritten >= totalBytesExpectedToWrite {
-                box.lastReportedTime = now
-                return box.onProgress
-            }
-            return nil
-        }
-
-        if let cb = progressCallback {
-            let ratio = min(max(Double(totalBytesWritten) / Double(totalBytesExpectedToWrite), 0.02), 0.99)
-            cb(ratio)
-        }
-    }
-
-    func urlSession(
-        _ session: URLSession,
-        downloadTask: URLSessionDownloadTask,
-        didFinishDownloadingTo location: URL
-    ) {
-        let statusCode = (downloadTask.response as? HTTPURLResponse)?.statusCode ?? 200
-        guard let box = lock.withLock({ tasks[downloadTask.taskIdentifier] }) else { return }
-
-        if statusCode >= 400 {
-            box.serverError = NSError(
-                domain: "FastDownload",
-                code: statusCode,
-                userInfo: [NSLocalizedDescriptionKey: "Máy chủ tạm thời không phản hồi tệp này."]
-            )
-            return
-        }
-
-        do {
-            let folder = box.destinationURL.deletingLastPathComponent()
-            try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-            if FileManager.default.fileExists(atPath: box.destinationURL.path) {
-                try? FileManager.default.removeItem(at: box.destinationURL)
-            }
-            try FileManager.default.moveItem(at: location, to: box.destinationURL)
-            box.savedLocalURL = box.destinationURL
-        } catch {
-            box.serverError = NSError(
-                domain: "FastDownload",
-                code: -2,
-                userInfo: [NSLocalizedDescriptionKey: "Không thể lưu tệp vào bộ nhớ thiết bị."]
-            )
-        }
-    }
-
-    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
-        guard let box = lock.withLock({ tasks.removeValue(forKey: task.taskIdentifier) }) else { return }
-
-        if let serverErr = box.serverError {
-            box.continuation.resume(throwing: serverErr)
-        } else if let err = error {
-            box.continuation.resume(throwing: err)
-        } else if let savedURL = box.savedLocalURL {
-            box.onProgress(1.0)
-            box.continuation.resume(returning: savedURL)
-        } else {
-            box.continuation.resume(
-                throwing: NSError(
-                    domain: "FastDownload",
-                    code: -3,
-                    userInfo: [NSLocalizedDescriptionKey: "Tải tệp không hoàn tất."]
-                )
-            )
-        }
-    }
-}
-
-fileprivate final class ChatVideoDiskCache: @unchecked Sendable {
-    static let shared = ChatVideoDiskCache()
-    private let cacheDir: URL
-    private let maxCacheBytes: Int64 = 300 * 1024 * 1024
-
-    private init() {
-        let base = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
-            ?? FileManager.default.temporaryDirectory
-        cacheDir = base.appendingPathComponent("ChatPlayableVideos", isDirectory: true)
-        try? FileManager.default.createDirectory(at: cacheDir, withIntermediateDirectories: true)
-        pruneIfNeededAsync()
-    }
-
-    func targetLocalMP4URL(for remoteURLString: String) -> URL {
-        let digest = SHA256.hash(data: Data(remoteURLString.utf8))
-        let hex = digest.map { String(format: "%02x", $0) }.joined()
-        return cacheDir.appendingPathComponent("\(hex).mp4")
-    }
-
-    func existingPlayableURL(for remoteURLString: String) -> URL? {
-        let url = targetLocalMP4URL(for: remoteURLString)
-        if FileManager.default.fileExists(atPath: url.path),
-           let attr = try? FileManager.default.attributesOfItem(atPath: url.path),
-           let size = attr[.size] as? Int64,
-           size > 512 {
-            try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: url.path)
-            return url
-        }
-        return nil
-    }
-
-    func cacheUploadedLocalVideo(from sourceURL: URL, forRemoteURL remoteURLString: String) {
-        let dest = targetLocalMP4URL(for: remoteURLString)
-        if FileManager.default.fileExists(atPath: dest.path) {
-            try? FileManager.default.removeItem(at: dest)
-        }
-        try? FileManager.default.copyItem(at: sourceURL, to: dest)
-        pruneIfNeededAsync()
-    }
-
-    func pruneIfNeededAsync() {
-        let dir = cacheDir
-        let limit = maxCacheBytes
-        Task.detached(priority: .background) {
-            let fm = FileManager.default
-            let keys: [URLResourceKey] = [.fileSizeKey, .contentModificationDateKey, .isRegularFileKey]
-            guard let urls = try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: keys, options: .skipsHiddenFiles) else { return }
-
-            var files: [(url: URL, size: Int64, date: Date)] = []
-            var totalSize: Int64 = 0
-
-            for url in urls {
-                guard let vals = try? url.resourceValues(forKeys: Set(keys)),
-                      vals.isRegularFile == true else { continue }
-                let size = Int64(vals.fileSize ?? 0)
-                let date = vals.contentModificationDate ?? .distantPast
-                totalSize += size
-                files.append((url, size, date))
-            }
-
-            guard totalSize > limit else { return }
-            files.sort { $0.date < $1.date }
-
-            let targetSize = Int64(Double(limit) * 0.75)
-            for file in files {
-                try? fm.removeItem(at: file.url)
-                totalSize -= file.size
-                if totalSize <= targetSize { break }
-            }
-        }
-    }
-}
-
-fileprivate enum ChatVideoTranscoder {
-    static func convertToStreamableMP4(sourceURL: URL) async throws -> (url: URL, size: Int64) {
-        let asset = AVURLAsset(url: sourceURL)
-        let outputURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("chat_ready_\(UUID().uuidString).mp4")
-
-        if FileManager.default.fileExists(atPath: outputURL.path) {
-            try? FileManager.default.removeItem(at: outputURL)
-        }
-
-        let compatiblePresets = AVAssetExportSession.exportPresets(compatibleWith: asset)
-        let chosenPreset: String
-        if compatiblePresets.contains(AVAssetExportPreset1280x720) {
-            chosenPreset = AVAssetExportPreset1280x720
-        } else if compatiblePresets.contains(AVAssetExportPresetMediumQuality) {
-            chosenPreset = AVAssetExportPresetMediumQuality
-        } else {
-            chosenPreset = AVAssetExportPresetHighestQuality
-        }
-
-        guard let exportSession = AVAssetExportSession(asset: asset, presetName: chosenPreset) else {
-            let attr = try FileManager.default.attributesOfItem(atPath: sourceURL.path)
-            let rawSize = (attr[.size] as? Int64) ?? 0
-            return (sourceURL, rawSize)
-        }
-
-        exportSession.outputURL = outputURL
-        exportSession.outputFileType = .mp4
-        exportSession.shouldOptimizeForNetworkUse = true
-
-        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-            exportSession.exportAsynchronously {
-                continuation.resume()
-            }
-        }
-
-        if exportSession.status == .completed,
-           FileManager.default.fileExists(atPath: outputURL.path) {
-            let attr = try FileManager.default.attributesOfItem(atPath: outputURL.path)
-            let finalSize = (attr[.size] as? Int64) ?? 0
-            if finalSize > 0 {
-                return (outputURL, finalSize)
-            }
-        }
-
-        let ext = sourceURL.pathExtension.lowercased()
-        if ext == "mp4" || ext == "m4v" {
-            let attr = try FileManager.default.attributesOfItem(atPath: sourceURL.path)
-            let rawSize = (attr[.size] as? Int64) ?? 0
-            return (sourceURL, rawSize)
-        }
-
-        throw NSError(
-            domain: "VideoTranscode",
-            code: -1,
-            userInfo: [NSLocalizedDescriptionKey: "Định dạng video này không hỗ trợ phát trực tuyến. Vui lòng chọn video MP4/MOV khác."]
-        )
-    }
-}
-
 @MainActor
-fileprivate final class DirectAttachmentDownloadManager: ObservableObject {
-    static let shared = DirectAttachmentDownloadManager()
-
-    @Published var activeProgress: [String: Double] = [:]
-    @Published var activeDownloadingKeys: Set<String> = []
-    @Published var errorMessage: String? = nil
-
-    private init() {}
-
-    func isDownloading(key: String) -> Bool {
-        activeDownloadingKeys.contains(key)
-    }
-
-    func progress(for key: String) -> Double? {
-        activeProgress[key]
-    }
-
-    func downloadAndPresentSaveSheet(remoteURLString: String, preferredFileName: String) {
-        guard !activeDownloadingKeys.contains(remoteURLString) else { return }
-        guard let url = URL(string: remoteURLString) else {
-            errorMessage = "Tệp không hợp lệ."
-            return
-        }
-
-        UIImpactFeedbackGenerator(style: .light).impactOccurred()
-        activeDownloadingKeys.insert(remoteURLString)
-        activeProgress[remoteURLString] = 0.02
-
-        let cleanName = Self.cleanUserFacingFileName(preferredFileName, fallbackExtension: url.pathExtension)
-        let exportFolder = FileManager.default.temporaryDirectory.appendingPathComponent("DirectDownloads", isDirectory: true)
-        try? FileManager.default.createDirectory(at: exportFolder, withIntermediateDirectories: true)
-        let destinationURL = exportFolder.appendingPathComponent(cleanName)
-
-        Task {
-            defer {
-                self.activeDownloadingKeys.remove(remoteURLString)
-                self.activeProgress.removeValue(forKey: remoteURLString)
-            }
-
-            do {
-                let savedFileURL = try await FastCDNDownloadEngine.shared.downloadFile(
-                    from: url,
-                    to: destinationURL
-                ) { ratio in
-                    Task { @MainActor in
-                        DirectAttachmentDownloadManager.shared.activeProgress[remoteURLString] = ratio
-                    }
-                }
-                UINotificationFeedbackGenerator().notificationOccurred(.success)
-                presentNativeFileSaveSheet(localFileURL: savedFileURL)
-            } catch {
-                self.errorMessage = SafeUIMessageSanitizer.clean(
-                    error.localizedDescription,
-                    fallback: "Tải tệp về máy thất bại. Vui lòng kiểm tra kết nối mạng."
-                )
-            }
-        }
-    }
-
-    private func presentNativeFileSaveSheet(localFileURL: URL) {
-        guard let topVC = Self.topMostViewController() else { return }
-        let activityVC = UIActivityViewController(activityItems: [localFileURL], applicationActivities: nil)
-        if let pop = activityVC.popoverPresentationController {
-            pop.sourceView = topVC.view
-            pop.sourceRect = CGRect(x: topVC.view.bounds.midX, y: topVC.view.bounds.midY, width: 1, height: 1)
-            pop.permittedArrowDirections = []
-        }
-        topVC.present(activityVC, animated: true)
-    }
-
+fileprivate enum TopViewControllerFinder {
     static func topMostViewController() -> UIViewController? {
         let windows = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap(\.windows)
         guard var top = (windows.first(where: \.isKeyWindow) ?? windows.first)?.rootViewController else { return nil }
         while let presented = top.presentedViewController { top = presented }
         return top
-    }
-
-    private static func cleanUserFacingFileName(_ name: String, fallbackExtension: String) -> String {
-        let raw = (name as NSString).lastPathComponent.trimmingCharacters(in: .whitespacesAndNewlines)
-        let forbiddenChars = CharacterSet(charactersIn: "/:\\?%*|\"<>")
-        let safeScalars = raw.unicodeScalars.map { forbiddenChars.contains($0) ? Character("_") : Character($0) }
-        var cleaned = String(safeScalars)
-        if cleaned.isEmpty {
-            cleaned = fallbackExtension.isEmpty ? "Tep_tai_ve.bin" : "Tep_tai_ve.\(fallbackExtension)"
-        }
-        return cleaned
     }
 }
 
@@ -907,32 +513,6 @@ fileprivate final class GuideImageCacheManager: @unchecked Sendable {
         return await task.value
     }
 
-    func generateVideoThumbnail(urlString: String) async -> UIImage? {
-        let thumbKey = "vid_thumb_\(urlString)"
-        if let cached = cachedImage(for: thumbKey) {
-            return cached
-        }
-
-        if let localVideoURL = ChatVideoDiskCache.shared.existingPlayableURL(for: urlString),
-           let thumb = Self.generateLocalVideoThumbnail(fileURL: localVideoURL) {
-            storeImage(thumb, for: thumbKey)
-            return thumb
-        }
-
-        return nil
-    }
-
-    static func generateLocalVideoThumbnail(fileURL: URL) -> UIImage? {
-        let asset = AVURLAsset(url: fileURL)
-        let generator = AVAssetImageGenerator(asset: asset)
-        generator.appliesPreferredTrackTransform = true
-        generator.maximumSize = CGSize(width: 900, height: 900)
-        let time = CMTime(seconds: 0.15, preferredTimescale: 600)
-        if let cgImg = try? generator.copyCGImage(at: time, actualTime: nil) {
-            return UIImage(cgImage: cgImg)
-        }
-        return nil
-    }
 }
 
 @MainActor
@@ -1260,18 +840,10 @@ struct VerifiedChatUser: Codable, Equatable {
 }
 
 struct PendingChatAttachment: Equatable {
-    enum Kind: String, Equatable {
-        case image
-        case video
-        case file
-    }
-
-    let kind: Kind
-    let data: Data?
-    let fileURL: URL?
+    let data: Data
     let fileSize: Int64
     let fileName: String
-    let previewImage: UIImage?
+    let previewImage: UIImage
 
     var formattedSize: String {
         ByteCountFormatter.string(fromByteCount: fileSize, countStyle: .file)
@@ -1318,16 +890,10 @@ struct LiveChatMessage: Identifiable, Codable, Equatable {
         if !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             return text.replacingOccurrences(of: "\n", with: " ")
         }
-        if attachmentType == "image" {
+        if let url = attachmentURL, !url.isEmpty {
             return "[Hình ảnh]"
         }
-        if attachmentType == "video" {
-            return "[Video]"
-        }
-        if let name = attachmentName, !name.isEmpty {
-            return "[Tệp] \(name)"
-        }
-        return "[Đính kèm]"
+        return "[Tin nhắn]"
     }
 }
 
@@ -1482,15 +1048,13 @@ fileprivate enum GitHubAPI {
     }
 }
 
-// MARK: - BỘ UPLOAD ẢNH / VIDEO / TỆP 100MB THÔNG MINH + TỰ XOAY VÒNG KHO LƯU TRỮ
+// MARK: - BỘ UPLOAD ẢNH THÔNG MINH + TỰ XOAY VÒNG KHO LƯU TRỮ
 fileprivate actor GitHubMediaUploader {
     static let shared = GitHubMediaUploader()
 
-    private let directContentsLimitBytes = 2 * 1024 * 1024
     private var preferredShardStartIndex = 0
     private var fullOrBlockedRepos: Set<String> = []
     private var cachedDefaultBranches: [String: String] = [:]
-    private var cachedReleaseIDs: [String: Int] = [:]
 
     private struct RepoProbeStatus {
         let exists: Bool, defaultBranch: String, sizeKB: Int, isDisabledOrLocked: Bool
@@ -1514,7 +1078,7 @@ fileprivate actor GitHubMediaUploader {
         let req = try GitHubAPI.request(
             URL(string: "https://api.github.com/user/repos")!,
             method: "POST", token: token, timeout: 25,
-            body: ["name": repoName, "description": "Q&A media storage shard", "private": false, "auto_init": true]
+            body: ["name": repoName, "description": "Q&A image storage shard", "private": false, "auto_init": true]
         )
         let (data, res) = try await URLSession.shared.data(for: req)
         guard let http = res as? HTTPURLResponse else {
@@ -1533,34 +1097,7 @@ fileprivate actor GitHubMediaUploader {
         throw NSError(domain: "MediaShard", code: http.statusCode, userInfo: [NSLocalizedDescriptionKey: "Không thể mở rộng phân vùng lưu trữ đám mây."])
     }
 
-    private func resolveOrCreateReleaseID(repoName: String, defaultBranch: String, token: String) async throws -> Int {
-        if let cached = cachedReleaseIDs[repoName] { return cached }
-        let owner = ChatBackendConfig.mediaUploadOwner, tag = ChatBackendConfig.mediaReleaseTag
-        let getReq = try GitHubAPI.request(URL(string: "https://api.github.com/repos/\(owner)/\(repoName)/releases/tags/\(tag)")!, token: token)
-        let (getData, getRes) = try await URLSession.shared.data(for: getReq)
-        if (getRes as? HTTPURLResponse)?.statusCode == 200,
-           let id = (try? JSONSerialization.jsonObject(with: getData) as? [String: Any])?["id"] as? Int {
-            cachedReleaseIDs[repoName] = id
-            return id
-        }
-        let postReq = try GitHubAPI.request(
-            URL(string: "https://api.github.com/repos/\(owner)/\(repoName)/releases")!,
-            method: "POST", token: token,
-            body: ["tag_name": tag, "target_commitish": defaultBranch, "name": "Q&A Media Storage", "body": "Large media storage.", "draft": false, "prerelease": false]
-        )
-        let (postData, postRes) = try await URLSession.shared.data(for: postReq)
-        if let http = postRes as? HTTPURLResponse, (200...299).contains(http.statusCode),
-           let id = (try? JSONSerialization.jsonObject(with: postData) as? [String: Any])?["id"] as? Int {
-            cachedReleaseIDs[repoName] = id
-            return id
-        }
-        throw NSError(domain: "MediaRelease", code: -10, userInfo: [NSLocalizedDescriptionKey: "Không khởi tạo được luồng tải tệp dung lượng lớn."])
-    }
-
     func uploadAttachment(attachment: PendingChatAttachment, senderName: String) async throws -> String {
-        guard attachment.fileSize <= Int64(ChatBackendConfig.maxAttachmentBytes) else {
-            throw NSError(domain: "MediaUpload", code: 413, userInfo: [NSLocalizedDescriptionKey: "Tệp hoặc video vượt quá 100MB. Vui lòng chọn dung lượng từ 100MB trở xuống."])
-        }
         var token = try await NetlifyUnknowTokenResolver.shared.resolveGitHubToken()
         let candidates = ChatBackendConfig.allCandidateMediaRepos
         let uniqueFileName = "\(Int64(Date().timeIntervalSince1970 * 1000))_\(UUID().uuidString.prefix(5).lowercased())_\(Self.sanitizeFileName(attachment.fileName))"
@@ -1583,23 +1120,19 @@ fileprivate actor GitHubMediaUploader {
                     activeBranch = try await createRepositoryAutomatically(repoName: repoName, token: token)
                 }
 
-                let uploadedURL: String
-                if attachment.kind == .video || attachment.fileSize >= Int64(directContentsLimitBytes) || attachment.data == nil {
-                    uploadedURL = try await streamLargeBinaryToRelease(repoName: repoName, defaultBranch: activeBranch, attachment: attachment, uniqueFileName: uniqueFileName, token: &token)
-                } else if let smallData = attachment.data {
-                    do {
-                        uploadedURL = try await uploadSmallDataToUserFolder(repoName: repoName, branch: activeBranch, data: smallData, uniqueFileName: uniqueFileName, senderName: senderName, token: &token)
-                    } catch {
-                        uploadedURL = try await streamLargeBinaryToRelease(repoName: repoName, defaultBranch: activeBranch, attachment: attachment, uniqueFileName: uniqueFileName, token: &token)
-                    }
-                } else {
-                    throw NSError(domain: "MediaUpload", code: -3, userInfo: [NSLocalizedDescriptionKey: "Dữ liệu đính kèm rỗng."])
-                }
+                let uploadedURL = try await uploadImageToUserFolder(
+                    repoName: repoName,
+                    branch: activeBranch,
+                    data: attachment.data,
+                    uniqueFileName: uniqueFileName,
+                    senderName: senderName,
+                    token: &token
+                )
                 preferredShardStartIndex = index
                 return uploadedURL
             } catch let err as NSError {
                 lastError = err
-                if [403, 404, 409, 413, 422, 500, 502, 503, 507, -10].contains(err.code) && index < candidates.count - 1 {
+                if [403, 404, 409, 413, 422, 500, 502, 503, 507].contains(err.code) && index < candidates.count - 1 {
                     fullOrBlockedRepos.insert(repoName)
                     preferredShardStartIndex = index + 1
                     continue
@@ -1610,51 +1143,7 @@ fileprivate actor GitHubMediaUploader {
         throw lastError ?? NSError(domain: "MediaUpload", code: 507, userInfo: [NSLocalizedDescriptionKey: "Bộ nhớ đám mây hiện đã đầy, vui lòng thử lại sau."])
     }
 
-    private func streamLargeBinaryToRelease(repoName: String, defaultBranch: String, attachment: PendingChatAttachment, uniqueFileName: String, token: inout String) async throws -> String {
-        let fileURLToStream: URL
-        var tempCreatedURL: URL?
-        if let existingURL = attachment.fileURL {
-            fileURLToStream = existingURL
-        } else if let rawData = attachment.data {
-            let tmp = FileManager.default.temporaryDirectory.appendingPathComponent(uniqueFileName)
-            try rawData.write(to: tmp)
-            fileURLToStream = tmp
-            tempCreatedURL = tmp
-        } else {
-            throw NSError(domain: "MediaUpload", code: -4, userInfo: [NSLocalizedDescriptionKey: "Không đọc được tệp tạm trên thiết bị."])
-        }
-        defer { if let tmp = tempCreatedURL { try? FileManager.default.removeItem(at: tmp) } }
-
-        let owner = ChatBackendConfig.mediaUploadOwner
-        for attempt in 0..<2 {
-            let releaseID = try await resolveOrCreateReleaseID(repoName: repoName, defaultBranch: defaultBranch, token: token)
-            var comps = URLComponents(string: "https://uploads.github.com/repos/\(owner)/\(repoName)/releases/\(releaseID)/assets")!
-            comps.queryItems = [URLQueryItem(name: "name", value: uniqueFileName)]
-
-            var req = try GitHubAPI.request(comps.url!, method: "POST", token: token, timeout: 600, contentType: Self.mimeType(for: uniqueFileName))
-            req.setValue("\(attachment.fileSize)", forHTTPHeaderField: "Content-Length")
-
-            let (resData, response) = try await URLSession.shared.upload(for: req, fromFile: fileURLToStream)
-            guard let http = response as? HTTPURLResponse else {
-                throw NSError(domain: "MediaUpload", code: -1, userInfo: [NSLocalizedDescriptionKey: "Mất kết nối mạng khi đang tải tệp lên."])
-            }
-            if http.statusCode == 201 || http.statusCode == 200 {
-                if let url = (try? JSONSerialization.jsonObject(with: resData) as? [String: Any])?["browser_download_url"] as? String, !url.isEmpty {
-                    return url
-                }
-                return "https://github.com/\(owner)/\(repoName)/releases/download/\(ChatBackendConfig.mediaReleaseTag)/\(uniqueFileName)"
-            } else if http.statusCode == 401 && attempt == 0 {
-                cachedReleaseIDs.removeValue(forKey: repoName)
-                await NetlifyUnknowTokenResolver.shared.invalidateToken()
-                token = try await NetlifyUnknowTokenResolver.shared.resolveGitHubToken(forceRefresh: true)
-            } else {
-                throw NSError(domain: "MediaUpload", code: http.statusCode, userInfo: [NSLocalizedDescriptionKey: "Máy chủ lưu trữ từ chối tệp này. Vui lòng thử lại."])
-            }
-        }
-        throw NSError(domain: "MediaUpload", code: -2, userInfo: [NSLocalizedDescriptionKey: "Tải tệp lên không thành công."])
-    }
-
-    private func uploadSmallDataToUserFolder(repoName: String, branch: String, data: Data, uniqueFileName: String, senderName: String, token: inout String) async throws -> String {
+    private func uploadImageToUserFolder(repoName: String, branch: String, data: Data, uniqueFileName: String, senderName: String, token: inout String) async throws -> String {
         let owner = ChatBackendConfig.mediaUploadOwner
         let encoded = uniqueFileName.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? uniqueFileName
         let folder = ChatBackendConfig.mediaUploadFolder.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
@@ -1686,23 +1175,9 @@ fileprivate actor GitHubMediaUploader {
         throw NSError(domain: "MediaUpload", code: -2, userInfo: [NSLocalizedDescriptionKey: "Tải ảnh lên thất bại."])
     }
 
-    private static func mimeType(for fileName: String) -> String {
-        switch (fileName as NSString).pathExtension.lowercased() {
-        case "mp4", "m4v": return "video/mp4"
-        case "mov": return "video/quicktime"
-        case "webm": return "video/webm"
-        case "jpg", "jpeg": return "image/jpeg"
-        case "png": return "image/png"
-        case "gif": return "image/gif"
-        case "pdf": return "application/pdf"
-        case "zip": return "application/zip"
-        default: return "application/octet-stream"
-        }
-    }
-
     private static func sanitizeFileName(_ name: String) -> String {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return "file.bin" }
+        guard !trimmed.isEmpty else { return "photo.jpg" }
         let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "._-"))
         return String(String(trimmed.unicodeScalars.map { allowed.contains($0) ? Character($0) : Character("_") }).suffix(65))
     }
@@ -2016,49 +1491,15 @@ fileprivate enum ChatImagePreparer {
     }
 }
 
-fileprivate enum LocalVideoPreparationHelper {
-    static func processTempVideo(
-        tempURL: URL,
-        baseName: String,
-        sizeErrorMessage: String,
-        fallbackErrorMessage: String,
-        onSuccess: @escaping @MainActor (URL, Int64, String, UIImage?) -> Void,
-        onError: @escaping @MainActor (String) -> Void
-    ) {
-        Task {
-            do {
-                let converted = try await ChatVideoTranscoder.convertToStreamableMP4(sourceURL: tempURL)
-                if converted.url != tempURL { try? FileManager.default.removeItem(at: tempURL) }
-                if converted.size > Int64(ChatBackendConfig.maxAttachmentBytes) {
-                    try? FileManager.default.removeItem(at: converted.url)
-                    await onError(sizeErrorMessage)
-                    return
-                }
-                let thumb = GuideImageCacheManager.generateLocalVideoThumbnail(fileURL: converted.url)
-                let cleanBase = (baseName as NSString).deletingPathExtension
-                await onSuccess(converted.url, converted.size, "\(cleanBase.isEmpty ? "video" : cleanBase).mp4", thumb)
-            } catch {
-                try? FileManager.default.removeItem(at: tempURL)
-                await onError(SafeUIMessageSanitizer.clean(error.localizedDescription, fallback: fallbackErrorMessage))
-            }
-        }
-    }
-}
-
-fileprivate struct ChatMediaLibraryPickerSheet: UIViewControllerRepresentable {
-    enum MediaFilterMode { case imageOnly, videoOnly }
-
-    let filterMode: MediaFilterMode
-    var onBeginPreparingVideo: () -> Void
+fileprivate struct ChatPhotoPickerSheet: UIViewControllerRepresentable {
     var onSelectImage: (UIImage, String) -> Void
-    var onSelectVideo: (URL, Int64, String, UIImage?) -> Void
     var onError: (String) -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator(parent: self) }
 
     func makeUIViewController(context: Context) -> PHPickerViewController {
         var config = PHPickerConfiguration(photoLibrary: .shared())
-        config.filter = (filterMode == .imageOnly) ? .images : .videos
+        config.filter = .images
         config.selectionLimit = 1
         config.preferredAssetRepresentationMode = .current
         let picker = PHPickerViewController(configuration: config)
@@ -2069,109 +1510,23 @@ fileprivate struct ChatMediaLibraryPickerSheet: UIViewControllerRepresentable {
     func updateUIViewController(_ uiViewController: PHPickerViewController, context: Context) {}
 
     final class Coordinator: NSObject, PHPickerViewControllerDelegate {
-        let parent: ChatMediaLibraryPickerSheet
-        init(parent: ChatMediaLibraryPickerSheet) { self.parent = parent }
+        let parent: ChatPhotoPickerSheet
+        init(parent: ChatPhotoPickerSheet) { self.parent = parent }
 
         func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
             picker.dismiss(animated: true)
             guard let provider = results.first?.itemProvider else { return }
 
-            if parent.filterMode == .videoOnly || provider.hasItemConformingToTypeIdentifier(UTType.movie.identifier) {
-                DispatchQueue.main.async { self.parent.onBeginPreparingVideo() }
-                let suggested = provider.suggestedName ?? "video"
-                provider.loadFileRepresentation(forTypeIdentifier: UTType.movie.identifier) { [weak self] tempURL, error in
-                    guard let self else { return }
-                    guard let sourceURL = tempURL, error == nil else {
-                        DispatchQueue.main.async { self.parent.onError("Không thể đọc video đã chọn.") }
-                        return
-                    }
-                    let rawCopy = FileManager.default.temporaryDirectory.appendingPathComponent("raw_\(UUID().uuidString).\(sourceURL.pathExtension.isEmpty ? "mov" : sourceURL.pathExtension)")
-                    do { try FileManager.default.copyItem(at: sourceURL, to: rawCopy) } catch {
-                        DispatchQueue.main.async { self.parent.onError("Không thể sao chép video tạm.") }
-                        return
-                    }
-                    LocalVideoPreparationHelper.processTempVideo(
-                        tempURL: rawCopy, baseName: suggested,
-                        sizeErrorMessage: "Video sau khi chuẩn hóa vượt quá 100MB. Vui lòng chọn video ngắn hơn.",
-                        fallbackErrorMessage: "Không thể chuẩn hóa video để phát.",
-                        onSuccess: self.parent.onSelectVideo,
-                        onError: self.parent.onError
-                    )
-                }
-                return
-            }
-
             if provider.canLoadObject(ofClass: UIImage.self) {
                 let suggested = provider.suggestedName ?? "photo"
                 provider.loadObject(ofClass: UIImage.self) { [weak self] object, _ in
-                    guard let self, let image = object as? UIImage else { return }
-                    DispatchQueue.main.async { self.parent.onSelectImage(image, "\(suggested).jpg") }
+                    guard let self else { return }
+                    if let image = object as? UIImage {
+                        DispatchQueue.main.async { self.parent.onSelectImage(image, "\(suggested).jpg") }
+                    } else {
+                        DispatchQueue.main.async { self.parent.onError("Không thể đọc ảnh đã chọn.") }
+                    }
                 }
-            }
-        }
-    }
-}
-
-fileprivate struct ChatDocumentPickerSheet: UIViewControllerRepresentable {
-    var onBeginPreparingVideo: () -> Void
-    var onSelectFile: (URL, Int64, String, UIImage?, Bool) -> Void
-    var onError: (String) -> Void
-
-    func makeCoordinator() -> Coordinator { Coordinator(parent: self) }
-
-    func makeUIViewController(context: Context) -> UIDocumentPickerViewController {
-        let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.item, .data, .content], asCopy: true)
-        picker.allowsMultipleSelection = false
-        picker.delegate = context.coordinator
-        return picker
-    }
-
-    func updateUIViewController(_ uiViewController: UIDocumentPickerViewController, context: Context) {}
-
-    final class Coordinator: NSObject, UIDocumentPickerDelegate {
-        let parent: ChatDocumentPickerSheet
-        init(parent: ChatDocumentPickerSheet) { self.parent = parent }
-
-        func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
-            guard let url = urls.first else { return }
-            let accessed = url.startAccessingSecurityScopedResource()
-            defer { if accessed { url.stopAccessingSecurityScopedResource() } }
-
-            do {
-                let safeTempURL = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString)_\(url.lastPathComponent)")
-                if FileManager.default.fileExists(atPath: safeTempURL.path) { try? FileManager.default.removeItem(at: safeTempURL) }
-                try FileManager.default.copyItem(at: url, to: safeTempURL)
-
-                let actualSize = ((try? FileManager.default.attributesOfItem(atPath: safeTempURL.path))?[.size] as? Int64) ?? 0
-                let fileName = url.lastPathComponent, ext = url.pathExtension.lowercased()
-
-                if ["mp4", "mov", "m4v", "webm"].contains(ext) {
-                    parent.onBeginPreparingVideo()
-                    LocalVideoPreparationHelper.processTempVideo(
-                        tempURL: safeTempURL, baseName: fileName,
-                        sizeErrorMessage: "Video vượt quá giới hạn 100MB.",
-                        fallbackErrorMessage: "Không thể chuẩn hóa tệp video đã chọn.",
-                        onSuccess: { url, size, name, thumb in self.parent.onSelectFile(url, size, name, thumb, true) },
-                        onError: parent.onError
-                    )
-                    return
-                }
-
-                if actualSize > Int64(ChatBackendConfig.maxAttachmentBytes) {
-                    try? FileManager.default.removeItem(at: safeTempURL)
-                    parent.onError("Tệp vượt quá giới hạn 100MB. Vui lòng chọn tệp nhỏ hơn.")
-                    return
-                }
-
-                if ["jpg", "jpeg", "png", "webp", "heic", "gif"].contains(ext),
-                   actualSize < 15 * 1024 * 1024,
-                   let data = try? Data(contentsOf: safeTempURL), let img = UIImage(data: data) {
-                    parent.onSelectFile(safeTempURL, actualSize, fileName, img, false)
-                } else {
-                    parent.onSelectFile(safeTempURL, actualSize, fileName, nil, false)
-                }
-            } catch {
-                parent.onError("Không thể đọc tệp đã chọn.")
             }
         }
     }
@@ -2218,9 +1573,6 @@ final class GitHubRealtimeChatViewModel: ObservableObject {
     }
 
     func clearPendingAttachment() {
-        if let url = pendingAttachment?.fileURL {
-            try? FileManager.default.removeItem(at: url)
-        }
         pendingAttachment = nil
     }
 
@@ -2339,12 +1691,6 @@ final class GitHubRealtimeChatViewModel: ObservableObject {
         setVerifiedUser(nil)
     }
 
-    func markBeginPreparingVideo() {
-        isPreparingLocalMedia = true
-        uploadStatusText = "Đang tối ưu video sang chuẩn MP4 phát mượt..."
-        errorBanner = nil
-    }
-
     func attachPickedImage(_ image: UIImage, fileName: String) {
         isPreparingLocalMedia = true
         uploadStatusText = "Đang tối ưu hình ảnh..."
@@ -2366,57 +1712,10 @@ final class GitHubRealtimeChatViewModel: ObservableObject {
             self.errorBanner = nil
             withAnimation(.spring(response: 0.25, dampingFraction: 0.8)) {
                 self.pendingAttachment = PendingChatAttachment(
-                    kind: .image,
                     data: compressed,
-                    fileURL: nil,
                     fileSize: Int64(compressed.count),
                     fileName: fileName,
                     previewImage: image
-                )
-            }
-        }
-    }
-
-    func attachPickedVideo(fileURL: URL, fileSize: Int64, fileName: String, thumbnail: UIImage?) {
-        isPreparingLocalMedia = false
-        uploadStatusText = nil
-        clearPendingAttachment()
-        errorBanner = nil
-        withAnimation(.spring(response: 0.25, dampingFraction: 0.8)) {
-            pendingAttachment = PendingChatAttachment(
-                kind: .video,
-                data: nil,
-                fileURL: fileURL,
-                fileSize: fileSize,
-                fileName: fileName,
-                previewImage: thumbnail
-            )
-        }
-    }
-
-    func attachPickedDocument(fileURL: URL, fileSize: Int64, fileName: String, previewImage: UIImage?, isVideo: Bool) {
-        isPreparingLocalMedia = false
-        uploadStatusText = nil
-
-        if isVideo {
-            attachPickedVideo(fileURL: fileURL, fileSize: fileSize, fileName: fileName, thumbnail: previewImage)
-            return
-        }
-
-        if let preview = previewImage {
-            try? FileManager.default.removeItem(at: fileURL)
-            attachPickedImage(preview, fileName: fileName)
-        } else {
-            clearPendingAttachment()
-            errorBanner = nil
-            withAnimation(.spring(response: 0.25, dampingFraction: 0.8)) {
-                pendingAttachment = PendingChatAttachment(
-                    kind: .file,
-                    data: nil,
-                    fileURL: fileURL,
-                    fileSize: fileSize,
-                    fileName: fileName,
-                    previewImage: nil
                 )
             }
         }
@@ -2494,7 +1793,14 @@ final class GitHubRealtimeChatViewModel: ObservableObject {
     }
 
     private func applyLoadedMessages(_ loaded: [LiveChatMessage]) {
-        if self.messages != loaded {
+        guard self.messages != loaded else { return }
+        if self.messages.isEmpty {
+            var transaction = Transaction()
+            transaction.disablesAnimations = true
+            withTransaction(transaction) {
+                self.messages = loaded
+            }
+        } else {
             withAnimation(.easeOut(duration: 0.2)) {
                 self.messages = loaded
             }
@@ -2542,37 +1848,17 @@ final class GitHubRealtimeChatViewModel: ObservableObject {
 
             do {
                 if let att = attachmentToSend {
-                    switch att.kind {
-                    case .image:
-                        self.uploadStatusText = "Đang tải hình ảnh lên..."
-                    case .video:
-                        self.uploadStatusText = "Đang tải video (\(att.formattedSize)) lên..."
-                    case .file:
-                        self.uploadStatusText = "Đang tải tệp (\(att.formattedSize)) lên..."
-                    }
+                    self.uploadStatusText = "Đang tải hình ảnh lên..."
 
                     let remoteURL = try await GitHubMediaUploader.shared.uploadAttachment(
                         attachment: att,
                         senderName: cleanSenderName
                     )
 
-                    if let tempURL = att.fileURL {
-                        if att.kind == .video {
-                            ChatVideoDiskCache.shared.cacheUploadedLocalVideo(from: tempURL, forRemoteURL: remoteURL)
-                        }
-                        try? FileManager.default.removeItem(at: tempURL)
-                    }
-
-                    if let preview = att.previewImage {
-                        if att.kind == .video {
-                            GuideImageCacheManager.shared.storeImage(preview, for: "vid_thumb_\(remoteURL)")
-                        } else {
-                            GuideImageCacheManager.shared.storeImage(preview, for: remoteURL)
-                        }
-                    }
+                    GuideImageCacheManager.shared.storeImage(att.previewImage, for: remoteURL)
 
                     uploadedURL = remoteURL
-                    uploadedType = att.kind.rawValue
+                    uploadedType = "image"
                     uploadedName = att.fileName
                     uploadedSize = att.fileSize
                 }
@@ -2650,11 +1936,10 @@ final class GitHubRealtimeChatViewModel: ObservableObject {
 
 fileprivate struct QAForumErrorBannerView: SwiftUI.View {
     @Binding var vmError: String?
-    @State private var downloadError: String? = nil
 
     var body: some SwiftUI.View {
         Group {
-            if let err = vmError ?? downloadError {
+            if let err = vmError {
                 HStack(spacing: 8) {
                     SwiftUI.Image(systemName: "exclamationmark.triangle.fill")
                         .foregroundColor(CSSTheme.red)
@@ -2665,7 +1950,6 @@ fileprivate struct QAForumErrorBannerView: SwiftUI.View {
                     Spacer()
                     SwiftUI.Button {
                         vmError = nil
-                        DirectAttachmentDownloadManager.shared.errorMessage = nil
                     } label: {
                         SwiftUI.Image(systemName: "xmark.circle.fill")
                             .foregroundColor(CSSTheme.red.opacity(0.75))
@@ -2679,11 +1963,6 @@ fileprivate struct QAForumErrorBannerView: SwiftUI.View {
                 .padding(.horizontal, 14)
             }
         }
-        .onReceive(DirectAttachmentDownloadManager.shared.$errorMessage) { newErr in
-            if downloadError != newErr {
-                downloadError = newErr
-            }
-        }
     }
 }
 
@@ -2694,10 +1973,11 @@ struct GitHubQAForumView: SwiftUI.View {
     let onTapSignOut: () -> Void
 
     @State private var showPhotoPicker = false
-    @State private var showVideoPicker = false
-    @State private var showDocumentPicker = false
     @State private var fullScreenImageURL: String? = nil
     @State private var inputFieldHeight: CGFloat = 38
+    @State private var isInitialPositionReady = false
+
+    private let bottomAnchorID = "QAForumBottomAnchor_End"
 
     var body: some SwiftUI.View {
         ZStack(alignment: .top) {
@@ -2721,50 +2001,9 @@ struct GitHubQAForumView: SwiftUI.View {
             }
         }
         .sheet(isPresented: $showPhotoPicker) {
-            ChatMediaLibraryPickerSheet(
-                filterMode: .imageOnly,
-                onBeginPreparingVideo: {},
+            ChatPhotoPickerSheet(
                 onSelectImage: { image, name in
                     vm.attachPickedImage(image, fileName: name)
-                },
-                onSelectVideo: { _, _, _, _ in },
-                onError: { errMsg in
-                    vm.isPreparingLocalMedia = false
-                    vm.uploadStatusText = nil
-                    vm.errorBanner = errMsg
-                }
-            )
-        }
-        .sheet(isPresented: $showVideoPicker) {
-            ChatMediaLibraryPickerSheet(
-                filterMode: .videoOnly,
-                onBeginPreparingVideo: {
-                    vm.markBeginPreparingVideo()
-                },
-                onSelectImage: { _, _ in },
-                onSelectVideo: { videoURL, size, name, thumb in
-                    vm.attachPickedVideo(fileURL: videoURL, fileSize: size, fileName: name, thumbnail: thumb)
-                },
-                onError: { errMsg in
-                    vm.isPreparingLocalMedia = false
-                    vm.uploadStatusText = nil
-                    vm.errorBanner = errMsg
-                }
-            )
-        }
-        .sheet(isPresented: $showDocumentPicker) {
-            ChatDocumentPickerSheet(
-                onBeginPreparingVideo: {
-                    vm.markBeginPreparingVideo()
-                },
-                onSelectFile: { fileURL, fileSize, name, previewImg, isVideo in
-                    vm.attachPickedDocument(
-                        fileURL: fileURL,
-                        fileSize: fileSize,
-                        fileName: name,
-                        previewImage: previewImg,
-                        isVideo: isVideo
-                    )
                 },
                 onError: { errMsg in
                     vm.isPreparingLocalMedia = false
@@ -2807,7 +2046,22 @@ struct GitHubQAForumView: SwiftUI.View {
             vm.stopConnection()
         }
         .onDisappear {
+            isInitialPositionReady = false
             vm.stopConnection()
+        }
+    }
+
+    private func snapToBottomWithoutJitter(_ proxy: ScrollViewProxy) {
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        withTransaction(transaction) {
+            proxy.scrollTo(bottomAnchorID, anchor: .bottom)
+        }
+    }
+
+    private func smoothScrollToBottom(_ proxy: ScrollViewProxy) {
+        withAnimation(.spring(response: 0.30, dampingFraction: 0.88)) {
+            proxy.scrollTo(bottomAnchorID, anchor: .bottom)
         }
     }
 
@@ -2896,11 +2150,16 @@ struct GitHubQAForumView: SwiftUI.View {
                                 .id(msg.id)
                             }
                         }
+
+                        SwiftUI.Color.clear
+                            .frame(height: 1)
+                            .id(bottomAnchorID)
                     }
                     .padding(.horizontal, 14)
                     .padding(.top, 46)
-                    .padding(.bottom, 14)
+                    .padding(.bottom, 12)
                 }
+                .opacity(isInitialPositionReady ? 1 : 0.001)
                 .background(SwiftUI.Color.clear)
                 .simultaneousGesture(
                     DragGesture(minimumDistance: 10).onChanged { _ in
@@ -2923,7 +2182,7 @@ struct GitHubQAForumView: SwiftUI.View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
 
-                if !vm.messages.isEmpty {
+                if !vm.messages.isEmpty && isInitialPositionReady {
                     VStack(spacing: 8) {
                         SwiftUI.Button {
                             if let firstID = vm.messages.first?.id {
@@ -2949,12 +2208,8 @@ struct GitHubQAForumView: SwiftUI.View {
                         .accessibilityLabel("Cuộn lên trên cùng")
 
                         SwiftUI.Button {
-                            if let lastID = vm.messages.last?.id {
-                                UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                                withAnimation(.spring(response: 0.32, dampingFraction: 0.85)) {
-                                    proxy.scrollTo(lastID, anchor: .bottom)
-                                }
-                            }
+                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                            smoothScrollToBottom(proxy)
                         } label: {
                             ZStack {
                                 Circle()
@@ -2978,16 +2233,46 @@ struct GitHubQAForumView: SwiftUI.View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(SwiftUI.Color.clear)
-            .onChange(of: vm.messages.last?.id) { lastID in
-                if let lastID = lastID {
-                    withAnimation(.easeOut(duration: 0.25)) {
-                        proxy.scrollTo(lastID, anchor: .bottom)
+            .onAppear {
+                if vm.messages.isEmpty {
+                    isInitialPositionReady = true
+                } else {
+                    isInitialPositionReady = false
+                    snapToBottomWithoutJitter(proxy)
+                    DispatchQueue.main.async {
+                        snapToBottomWithoutJitter(proxy)
+                        withAnimation(.easeOut(duration: 0.14)) {
+                            isInitialPositionReady = true
+                        }
                     }
                 }
             }
-            .onAppear {
-                if let lastID = vm.messages.last?.id {
-                    proxy.scrollTo(lastID, anchor: .bottom)
+            .onChange(of: vm.messages.count) { newCount in
+                guard newCount > 0 else { return }
+                if !isInitialPositionReady {
+                    snapToBottomWithoutJitter(proxy)
+                    DispatchQueue.main.async {
+                        snapToBottomWithoutJitter(proxy)
+                        withAnimation(.easeOut(duration: 0.14)) {
+                            isInitialPositionReady = true
+                        }
+                    }
+                } else {
+                    DispatchQueue.main.async {
+                        smoothScrollToBottom(proxy)
+                    }
+                }
+            }
+            .onChange(of: vm.messages.last?.id) { lastID in
+                guard lastID != nil, isInitialPositionReady else { return }
+                DispatchQueue.main.async {
+                    smoothScrollToBottom(proxy)
+                }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
+                guard !vm.messages.isEmpty, isInitialPositionReady else { return }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.06) {
+                    smoothScrollToBottom(proxy)
                 }
             }
         }
@@ -3014,7 +2299,7 @@ struct GitHubQAForumView: SwiftUI.View {
                 .font(.system(size: 16.5, weight: .heavy, design: .rounded))
                 .foregroundColor(CSSTheme.darkText)
 
-            SwiftUI.Text("Hãy đặt câu hỏi, chia sẻ ảnh, video hoặc gửi tệp đính kèm (hỗ trợ tối đa 100MB).")
+            SwiftUI.Text("Hãy đặt câu hỏi hoặc chia sẻ hình ảnh để mọi người cùng hỗ trợ.")
                 .font(.system(size: 13.5, weight: .medium))
                 .foregroundColor(CSSTheme.subText)
                 .multilineTextAlignment(.center)
@@ -3113,24 +2398,9 @@ struct GitHubQAForumView: SwiftUI.View {
             }
 
             HStack(alignment: .bottom, spacing: 7) {
-                Menu {
-                    SwiftUI.Button {
-                        showPhotoPicker = true
-                    } label: {
-                        Label("Chọn Ảnh từ Thư viện", systemImage: "photo.on.rectangle.angled")
-                    }
-
-                    SwiftUI.Button {
-                        showVideoPicker = true
-                    } label: {
-                        Label("Chọn Video từ Thư viện", systemImage: "video.badge.plus")
-                    }
-
-                    SwiftUI.Button {
-                        showDocumentPicker = true
-                    } label: {
-                        Label("Đính kèm Tệp (Tối đa 100MB)", systemImage: "doc.badge.plus")
-                    }
+                SwiftUI.Button {
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                    showPhotoPicker = true
                 } label: {
                     ZStack {
                         Circle()
@@ -3139,11 +2409,12 @@ struct GitHubQAForumView: SwiftUI.View {
                             .overlay(
                                 Circle().stroke(CSSTheme.innerBorder, lineWidth: 1)
                             )
-                        SwiftUI.Image(systemName: "plus")
-                            .font(.system(size: 16.5, weight: .bold))
+                        SwiftUI.Image(systemName: "photo.on.rectangle.angled")
+                            .font(.system(size: 15.5, weight: .bold))
                             .foregroundColor(CSSTheme.primary)
                     }
                 }
+                .buttonStyle(CSSBounceButtonStyle())
                 .disabled(vm.isSending || vm.isPreparingLocalMedia)
                 .padding(.bottom, 1)
 
@@ -3203,38 +2474,15 @@ struct GitHubQAForumView: SwiftUI.View {
 
     private func pendingAttachmentPreviewBar(_ att: PendingChatAttachment) -> some SwiftUI.View {
         HStack(spacing: 10) {
-            if let img = att.previewImage {
-                ZStack {
-                    SwiftUI.Image(uiImage: img)
-                        .resizable()
-                        .scaledToFill()
-                        .frame(width: 48, height: 48)
-                        .clipShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 13, style: .continuous)
-                                .strokeBorder(CSSTheme.mediaFrameBorderGradient, lineWidth: 2.0)
-                        )
-
-                    if att.kind == .video {
-                        Circle()
-                            .fill(SwiftUI.Color.black.opacity(0.55))
-                            .frame(width: 22, height: 22)
-                        SwiftUI.Image(systemName: "play.fill")
-                            .font(.system(size: 9.5, weight: .bold))
-                            .foregroundColor(.white)
-                            .offset(x: 0.8)
-                    }
-                }
-            } else {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .fill(CSSTheme.primary.opacity(0.12))
-                        .frame(width: 46, height: 46)
-                    SwiftUI.Image(systemName: att.kind == .video ? "film.fill" : "doc.zipper")
-                        .font(.system(size: 19, weight: .bold))
-                        .foregroundColor(CSSTheme.primary)
-                }
-            }
+            SwiftUI.Image(uiImage: att.previewImage)
+                .resizable()
+                .scaledToFill()
+                .frame(width: 48, height: 48)
+                .clipShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 13, style: .continuous)
+                        .strokeBorder(CSSTheme.mediaFrameBorderGradient, lineWidth: 2.0)
+                )
 
             VStack(alignment: .leading, spacing: 2) {
                 SwiftUI.Text(att.fileName)
@@ -3242,8 +2490,7 @@ struct GitHubQAForumView: SwiftUI.View {
                     .foregroundColor(CSSTheme.darkText)
                     .lineLimit(1)
 
-                let kindLabel = att.kind == .video ? "Video MP4" : (att.kind == .image ? "Hình ảnh" : "Tệp đính kèm")
-                SwiftUI.Text("\(kindLabel) • \(att.formattedSize) • Sẵn sàng gửi")
+                SwiftUI.Text("Hình ảnh • \(att.formattedSize) • Sẵn sàng gửi")
                     .font(.system(size: 11.5, weight: .semibold))
                     .foregroundColor(CSSTheme.secondary)
             }
@@ -3288,23 +2535,11 @@ fileprivate struct LiveChatBubbleRow: SwiftUI.View, Equatable {
         !msg.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
-    private var isVideoAttachment: Bool {
-        guard let url = msg.attachmentURL, !url.isEmpty else { return false }
-        if msg.attachmentType == "video" { return true }
-        let lower = url.lowercased()
-        return lower.hasSuffix(".mp4") || lower.hasSuffix(".mov") || lower.hasSuffix(".m4v") || lower.hasSuffix(".webm")
-    }
-
     private var isImageAttachment: Bool {
-        guard let url = msg.attachmentURL, !url.isEmpty, !isVideoAttachment else { return false }
+        guard let url = msg.attachmentURL, !url.isEmpty else { return false }
         if msg.attachmentType == "image" { return true }
         let lower = url.lowercased()
         return lower.hasSuffix(".jpg") || lower.hasSuffix(".jpeg") || lower.hasSuffix(".png") || lower.hasSuffix(".webp") || lower.hasSuffix(".gif")
-    }
-
-    private var isFileAttachment: Bool {
-        guard let url = msg.attachmentURL, !url.isEmpty else { return false }
-        return !isImageAttachment && !isVideoAttachment
     }
 
     var body: some SwiftUI.View {
@@ -3355,28 +2590,6 @@ fileprivate struct LiveChatBubbleRow: SwiftUI.View, Equatable {
                     ChatStyledAttachmentImageView(urlString: imgURL) {
                         onTapImage(imgURL)
                     }
-                    .contextMenu {
-                        messageContextMenu
-                    }
-                }
-
-                if isVideoAttachment, let videoURL = msg.attachmentURL {
-                    ChatStyledAttachmentVideoView(
-                        urlString: videoURL,
-                        fileName: msg.attachmentName ?? "Video.mp4"
-                    )
-                    .contextMenu {
-                        messageContextMenu
-                    }
-                }
-
-                if isFileAttachment, let fileURL = msg.attachmentURL {
-                    ChatFileAttachmentCard(
-                        fileName: msg.attachmentName ?? "Tep_dinh_kem",
-                        fileSize: msg.attachmentSize,
-                        urlString: fileURL,
-                        isMe: isMe
-                    )
                     .contextMenu {
                         messageContextMenu
                     }
@@ -3474,15 +2687,11 @@ fileprivate struct LiveChatBubbleRow: SwiftUI.View, Equatable {
             }
         }
 
-        if let attURL = msg.attachmentURL, !attURL.isEmpty {
+        if isImageAttachment, let imgURL = msg.attachmentURL {
             SwiftUI.Button {
-                let fallbackName = isVideoAttachment ? "Video.mp4" : (isImageAttachment ? "Hinh_anh.jpg" : "Tep_dinh_kem")
-                DirectAttachmentDownloadManager.shared.downloadAndPresentSaveSheet(
-                    remoteURLString: attURL,
-                    preferredFileName: msg.attachmentName ?? fallbackName
-                )
+                onTapImage(imgURL)
             } label: {
-                Label("Tải về máy", systemImage: "arrow.down.circle")
+                Label("Xem & Lưu ảnh", systemImage: "photo")
             }
         }
 
@@ -3493,266 +2702,6 @@ fileprivate struct LiveChatBubbleRow: SwiftUI.View, Equatable {
                 Label("Thu hồi nội dung", systemImage: "trash")
             }
         }
-    }
-}
-
-fileprivate struct NativeInlineAVPlayerView: UIViewControllerRepresentable {
-    let player: AVPlayer
-
-    func makeUIViewController(context: Context) -> AVPlayerViewController {
-        let vc = AVPlayerViewController()
-        vc.player = player
-        vc.showsPlaybackControls = true
-        vc.allowsPictureInPicturePlayback = true
-        vc.videoGravity = .resizeAspect
-        vc.view.backgroundColor = .black
-        return vc
-    }
-
-    func updateUIViewController(_ uiViewController: AVPlayerViewController, context: Context) {
-        if uiViewController.player !== player {
-            uiViewController.player = player
-        }
-    }
-}
-
-fileprivate struct ChatStyledAttachmentVideoView: SwiftUI.View {
-    let urlString: String
-    let fileName: String
-
-    @State private var isPlaying: Bool = false
-    @State private var isLoadingStream: Bool = false
-    @State private var loadProgress: Double = 0.0
-    @State private var loadFailed: Bool = false
-    @State private var player: AVPlayer? = nil
-    @State private var thumbnail: UIImage? = nil
-    @State private var aspectRatio: CGFloat = 9.0 / 16.0
-
-    private let frameCornerRadius: CGFloat = CSSTheme.mediaFrameCornerRadius
-    private let frameBorderWidth: CGFloat = CSSTheme.mediaFrameLineWidth
-
-    var body: some SwiftUI.View {
-        ZStack {
-            SwiftUI.Color.black
-
-            if isPlaying, let activePlayer = player {
-                NativeInlineAVPlayerView(player: activePlayer)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else {
-                SwiftUI.Button {
-                    startGuaranteedPlayback()
-                } label: {
-                    ZStack {
-                        if let thumb = thumbnail {
-                            SwiftUI.Image(uiImage: thumb)
-                                .resizable()
-                                .scaledToFill()
-                                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                                .clipped()
-                        } else {
-                            LinearGradient(
-                                colors: [
-                                    SwiftUI.Color(red: 18/255, green: 24/255, blue: 42/255),
-                                    SwiftUI.Color(red: 36/255, green: 22/255, blue: 68/255)
-                                ],
-                                startPoint: .topLeading,
-                                endPoint: .bottomTrailing
-                            )
-                        }
-
-                        LinearGradient(
-                            colors: [
-                                SwiftUI.Color.black.opacity(0.20),
-                                SwiftUI.Color.black.opacity(0.08),
-                                SwiftUI.Color.black.opacity(0.45)
-                            ],
-                            startPoint: .top,
-                            endPoint: .bottom
-                        )
-
-                        if isLoadingStream {
-                            VStack(spacing: 10) {
-                                ZStack {
-                                    Circle()
-                                        .fill(SwiftUI.Color.black.opacity(0.55))
-                                        .frame(width: 62, height: 62)
-
-                                    Circle()
-                                        .stroke(SwiftUI.Color.white.opacity(0.25), lineWidth: 3.5)
-                                        .frame(width: 52, height: 52)
-
-                                    Circle()
-                                        .trim(from: 0, to: CGFloat(max(loadProgress, 0.05)))
-                                        .stroke(
-                                            SwiftUI.Color.white,
-                                            style: StrokeStyle(lineWidth: 3.5, lineCap: .round)
-                                        )
-                                        .rotationEffect(.degrees(-90))
-                                        .frame(width: 52, height: 52)
-
-                                    SwiftUI.Text("\(Int(loadProgress * 100))%")
-                                        .font(.system(size: 11.5, weight: .heavy, design: .rounded))
-                                        .foregroundColor(.white)
-                                }
-
-                                SwiftUI.Text("Đang mở video...")
-                                    .font(.system(size: 11.5, weight: .bold))
-                                    .foregroundColor(.white)
-                                    .padding(.horizontal, 10)
-                                    .padding(.vertical, 4)
-                                    .background(SwiftUI.Color.black.opacity(0.55))
-                                    .clipShape(Capsule())
-                            }
-                        } else {
-                            VStack(spacing: 8) {
-                                ZStack {
-                                    Circle()
-                                        .fill(SwiftUI.Color.white.opacity(0.22))
-                                        .frame(width: 68, height: 68)
-
-                                    Circle()
-                                        .fill(CSSTheme.heroGradient)
-                                        .frame(width: 54, height: 54)
-                                        .overlay(
-                                            Circle()
-                                                .stroke(SwiftUI.Color.white.opacity(0.88), lineWidth: 1.8)
-                                        )
-                                        .shadow(color: CSSTheme.primary.opacity(0.42), radius: 10, x: 0, y: 5)
-
-                                    SwiftUI.Image(systemName: loadFailed ? "arrow.clockwise" : "play.fill")
-                                        .font(.system(size: 21, weight: .black))
-                                        .foregroundColor(.white)
-                                        .offset(x: loadFailed ? 0 : 2)
-                                }
-
-                                if loadFailed {
-                                    SwiftUI.Text("Chạm để thử lại")
-                                        .font(.system(size: 11.5, weight: .bold))
-                                        .foregroundColor(.white)
-                                        .padding(.horizontal, 10)
-                                        .padding(.vertical, 4)
-                                        .background(CSSTheme.red.opacity(0.85))
-                                        .clipShape(Capsule())
-                                }
-                            }
-                        }
-                    }
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(CSSBounceButtonStyle())
-                .disabled(isLoadingStream)
-            }
-        }
-        .aspectRatio(aspectRatio, contentMode: .fit)
-        .frame(maxWidth: 265)
-        .clipShape(RoundedRectangle(cornerRadius: frameCornerRadius, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: frameCornerRadius, style: .continuous)
-                .strokeBorder(
-                    CSSTheme.mediaFrameBorderGradient,
-                    lineWidth: frameBorderWidth
-                )
-        )
-        .shadow(color: CSSTheme.secondary.opacity(0.24), radius: 14, x: 0, y: 7)
-        .task(id: urlString) {
-            if let loadedThumb = await GuideImageCacheManager.shared.generateVideoThumbnail(urlString: urlString) {
-                applyThumbnailAndRatio(loadedThumb)
-            }
-        }
-        .onDisappear {
-            stopAndReleaseAudioSession()
-        }
-    }
-
-    private func stopAndReleaseAudioSession() {
-        let wasPlaying = isPlaying || player != nil
-        player?.pause()
-        player = nil
-        isPlaying = false
-        if wasPlaying {
-            try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
-        }
-    }
-
-    private func applyThumbnailAndRatio(_ img: UIImage) {
-        self.thumbnail = img
-        let w = img.size.width
-        let h = img.size.height
-        if w > 0 && h > 0 {
-            self.aspectRatio = min(max(w / h, 9.0 / 19.5), 16.0 / 9.0)
-        }
-    }
-
-    private func startGuaranteedPlayback() {
-        guard !isLoadingStream else { return }
-        loadFailed = false
-
-        if let localURL = ChatVideoDiskCache.shared.existingPlayableURL(for: urlString) {
-            activateAudioAndPlay(fileURL: localURL)
-            return
-        }
-
-        guard let remoteURL = URL(string: urlString) else {
-            loadFailed = true
-            return
-        }
-
-        isLoadingStream = true
-        loadProgress = 0.04
-        let targetLocalMP4 = ChatVideoDiskCache.shared.targetLocalMP4URL(for: urlString)
-
-        Task {
-            do {
-                let downloadedMP4 = try await FastCDNDownloadEngine.shared.downloadFile(
-                    from: remoteURL,
-                    to: targetLocalMP4
-                ) { ratio in
-                    Task { @MainActor in
-                        self.loadProgress = ratio
-                    }
-                }
-
-                ChatVideoDiskCache.shared.pruneIfNeededAsync()
-
-                if self.thumbnail == nil,
-                   let generated = GuideImageCacheManager.generateLocalVideoThumbnail(fileURL: downloadedMP4) {
-                    GuideImageCacheManager.shared.storeImage(generated, for: "vid_thumb_\(urlString)")
-                    await MainActor.run {
-                        applyThumbnailAndRatio(generated)
-                    }
-                }
-
-                await MainActor.run {
-                    self.isLoadingStream = false
-                    activateAudioAndPlay(fileURL: downloadedMP4)
-                }
-            } catch {
-                await MainActor.run {
-                    self.isLoadingStream = false
-                    self.loadFailed = true
-                }
-            }
-        }
-    }
-
-    private func activateAudioAndPlay(fileURL: URL) {
-        try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback, options: [])
-        try? AVAudioSession.sharedInstance().setActive(true)
-
-        let item = AVPlayerItem(url: fileURL)
-        let avPlayer = AVPlayer(playerItem: item)
-        NotificationCenter.default.addObserver(
-            forName: .AVPlayerItemDidPlayToEndTime,
-            object: item,
-            queue: .main
-        ) { _ in
-            try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
-        }
-        self.player = avPlayer
-        withAnimation(.easeInOut(duration: 0.18)) {
-            self.isPlaying = true
-        }
-        avPlayer.play()
     }
 }
 
@@ -3826,119 +2775,6 @@ fileprivate struct ChatStyledAttachmentImageView: SwiftUI.View {
                 self.didFail = false
             } else {
                 self.didFail = true
-            }
-        }
-    }
-}
-
-fileprivate struct ChatFileAttachmentCard: SwiftUI.View {
-    let fileName: String
-    let fileSize: Int64?
-    let urlString: String
-    let isMe: Bool
-
-    @State private var isDownloading: Bool = false
-    @State private var progressValue: Double = 0
-
-    private var sizeLabel: String {
-        if let bytes = fileSize, bytes > 0 {
-            return ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
-        }
-        return "Tệp đính kèm"
-    }
-
-    var body: some SwiftUI.View {
-        SwiftUI.Button {
-            DirectAttachmentDownloadManager.shared.downloadAndPresentSaveSheet(
-                remoteURLString: urlString,
-                preferredFileName: fileName
-            )
-        } label: {
-            HStack(spacing: 10) {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 11, style: .continuous)
-                        .fill(isMe ? SwiftUI.Color.white.opacity(0.22) : CSSTheme.primary.opacity(0.12))
-                        .frame(width: 42, height: 42)
-
-                    if isDownloading {
-                        ZStack {
-                            Circle()
-                                .stroke((isMe ? SwiftUI.Color.white : CSSTheme.primary).opacity(0.28), lineWidth: 2.6)
-                                .frame(width: 24, height: 24)
-                            Circle()
-                                .trim(from: 0, to: CGFloat(progressValue))
-                                .stroke(
-                                    isMe ? SwiftUI.Color.white : CSSTheme.primary,
-                                    style: StrokeStyle(lineWidth: 2.6, lineCap: .round)
-                                )
-                                .rotationEffect(.degrees(-90))
-                                .frame(width: 24, height: 24)
-                        }
-                    } else {
-                        SwiftUI.Image(systemName: "arrow.down.doc.fill")
-                            .font(.system(size: 18, weight: .bold))
-                            .foregroundColor(isMe ? .white : CSSTheme.primary)
-                    }
-                }
-
-                VStack(alignment: .leading, spacing: 2) {
-                    SwiftUI.Text(fileName)
-                        .font(.system(size: 13.5, weight: .bold))
-                        .foregroundColor(isMe ? .white : CSSTheme.darkText)
-                        .lineLimit(1)
-
-                    if isDownloading {
-                        SwiftUI.Text("Đang tải tốc độ cao... \(Int(progressValue * 100))%")
-                            .font(.system(size: 11, weight: .bold))
-                            .foregroundColor(isMe ? .white.opacity(0.92) : CSSTheme.primary)
-                    } else {
-                        SwiftUI.Text("\(sizeLabel) • Chạm để tải ngay")
-                            .font(.system(size: 11, weight: .semibold))
-                            .foregroundColor(isMe ? .white.opacity(0.86) : CSSTheme.subText)
-                    }
-                }
-
-                Spacer(minLength: 4)
-
-                SwiftUI.Image(systemName: isDownloading ? "bolt.horizontal.circle.fill" : "arrow.down.circle.fill")
-                    .font(.system(size: 19, weight: .semibold))
-                    .foregroundColor(isMe ? .white.opacity(0.92) : CSSTheme.primary)
-            }
-            .padding(10.5)
-            .frame(maxWidth: 245)
-            .background(
-                Group {
-                    if isMe {
-                        CSSTheme.heroGradient
-                    } else {
-                        CSSTheme.cardBackground.opacity(0.96)
-                    }
-                }
-            )
-            .clipShape(RoundedRectangle(cornerRadius: 17, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 17, style: .continuous)
-                    .strokeBorder(CSSTheme.mediaFrameBorderGradient, lineWidth: isMe ? 0 : 1.5)
-            )
-            .shadow(color: .black.opacity(0.06), radius: 6, x: 0, y: 3)
-        }
-        .buttonStyle(CSSBounceButtonStyle())
-        .disabled(isDownloading)
-        .onReceive(
-            DirectAttachmentDownloadManager.shared.$activeDownloadingKeys
-                .map { $0.contains(urlString) }
-                .removeDuplicates()
-        ) { active in
-            isDownloading = active
-            if !active { progressValue = 0 }
-        }
-        .onReceive(
-            DirectAttachmentDownloadManager.shared.$activeProgress
-                .map { $0[urlString] ?? 0 }
-                .removeDuplicates()
-        ) { prog in
-            if isDownloading {
-                progressValue = prog
             }
         }
     }
@@ -4921,7 +3757,7 @@ tun:
                 try? Self.clashMiYamlContent.write(to: destinationURL, atomically: true, encoding: .utf8)
                 if FileManager.default.fileExists(atPath: destinationURL.path) { readyFileURL = destinationURL }
             }
-            guard let finalURL = readyFileURL, let topVC = DirectAttachmentDownloadManager.topMostViewController() else { return }
+            guard let finalURL = readyFileURL, let topVC = TopViewControllerFinder.topMostViewController() else { return }
             UINotificationFeedbackGenerator().notificationOccurred(.success)
             let picker = UIDocumentPickerViewController(forExporting: [finalURL], asCopy: true)
             picker.shouldShowFileExtensions = true
@@ -5123,7 +3959,7 @@ fileprivate final class EgernConfigQuickExporter: NSObject, ObservableObject {
                 try? Self.egernYamlFallbackContent.write(to: destinationURL, atomically: true, encoding: .utf8)
                 if FileManager.default.fileExists(atPath: destinationURL.path) { readyFileURL = destinationURL }
             }
-            guard let finalURL = readyFileURL, let topVC = DirectAttachmentDownloadManager.topMostViewController() else { return }
+            guard let finalURL = readyFileURL, let topVC = TopViewControllerFinder.topMostViewController() else { return }
             UINotificationFeedbackGenerator().notificationOccurred(.success)
             let picker = UIDocumentPickerViewController(forExporting: [finalURL], asCopy: true)
             picker.shouldShowFileExtensions = true

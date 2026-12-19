@@ -11,6 +11,46 @@ import Foundation
 import CoreData
 import SideSign
 
+private struct UncheckedPortalCertListBox: @unchecked Sendable {
+    let certificates: [ALTX509Certificate]
+}
+
+private actor PortalCertificateBatchCache {
+    static let shared = PortalCertificateBatchCache()
+
+    private var certsByTeamID: [String: (box: UncheckedPortalCertListBox, timestamp: CFAbsoluteTime)] = [:]
+    private var ocspBySerial: [String: (status: CertificateStatus, timestamp: CFAbsoluteTime)] = [:]
+    private let ttl: CFAbsoluteTime = 35.0
+
+    func getCachedCertificates(teamID: String) -> UncheckedPortalCertListBox? {
+        guard !teamID.isEmpty, let entry = certsByTeamID[teamID] else { return nil }
+        if (CFAbsoluteTimeGetCurrent() - entry.timestamp) < ttl {
+            return entry.box
+        }
+        certsByTeamID.removeValue(forKey: teamID)
+        return nil
+    }
+
+    func storeCertificates(_ box: UncheckedPortalCertListBox, teamID: String) {
+        guard !teamID.isEmpty else { return }
+        certsByTeamID[teamID] = (box, CFAbsoluteTimeGetCurrent())
+    }
+
+    func getCachedOCSP(serial: String) -> CertificateStatus? {
+        guard !serial.isEmpty, let entry = ocspBySerial[serial] else { return nil }
+        if (CFAbsoluteTimeGetCurrent() - entry.timestamp) < ttl {
+            return entry.status
+        }
+        ocspBySerial.removeValue(forKey: serial)
+        return nil
+    }
+
+    func storeOCSP(_ status: CertificateStatus, serial: String) {
+        guard !serial.isEmpty else { return }
+        ocspBySerial[serial] = (status, CFAbsoluteTimeGetCurrent())
+    }
+}
+
 final class VerifyCertificateOperation: BasePipelineOperation<InstallAppOperationContext, Void>, @unchecked Sendable {
     private let willResign: Bool
     
@@ -40,8 +80,26 @@ final class VerifyCertificateOperation: BasePipelineOperation<InstallAppOperatio
         var finalStatus = initialStatus
         
         do {
-            // 2. Obtain active portal certificates directly from Apple Developer Portal
-            let portalCertificates = try await DeveloperPortalProxy.shared.fetchCertificates(team: team)
+            // 2. Obtain active portal certificates (reusing in-memory batch snapshot across apps in the same refresh run)
+            let teamID = team.identifier
+            let portalCertificates: [ALTX509Certificate]
+            if let cachedBox = await PortalCertificateBatchCache.shared.getCachedCertificates(teamID: teamID) {
+                let targetSerial = self.context.targetSigningCertificate?.serialNumber
+                if self.willResign,
+                   let serial = targetSerial, !serial.isEmpty,
+                   !cachedBox.certificates.contains(where: { $0.serialNumber == serial }) {
+                    let fresh = try await DeveloperPortalProxy.shared.fetchCertificates(team: team)
+                    await PortalCertificateBatchCache.shared.storeCertificates(UncheckedPortalCertListBox(certificates: fresh), teamID: teamID)
+                    portalCertificates = fresh
+                } else {
+                    debugLog("[VerifyCertificateOperation] Reusing batch-cached portal certificates (\(cachedBox.certificates.count)) for team '\(teamID)' (0 network calls).")
+                    portalCertificates = cachedBox.certificates
+                }
+            } else {
+                let fresh = try await DeveloperPortalProxy.shared.fetchCertificates(team: team)
+                await PortalCertificateBatchCache.shared.storeCertificates(UncheckedPortalCertListBox(certificates: fresh), teamID: teamID)
+                portalCertificates = fresh
+            }
             
             self.setProgress(30)
             
@@ -140,20 +198,29 @@ final class VerifyCertificateOperation: BasePipelineOperation<InstallAppOperatio
     }
 
     private func ocspCheck(_ certificate: ALTX509Certificate) async -> CertificateStatus {
+        let serial = certificate.serialNumber
+        if let cachedStatus = await PortalCertificateBatchCache.shared.getCachedOCSP(serial: serial) {
+            debugLog("[VerifyCertificateOperation] ocspCheck: Reusing batch-cached OCSP status for \(serial): \(cachedStatus).")
+            return cachedStatus
+        }
+
+        let resolvedStatus: CertificateStatus
         do {
             try await OCSPValidator.validate(certificate)
-            debugLog("[VerifyCertificateOperation] ocspCheck: Certificate \(certificate.serialNumber) is valid (assuming cross-signed).")
-            return .valid(isCrossSigned: true)
+            debugLog("[VerifyCertificateOperation] ocspCheck: Certificate \(serial) is valid (assuming cross-signed).")
+            resolvedStatus = .valid(isCrossSigned: true)
         } catch OCSPValidationError.expired {
-            debugLog("[VerifyCertificateOperation] ocspCheck: Certificate \(certificate.serialNumber) is EXPIRED.")
-            return .expired
+            debugLog("[VerifyCertificateOperation] ocspCheck: Certificate \(serial) is EXPIRED.")
+            resolvedStatus = .expired
         } catch OCSPValidationError.revoked {
-            debugLog("[VerifyCertificateOperation] ocspCheck: Certificate \(certificate.serialNumber) is REVOKED.")
-            return .revoked
+            debugLog("[VerifyCertificateOperation] ocspCheck: Certificate \(serial) is REVOKED.")
+            resolvedStatus = .revoked
         } catch {
             debugLog("[VerifyCertificateOperation] ocspCheck: OCSP validation error (\(error)). Assuming cross-signed.")
-            return .valid(isCrossSigned: true)
+            resolvedStatus = .valid(isCrossSigned: true)
         }
+        await PortalCertificateBatchCache.shared.storeOCSP(resolvedStatus, serial: serial)
+        return resolvedStatus
     }
     
     private struct InstalledAppCertSnapshot: Sendable {

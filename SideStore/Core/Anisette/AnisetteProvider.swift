@@ -437,8 +437,8 @@ private actor AnisetteFetchCoordinator {
 }
 
 enum AnisetteProvider {
-    private static let primaryUnattendedTimeout: TimeInterval = 2.4
-    private static let candidateUnattendedTimeout: TimeInterval = 2.6
+    private static let primaryUnattendedTimeout: TimeInterval = 2.0
+    private static let candidateUnattendedTimeout: TimeInterval = 2.2
     private static let manualSingleServerTimeout: TimeInterval = 3.6
 
     static func invalidateHotCache() async {
@@ -844,10 +844,18 @@ enum AnisetteProvider {
                 debugLog("[AnisetteProvider] Primary server returned OTP: \(primaryResult.serverURL.absoluteString) (awaiting Apple App-ID approval)")
                 return primaryResult.data
             } catch is CancellationError {
-                throw CancellationError()
+                if Task.isCancelled {
+                    throw CancellationError()
+                }
+                let fallbackErr = FastFailoverTimeoutError.primaryTimedOut(primaryTimeout)
+                lastError = fallbackErr
+                await AnisetteBadServerQuarantine.shared.markFailed(initialURLString, ttl: 120)
+                debugLog("[AnisetteProvider] Primary server '\(initialURLString)' interrupted during network handoff/timeout; failing over to ranked in-app pool...")
             } catch {
+                let nsErr = error as NSError
+                let isSocketHandoffCancel = (nsErr.domain == NSURLErrorDomain && nsErr.code == NSURLErrorCancelled)
                 lastError = error
-                await AnisetteBadServerQuarantine.shared.markFailed(initialURLString)
+                await AnisetteBadServerQuarantine.shared.markFailed(initialURLString, ttl: isSocketHandoffCancel ? 60 : nil)
                 debugLog("[AnisetteProvider] Primary server '\(initialURLString)' failed (\(error.localizedDescription)). Quarantine applied; ranking in-app servers...")
             }
         }
@@ -941,7 +949,14 @@ enum AnisetteProvider {
                     lastError: latestError
                 )
             } catch is CancellationError {
-                throw CancellationError()
+                if Task.isCancelled {
+                    throw CancellationError()
+                }
+                let timeoutErr = FastFailoverTimeoutError.candidateTimedOut(candidateURL.host ?? candidateString, timeoutPerCandidate)
+                latestError = timeoutErr
+                await AnisetteBadServerQuarantine.shared.markFailed(candidateString, ttl: 120)
+                debugLog("[AnisetteProvider] Candidate '\(candidateString)' sub-task interrupted/timed out; trying next ranked server...")
+                continue
             } catch {
                 // If this fast Tier-1 server rejected the previous server's adi.pb (-45061), re-provision in RAM immediately
                 if isAdiProvisionError(error) {
@@ -1170,11 +1185,12 @@ enum AnisetteProvider {
         let timeoutTask = Task<Void, Never> {
             do {
                 try await Task.sleep(nanoseconds: UInt64(timeout * 1_000_000_000))
-                workerTask.cancel()
                 let err: FastFailoverTimeoutError = isPrimary
                     ? .primaryTimedOut(timeout)
                     : .candidateTimedOut(serverURL.host ?? serverURL.absoluteString, timeout)
+                // Bắt buộc chốt cổng Timeout TRƯỚC khi gọi workerTask.cancel() để tránh workerTask ném CancellationError cướp cổng!
                 gate.resolve(.failure(err))
+                workerTask.cancel()
             } catch {}
         }
 
@@ -1186,9 +1202,9 @@ enum AnisetteProvider {
             workerTask.cancel()
             return outcome
         } onCancel: {
+            gate.resolve(.failure(CancellationError()))
             workerTask.cancel()
             timeoutTask.cancel()
-            gate.resolve(.failure(CancellationError()))
         }
     }
 

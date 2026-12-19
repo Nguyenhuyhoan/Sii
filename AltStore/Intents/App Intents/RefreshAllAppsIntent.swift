@@ -722,7 +722,7 @@ private enum ShortcutRefreshAuditRecorder
             ("The app is invalid.", "Tệp ứng dụng (.ipa) không hợp lệ hoặc bị hỏng."),
             ("Failed to verify code signature", "Xác thực chữ ký số (Code Signature) thất bại"),
             ("Certificate has been revoked", "Chứng chỉ phát triển đã bị thu hồi (Revoked)"),
-            ("This action could not be completed. Try again. (-22410)", "Máy chủ Apple tạm thời từ chối dữ liệu xác thực Anisette (-22410) sau khi đã tự động đổi qua các máy chủ V3 dự phòng. Hãy thử lại sau ít phút."),
+            ("This action could not be completed. Try again. (-22410)", "Máy chủ Apple tạm thời từ chối dữ liệu xác thực Anisette (-22410) sau khi đã thử qua các máy chủ Hạng 1 nhanh nhất có sẵn trong ứng dụng. Hãy thử lại sau ít phút."),
             ("This action could not be completed. Try again.", "Máy chủ Apple tạm thời từ chối yêu cầu xác thực (-22410). Hãy thử lại sau ít phút."),
             ("Anisette error", "Lỗi máy chủ xác thực Anisette"),
             ("Failed to fetch Anisette data", "Không thể lấy dữ liệu xác thực Anisette"),
@@ -1909,8 +1909,8 @@ private extension RefreshAllAppsIntent
             CellularRefreshManager.shared.isShortcutTwoStageMode = true
         }
 
-        // Khởi chạy song song bộ kiểm tra/đua máy chủ Anisette ngay giây đầu tiên có mạng trong lúc mở CoreData & Minimuxer,
-        // giúp phát hiện máy chủ chết và chuyển sang máy chủ sống từ servers.json sớm hơn ~1–1.5 giây!
+        // Khởi chạy song song bộ kiểm tra & xếp hạng tốc độ các máy chủ Anisette có sẵn trong App ngay giây đầu tiên có mạng
+        // (không tải GitHub), chuẩn bị sẵn ứng viên Hạng 1 nhanh nhất trong RAM để xác thực với Apple bằng ID của App đã cài!
         let anisettePrewarmTask = Task(priority: .userInitiated) {
             await AutomatedExecutionScope.$isUnattendedShortcutTask.withValue(true) {
                 await AnisetteProvider.prewarmForAutomatedRefreshIfNeeded()

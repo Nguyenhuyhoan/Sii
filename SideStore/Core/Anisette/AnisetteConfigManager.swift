@@ -83,6 +83,14 @@ public final class OvernightRefreshBudgetClock: @unchecked Sendable {
         lock.unlock()
     }
 
+    public func arm(budgetSeconds: TimeInterval = OvernightRefreshBudgetClock.defaultStage1HardCeilingSeconds) {
+        beginWindow(hardCeilingSeconds: budgetSeconds)
+    }
+
+    public func disarm() {
+        endWindow()
+    }
+
     public var isActive: Bool {
         lock.lock()
         defer { lock.unlock() }
@@ -110,9 +118,14 @@ public final class OvernightRefreshBudgetClock: @unchecked Sendable {
     }
 
     public func clampedTimeout(_ preferred: TimeInterval, floor: TimeInterval = 0.75, safetyMargin: TimeInterval = 0.35) -> TimeInterval {
-        guard let remaining = remainingSeconds else { return preferred }
-        let usable = max(floor, remaining - safetyMargin)
-        return min(preferred, usable)
+        let safeFloor = max(0.1, floor)
+        guard let remaining = remainingSeconds else { return max(safeFloor, preferred) }
+        let usable = max(safeFloor, remaining - safetyMargin)
+        return max(safeFloor, min(preferred, usable))
+    }
+
+    public func clampedTimeout(ideal: TimeInterval, minimum: TimeInterval = 0.75, reserveAfter: TimeInterval = 0.35) -> TimeInterval {
+        return clampedTimeout(ideal, floor: minimum, safetyMargin: reserveAfter)
     }
 }
 
@@ -521,9 +534,11 @@ private final class OvernightAnisetteIdentityVault: @unchecked Sendable {
             lock.lock()
             defer { lock.unlock() }
             var current = loadUnlocked()
+            let menuURL = UserDefaults.standard.menuAnisetteURL.trimmingCharacters(in: .whitespacesAndNewlines)
+            let legacyDefaultServer = menuURL.isEmpty ? UserDefaults.standard.string(forKey: "anisetteServer") : menuURL
             var dirty = migrateLegacySlotIfNeededUnlocked(
                 &current,
-                fallbackServerURL: rawServerURL ?? UserDefaults.standard.string(forKey: "anisetteServer"),
+                fallbackServerURL: rawServerURL ?? legacyDefaultServer,
                 keychainIdentifier: keychainIdentifier,
                 keychainAdiBlob: keychainAdiBlob
             )
@@ -750,9 +765,11 @@ private final class OvernightAnisetteIdentityVault: @unchecked Sendable {
         defer { lock.unlock() }
         var current = loadUnlocked()
         if current.hasMigratedLegacySingleSlot != true {
+            let menuURL = UserDefaults.standard.menuAnisetteURL.trimmingCharacters(in: .whitespacesAndNewlines)
+            let legacyDefaultServer = menuURL.isEmpty ? UserDefaults.standard.string(forKey: "anisetteServer") : menuURL
             let dirty = migrateLegacySlotIfNeededUnlocked(
                 &current,
-                fallbackServerURL: UserDefaults.standard.string(forKey: "anisetteServer"),
+                fallbackServerURL: legacyDefaultServer,
                 keychainIdentifier: Keychain.shared.identifier,
                 keychainAdiBlob: Keychain.shared.adiPb
             )

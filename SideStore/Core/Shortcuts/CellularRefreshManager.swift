@@ -83,12 +83,23 @@ public final class CellularRefreshManager: @unchecked Sendable {
         set { lock.withLock { cachedActivelyInjectingInBackground = newValue } }
     }
 
+    private var inMemoryStagedSnapshot: (batches: [PendingProfileBatch], timestamp: TimeInterval)?
+
     private var stagedBatchesFileURL: URL {
-        if let cacheDir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first {
-            try? FileManager.default.createDirectory(at: cacheDir, withIntermediateDirectories: true)
+        let fm = FileManager.default
+        if let cacheDir = fm.urls(for: .cachesDirectory, in: .userDomainMask).first {
+            if !fm.fileExists(atPath: cacheDir.path) {
+                try? fm.createDirectory(
+                    at: cacheDir,
+                    withIntermediateDirectories: true,
+                    attributes: [.protectionKey: FileProtectionType.none]
+                )
+            } else {
+                try? fm.setAttributes([.protectionKey: FileProtectionType.none], ofItemAtPath: cacheDir.path)
+            }
             return cacheDir.appendingPathComponent("cellular_staged_batches.json")
         }
-        return FileManager.default.temporaryDirectory.appendingPathComponent("cellular_staged_batches.json")
+        return fm.temporaryDirectory.appendingPathComponent("cellular_staged_batches.json")
     }
 
     public var hasRecentStagedBatches: Bool {
@@ -98,14 +109,27 @@ public final class CellularRefreshManager: @unchecked Sendable {
     internal var stagedBatches: [PendingProfileBatch] {
         get {
             lock.withLock {
-                guard let data = try? Data(contentsOf: stagedBatchesFileURL),
+                let now = Date().timeIntervalSince1970
+                let maxAge: TimeInterval = 300
+
+                // Ưu tiên đọc từ RAM trước để giữ trọn vẹn certStatus giữa Giai đoạn 1 và Giai đoạn 2
+                if let mem = inMemoryStagedSnapshot {
+                    if (now - mem.timestamp) <= maxAge {
+                        return mem.batches
+                    } else {
+                        inMemoryStagedSnapshot = nil
+                    }
+                }
+
+                let fileURL = stagedBatchesFileURL
+                try? FileManager.default.setAttributes([.protectionKey: FileProtectionType.none], ofItemAtPath: fileURL.path)
+                guard let data = try? Data(contentsOf: fileURL),
                       let persisted = try? JSONDecoder().decode([PersistedProfileBatch].self, from: data),
                       let first = persisted.first else {
                     return []
                 }
-                // Chỉ giữ hiệu lực trong 180 giây (3 phút)
-                guard (Date().timeIntervalSince1970 - first.timestamp) <= 180 else {
-                    try? FileManager.default.removeItem(at: stagedBatchesFileURL)
+                guard (now - first.timestamp) <= maxAge else {
+                    try? FileManager.default.removeItem(at: fileURL)
                     return []
                 }
                 return persisted.map {
@@ -115,18 +139,30 @@ public final class CellularRefreshManager: @unchecked Sendable {
         }
         set {
             lock.withLock {
+                let fileURL = stagedBatchesFileURL
+                let fm = FileManager.default
                 if newValue.isEmpty {
-                    try? FileManager.default.removeItem(at: stagedBatchesFileURL)
+                    inMemoryStagedSnapshot = nil
+                    try? fm.removeItem(at: fileURL)
                 } else {
                     let now = Date().timeIntervalSince1970
-                    let persisted = newValue.map {
+                    // Xóa tham chiếu NSManagedObject (app: nil) để an toàn khác Context ở Giai đoạn 2 nhưng giữ nguyên certStatus
+                    let cleanBatches = newValue.map {
+                        PendingProfileBatch(bundleID: $0.bundleID, profiles: $0.profiles, app: nil, certStatus: $0.certStatus)
+                    }
+                    inMemoryStagedSnapshot = (batches: cleanBatches, timestamp: now)
+
+                    let persisted = cleanBatches.map {
                         PersistedProfileBatch(bundleID: $0.bundleID, profiles: $0.profiles, timestamp: now)
                     }
                     if let data = try? JSONEncoder().encode(persisted) {
-                        try? data.write(
-                            to: stagedBatchesFileURL,
-                            options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication]
-                        )
+                        do {
+                            try data.write(to: fileURL, options: [.atomic, .noFileProtection])
+                        } catch {
+                            try? fm.removeItem(at: fileURL)
+                            try? data.write(to: fileURL, options: [.noFileProtection])
+                        }
+                        try? fm.setAttributes([.protectionKey: FileProtectionType.none], ofItemAtPath: fileURL.path)
                     }
                 }
             }
@@ -322,15 +358,19 @@ public final class CellularRefreshManager: @unchecked Sendable {
             try? await AppBootManager.shared.startMinimuxer(pairingFile: pf)
         }
 
+        let isAutomated = AutomatedExecutionScope.hasActiveAutomatedSession
+        let settleDelay: TimeInterval = isAutomated ? 0.15 : 0.25
+        let pollInterval: TimeInterval = isAutomated ? 0.25 : 0.4
+
         while !Task.isCancelled && Date() < deadline {
             await minimuxer.network.refreshEndpoint()
             if (try? await fetchUDID(forceLive: true)) != nil {
-                // Thêm đệm 0.25s sau khi lockdown thông suốt để các dịch vụ con (RwAfc/misagent) ổn định hẳn
-                await sleep(0.25)
+                // Thêm đệm ngắn sau khi lockdown thông suốt để các dịch vụ con (RwAfc/misagent) ổn định hẳn
+                await sleep(settleDelay)
                 debugLog("[CellularRefreshManager] Minimuxer live lockdown connection is ready.")
                 return true
             }
-            await sleep(0.4)
+            await sleep(pollInterval)
         }
         debugLog("[CellularRefreshManager] Timed out waiting for minimuxer to become ready.")
         return false
@@ -342,8 +382,9 @@ public final class CellularRefreshManager: @unchecked Sendable {
         debugLog("[CellularRefreshManager] Resetting Minimuxer session for LocalDevVPN...")
         resetRemotePairingPortResolveThrottle()
         try? await minimuxerStop()
-        // Đợi 0.35s để OS thu hồi hoàn toàn các file descriptor / socket cũ tránh lỗi MinimuxerError 35 (EAGAIN)
-        await sleep(0.35)
+        // Đợi ngắn để OS thu hồi hoàn toàn các file descriptor / socket cũ tránh lỗi MinimuxerError 35 (EAGAIN)
+        let stopCooldown: TimeInterval = AutomatedExecutionScope.hasActiveAutomatedSession ? 0.22 : 0.35
+        await sleep(stopCooldown)
         guard !Task.isCancelled else { return false }
         // Giao trực tiếp cho waitForMinimuxerReady gọi startMinimuxer đúng 1 lần duy nhất (tránh gọi startMinimuxer chồng chéo 2 lần)
         return await waitForMinimuxerReady(timeout: timeout)

@@ -497,8 +497,9 @@ private enum NetworkRouteStabilizer
             {
                 status.hasWifiInterface = true
             }
-            else if name.hasPrefix("pdp_ip") && isUsableIP
+            else if name == "pdp_ip0" && isUsableIP
             {
+                // Chỉ xét pdp_ip0 (kênh dữ liệu 4G/5G chính), bỏ qua pdp_ip1+ (VoLTE/IMS luôn giữ IP kể cả khi đã tắt 4G)
                 status.hasCellularInterface = true
             }
         }
@@ -529,7 +530,7 @@ private enum NetworkRouteStabilizer
         let tunnels = inspectTunnelInterfaces()
         let pathSatisfied = (path?.status == .satisfied)
         let usesWifi = (path?.usesInterfaceType(.wifi) == true) || (pathSatisfied && tunnels.hasWifiInterface)
-        let usesCellular = (path?.usesInterfaceType(.cellular) == true) || (pathSatisfied && tunnels.hasCellularInterface)
+        let usesCellular = (path?.usesInterfaceType(.cellular) == true) || (pathSatisfied && !usesWifi && tunnels.hasCellularInterface)
         let usesWired = (path?.usesInterfaceType(.wiredEthernet) == true)
         let isSatisfied = pathSatisfied && (usesWifi || usesCellular || usesWired)
         return RouteSnapshot(
@@ -565,7 +566,7 @@ private enum NetworkRouteStabilizer
                 let tunnels = inspectTunnelInterfaces()
                 let pathSatisfied = (path.status == .satisfied)
                 let usesWifi = path.usesInterfaceType(.wifi) || (pathSatisfied && tunnels.hasWifiInterface)
-                let usesCellular = path.usesInterfaceType(.cellular) || (pathSatisfied && tunnels.hasCellularInterface)
+                let usesCellular = path.usesInterfaceType(.cellular) || (pathSatisfied && !usesWifi && tunnels.hasCellularInterface)
                 let usesWired = path.usesInterfaceType(.wiredEthernet)
 
                 if pathSatisfied && (usesWifi || usesCellular || usesWired)
@@ -592,7 +593,7 @@ private enum NetworkRouteStabilizer
         let finalTunnels = inspectTunnelInterfaces()
         let finalPathSatisfied = (finalPath?.status == .satisfied)
         let finalWifi = (finalPath?.usesInterfaceType(.wifi) == true) || (finalPathSatisfied && finalTunnels.hasWifiInterface)
-        let finalCellular = (finalPath?.usesInterfaceType(.cellular) == true) || (finalPathSatisfied && finalTunnels.hasCellularInterface)
+        let finalCellular = (finalPath?.usesInterfaceType(.cellular) == true) || (finalPathSatisfied && !finalWifi && finalTunnels.hasCellularInterface)
         return RouteSnapshot(
             isSatisfied: finalPathSatisfied && (finalWifi || finalCellular),
             usesWifi: finalWifi,
@@ -1112,14 +1113,47 @@ private enum ShortcutRefreshAuditRecorder
             matchedApp = InstalledApp.first(satisfying: predicate, in: context)
         }
 
-        let resolvedAppName = info.failingAppName
+        // Nếu lỗi xảy ra trước khi vào từng App cụ thể (Mất mạng, LocalDevVPN, Timeout...),
+        // gắn hiển thị về SideStore để ErrorLogViewController hiện đúng tên & icon SideStore thay vì chuỗi UUID ngẫu nhiên
+        let sideStorePredicate = NSPredicate(
+            format: "%K == %@ OR %K == %@",
+            #keyPath(InstalledApp.bundleIdentifier), StoreApp.altstoreAppID,
+            #keyPath(InstalledApp.resignedBundleIdentifier), StoreApp.altstoreAppID
+        )
+        let displayApp = matchedApp ?? InstalledApp.first(satisfying: sideStorePredicate, in: context)
+
+        let specificAppName = info.failingAppName
             ?? (matchedApp?.value(forKey: "name") as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
 
+        let displayAppName: String = {
+            if let specificAppName, !specificAppName.isEmpty {
+                return specificAppName
+            }
+            if let fallbackName = (displayApp?.value(forKey: "name") as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !fallbackName.isEmpty
+            {
+                return fallbackName
+            }
+            return "SideStore"
+        }()
+
+        let displayBundleID: String = {
+            if let bundleID = info.failingBundleID, !bundleID.isEmpty {
+                return bundleID
+            }
+            if let fallbackBundleID = (displayApp?.value(forKey: "bundleIdentifier") as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !fallbackBundleID.isEmpty
+            {
+                return fallbackBundleID
+            }
+            return StoreApp.altstoreAppID
+        }()
+
         let effectiveFailureTitle: String
-        if let resolvedAppName, !resolvedAppName.isEmpty {
-            effectiveFailureTitle = "Failed to Refresh \(resolvedAppName)"
+        if let specificAppName, !specificAppName.isEmpty {
+            effectiveFailureTitle = "Không thể làm mới \(specificAppName)"
         } else {
-            effectiveFailureTitle = info.failureKeyTitle
+            effectiveFailureTitle = "Không thể làm mới ứng dụng"
         }
 
         var cleanUserInfo: [String: String] = [
@@ -1132,6 +1166,18 @@ private enum ShortcutRefreshAuditRecorder
         }
 
         let attrs = loggedError.entity.attributesByName
+        if attrs["identifier"] != nil {
+            loggedError.setValue(UUID().uuidString, forKey: "identifier")
+        }
+        if attrs["appName"] != nil {
+            loggedError.setValue(displayAppName, forKey: "appName")
+        }
+        if attrs["appBundleID"] != nil {
+            loggedError.setValue(displayBundleID, forKey: "appBundleID")
+        }
+        if attrs["bundleIdentifier"] != nil {
+            loggedError.setValue(displayBundleID, forKey: "bundleIdentifier")
+        }
         if attrs["domain"] != nil {
             loggedError.setValue(info.domain, forKey: "domain")
         }
@@ -1146,10 +1192,12 @@ private enum ShortcutRefreshAuditRecorder
             loggedError.setValue(date, forKey: "date")
         }
 
+        let skipKeys: Set<String> = ["identifier", "appName", "appBundleID", "bundleIdentifier", "domain", "code", "date"]
+
         // Tự động tương thích với cả Transformable NSDictionary lẫn Binary Data (NSKeyedArchiver / PropertyList)
         for (attrName, attrDesc) in attrs
         {
-            if attrName == "domain" || attrName == "code" || attrName == "date" {
+            if skipKeys.contains(attrName) {
                 continue
             }
 
@@ -1186,9 +1234,9 @@ private enum ShortcutRefreshAuditRecorder
         }
 
         let relationships = loggedError.entity.relationshipsByName
-        if let matchedApp, relationships["installedApp"] != nil
+        if let displayApp, relationships["installedApp"] != nil
         {
-            loggedError.setValue(matchedApp, forKey: "installedApp")
+            loggedError.setValue(displayApp, forKey: "installedApp")
         }
 
         Self.populateMissingRequiredAttributes(on: loggedError, fallbackDate: date)
@@ -1208,7 +1256,7 @@ private enum ShortcutRefreshAuditRecorder
             switch attr.attributeType
             {
             case .stringAttributeType:
-                object.setValue(UUID().uuidString, forKey: key)
+                object.setValue(key == "identifier" ? UUID().uuidString : "SideStore", forKey: key)
             case .integer16AttributeType, .integer32AttributeType, .integer64AttributeType:
                 object.setValue(0, forKey: key)
             case .booleanAttributeType:
@@ -1886,10 +1934,9 @@ private extension RefreshAllAppsIntent
             }
         }
 
-        // Chỉ coi là chế độ Wi-Fi 1 giai đoạn khi thực sự có Wi-Fi, Minimuxer xác nhận Wi-Fi VÀ không phải đang chạy trên giao diện 4G (pdp_ip*)
+        // Đang dùng Wi-Fi 1 giai đoạn thực sự khi tuyến mặc định đi qua Wi-Fi và Minimuxer xác nhận Wi-Fi sẵn sàng (không bị đánh lừa khi nút 4G/VoLTE vẫn bật ở chế độ chờ)
         let isWifiTrulyActive = routeSnapshot.usesWifi
             && !routeSnapshot.usesCellular
-            && !routeSnapshot.tunnels.hasCellularInterface
             && minimuxer.network.isWifiSatisfied
         let isFourGMode = !isWifiTrulyActive
 

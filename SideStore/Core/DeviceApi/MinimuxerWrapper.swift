@@ -69,18 +69,24 @@ private func resolveDiscoveredRemotePairingPort() async -> UInt16? {
         return UInt16(overridePort)
     }
     
-    // Cho phép dò cổng trên lo0 khi đang quản lý app HOẶC đang tiêm Profile ngầm ở Giai đoạn 2 của Phím tắt
+    let isAutomated = AutomatedExecutionScope.hasActiveAutomatedSession
+    // Cho phép dò cổng trên lo0 khi đang quản lý app HOẶC đang chạy Phím tắt tự động ngầm
     let isBackground = await MainActor.run { UIApplication.shared.applicationState == .background }
     if isBackground
+        && !isAutomated
         && !AppManager.shared.isActivelyManagingAnyApp
         && !CellularRefreshManager.shared.isActivelyInjectingInBackground
     {
         return nil
     }
 
+    let discoveryTimeout: TimeInterval = isAutomated
+        ? min(AppConstants.Bonjour.defaultDiscoveryTimeout, OvernightRefreshBudgetClock.shared.clampedTimeout(ideal: 1.8, minimum: 0.9, reserveAfter: 2.0))
+        : AppConstants.Bonjour.defaultDiscoveryTimeout
+
     if let resolved = await BonjourDiscoveryManager.resolveFirstService(
         ofType: AppConstants.Minimuxer.remotePairingDaemonServiceType,
-        timeout: AppConstants.Bonjour.defaultDiscoveryTimeout,
+        timeout: discoveryTimeout,
         isPreferredCandidate: { res in
             res.interfaces.contains { $0.name == "lo0" || $0.name.hasPrefix("lo") }
         }
@@ -145,6 +151,9 @@ private func resolveDiscoveredRemotePairingPortThrottled() async -> UInt16? {
 }
 
 private func isRetriableRemotePairingError(_ error: Error) -> Bool {
+    if error is CancellationError {
+        return false
+    }
     if let minErr = error as? MinimuxerError {
         switch minErr {
         case .noDevice, .notReachable:
@@ -168,7 +177,11 @@ private func withRemotePairingRetry<T>(_ operation: () async throws -> T) async 
     do {
         return try await operation()
     } catch {
-        guard !CellularRefreshManager.shared.isShortcutTwoStageMode,
+        let hasBudgetForPortRetry = !AutomatedExecutionScope.hasActiveAutomatedSession
+            || OvernightRefreshBudgetClock.shared.hasAtLeast(3.0)
+        guard !Task.isCancelled,
+              hasBudgetForPortRetry,
+              !CellularRefreshManager.shared.isShortcutTwoStageMode,
               UserDefaults.standard.isAutoRetryRemotePairingPortEnabled,
               minimuxer.gateway.pairingFileType == .rppairing,
               isRetriableRemotePairingError(error) else 
@@ -264,6 +277,7 @@ public func checkMinimuxerLiveReady() async throws {
             reason: "WireGuard VPN không tương thích với chế độ làm mới 4G vì iOS tự tạm dừng hầm WireGuard khi tắt dữ liệu di động."
         )
     }
+    resetRemotePairingPortResolveThrottle()
     try await withRemotePairingRetry {
         if case .failure(let error) = await minimuxer.core.isReady(withNetworkCheck: false) {
             throw error.asOperationError
@@ -456,11 +470,26 @@ func fetchUDID(forceLive: Bool = false) async throws -> String {
     }
 
     // Khi lấy UDID phục vụ Xác thực Apple / Xin Provisioning Profile / Ký IPA (forceLive == false):
-    // Nếu đang ở Giai đoạn 1 của Phím tắt 4G hoặc đang tắt Wi-Fi (bật 4G) thì bỏ qua gọi trực tiếp Minimuxer để không bị treo chờ TCP timeout
-    let shouldSkipLiveMinimuxer = CellularRefreshManager.shared.isShortcutTwoStageMode || !minimuxer.network.isWifiSatisfied
+    // Nếu đang chạy tự động qua Phím tắt 6h sáng, ở Giai đoạn 1 4G hoặc không có Wi-Fi -> ưu tiên đọc tức thì (0ms) từ Pairing/Keychain để không bị treo TCP probe!
+    let preferInstantCachedUDID = AutomatedExecutionScope.hasActiveAutomatedSession
+        || CellularRefreshManager.shared.isShortcutTwoStageMode
+        || !minimuxer.network.isWifiSatisfied
 
-    // ƯU TIÊN 1 (Chính xác nhất khi đang có Wi-Fi): Thử lấy trực tiếp từ Minimuxer
-    if !shouldSkipLiveMinimuxer, let liveUDID = try? await minimuxer.core.fetchUDID() {
+    if preferInstantCachedUDID {
+        if let pairingUDID = extractUDIDFromActivePairingFile() {
+            Keychain.shared.deviceUDID = pairingUDID
+            debugLog("[SideStore] fetchUDID() resolved instantly from Pairing File: \(pairingUDID)")
+            return pairingUDID
+        }
+        if let cachedUDID = Keychain.shared.deviceUDID?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !cachedUDID.isEmpty {
+            debugLog("[SideStore] fetchUDID() resolved instantly from Keychain Cache: \(cachedUDID)")
+            return cachedUDID
+        }
+    }
+
+    // ƯU TIÊN 1 (Khi chạy thủ công trên màn hình và đang có Wi-Fi): Thử lấy trực tiếp từ Minimuxer
+    if !preferInstantCachedUDID, let liveUDID = try? await minimuxer.core.fetchUDID() {
         let clean = liveUDID.trimmingCharacters(in: .whitespacesAndNewlines)
         if !clean.isEmpty {
             Keychain.shared.deviceUDID = clean
@@ -469,14 +498,14 @@ func fetchUDID(forceLive: Bool = false) async throws -> String {
         }
     }
 
-    // ƯU TIÊN 2 (Chính xác nhì): Bóc trực tiếp UDID từ File Pairing gốc của máy (luôn hoạt động kể cả khi đang bật 4G)
+    // ƯU TIÊN 2: Bóc trực tiếp UDID từ File Pairing gốc của máy
     if let pairingUDID = extractUDIDFromActivePairingFile() {
         Keychain.shared.deviceUDID = pairingUDID
         debugLog("[SideStore] fetchUDID() resolved from Priority 2 (Pairing File): \(pairingUDID)")
         return pairingUDID
     }
 
-    // ƯU TIÊN 3 (Chính xác ba): Lấy từ Keychain.shared.deviceUDID đã lưu
+    // ƯU TIÊN 3: Lấy từ Keychain.shared.deviceUDID đã lưu
     if let cachedUDID = Keychain.shared.deviceUDID?.trimmingCharacters(in: .whitespacesAndNewlines),
        !cachedUDID.isEmpty {
         debugLog("[SideStore] fetchUDID() resolved from Priority 3 (Keychain Cache): \(cachedUDID)")

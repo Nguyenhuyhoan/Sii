@@ -38,7 +38,9 @@ public final class AppBootManager {
         ) { _ in
             guard UIApplication.shared.applicationState == .active else { return }
             Task.detached(priority: .utility) {
+                AnisetteBackgroundFileProtection.relaxSideStoreIdentityDirectories()
                 await AnisetteServersManager.shared.ensureEmergencyBackupOnForegroundOpen()
+                await AnisetteProvider.prebakeIdentitiesForAllAliveServersInForeground()
             }
         }
     }
@@ -107,12 +109,14 @@ public final class AppBootManager {
     }
     
     public nonisolated func performBootSequence() async {
+        AnisetteBackgroundFileProtection.relaxSideStoreIdentityDirectories()
         let isForegroundActive = await MainActor.run {
             UIApplication.shared.applicationState == .active
         }
         if isForegroundActive {
             Task.detached(priority: .utility) {
                 await AnisetteServersManager.shared.ensureEmergencyBackupOnForegroundOpen()
+                await AnisetteProvider.prebakeIdentitiesForAllAliveServersInForeground()
             }
         }
 

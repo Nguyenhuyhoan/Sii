@@ -86,9 +86,10 @@ final class PipelineExecutor: @unchecked Sendable {
                             progress: nil
                         )
                     } else if !Self.isCancellationError(error) && Self.isTransientWakeNetworkError(error, for: step) {
-                        debugLog("[PipelineExecutor] Detected transient cold-wake network/VPN hiccup at step .\(step); waiting 1.2s and retrying once...")
-                        try? await Task.sleep(nanoseconds: 1_200_000_000)
+                        debugLog("[PipelineExecutor] Detected transient network/Wi-Fi->4G handoff hiccup at step .\(step); waiting 0.9s and retrying once...")
+                        try? await Task.sleep(nanoseconds: 900_000_000)
                         AnisetteDataManager.shared.clearCache()
+                        await AnisetteProvider.invalidateHotCache()
                         context.prepareForStepRetry(step)
                         stepOutput = try await executeStep(
                             step,
@@ -445,15 +446,19 @@ extension PipelineExecutor {
     private static var lastAlertDismissTimestamp: CFAbsoluteTime = 0
     private static var lastDatabaseLogTimestamp: CFAbsoluteTime = 0
 
-    /// Kiểm tra xem bản thân `error` có phải là lỗi huỷ hay không (Không dùng `Task.isCancelled` để tránh xoá nhầm lỗi thật)
+    /// Kiểm tra xem bản thân `error` có phải là lỗi huỷ thật hay không.
+    /// Lưu ý: `NSURLErrorCancelled (-999)` khi `Task.isCancelled == false` KHÔNG phải lệnh huỷ của người dùng,
+    /// mà là iOS ngắt socket cũ khi Phím tắt vừa chuyển sóng Wi-Fi -> 4G (cần cho phép retry trên 4G).
     static func isCancellationError(_ error: Error) -> Bool {
         if error is CancellationError {
             return true
         }
         let nsErr = error as NSError
+        if nsErr.domain == NSURLErrorDomain && nsErr.code == NSURLErrorCancelled {
+            return Task.isCancelled
+        }
         let cancelledNSError = (OperationError.cancelled as Error) as NSError
         if (nsErr.domain == NSCocoaErrorDomain && nsErr.code == NSUserCancelledError) ||
-           (nsErr.domain == NSURLErrorDomain && nsErr.code == NSURLErrorCancelled) ||
            (nsErr.domain == cancelledNSError.domain && nsErr.code == cancelledNSError.code) {
             return true
         }
@@ -480,10 +485,10 @@ extension PipelineExecutor {
             || (combined.contains("phiên") && combined.contains("hết hạn"))
     }
 
-    /// Kiểm tra lỗi rớt gói mạng/DNS/TLS thoáng qua lúc 6h sáng khi sóng 4G + VPN máy chủ vừa thức dậy sau đêm ngủ sâu
+    /// Kiểm tra lỗi rớt gói mạng/DNS/TLS hoặc ngắt socket chuyển sóng Wi-Fi -> 4G thoáng qua
     static func isTransientWakeNetworkError(_ error: Error, for step: PipelineStep) -> Bool {
-        // Nếu Apple từ chối gói Anisette (-22410), tuyệt đối KHÔNG ngủ chờ 1.2s thử lại máy chủ cũ ở đây,
-        // mà trả thẳng về cho PipelineRunner gom đạn V3 song song và đổi máy chủ ngay lập tức!
+        // Nếu Apple từ chối gói Anisette (-22410), tuyệt đối KHÔNG ngủ chờ ở đây,
+        // mà trả thẳng về cho PipelineRunner đổi máy chủ Anisette ngay lập tức!
         if AnisetteProvider.isAppleAnisetteRejectionError(error) {
             return false
         }
@@ -500,6 +505,9 @@ extension PipelineExecutor {
 
         let tech = Self.extractTechnicalDetails(error)
         if tech.domain == NSURLErrorDomain {
+            if tech.code == NSURLErrorCancelled && !Task.isCancelled {
+                return true
+            }
             let transientCodes: Set<Int> = [
                 NSURLErrorTimedOut,
                 NSURLErrorCannotFindHost,
@@ -507,7 +515,8 @@ extension PipelineExecutor {
                 NSURLErrorNetworkConnectionLost,
                 NSURLErrorDNSLookupFailed,
                 NSURLErrorNotConnectedToInternet,
-                NSURLErrorSecureConnectionFailed
+                NSURLErrorSecureConnectionFailed,
+                NSURLErrorDataNotAllowed
             ]
             if transientCodes.contains(tech.code) {
                 return true
@@ -521,6 +530,7 @@ extension PipelineExecutor {
             || lower.contains("appears to be offline")
             || lower.contains("could not connect to the server")
             || lower.contains("hostname could not be found")
+            || (!Task.isCancelled && lower.contains("cancelled"))
     }
 
     /// Kiểm tra xem `RefreshGroup` này đã từng hiển thị bảng thông báo lỗi hay chưa

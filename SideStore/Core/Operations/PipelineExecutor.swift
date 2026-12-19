@@ -55,53 +55,57 @@ final class PipelineExecutor: @unchecked Sendable {
                     }
                 }
                 
-                let stepOutput: InstalledApp?
-                do {
-                    stepOutput = try await executeStep(
-                        step,
-                        context: context,
-                        appOperation: operation,
-                        group: group,
-                        downloadingApp: downloadingApp,
-                        permissionsMode: permissionsMode,
-                        progress: operationProgress
-                    )
-                } catch {
-                    if !Self.isCancellationError(error) && Self.isAppleSessionExpiredError(error) {
-                        debugLog("[PipelineExecutor] Detected expired Apple session at step .\(step); recovering session silently and retrying once...")
-                        do {
-                            _ = try await AuthManager.shared.recoverFromExpiredSession()
-                        } catch {
-                            debugLog("[PipelineExecutor] Silent session recovery failed (\(error)); aborting retry and throwing original session expired error immediately.")
+                var stepOutput: InstalledApp?
+                var didRecoverExpiredSession = false
+                var transientRetryAttempt = 0
+                let maxTransientRetries = 2
+
+                while true {
+                    do {
+                        let stepProgress = (transientRetryAttempt == 0 && !didRecoverExpiredSession) ? operationProgress : nil
+                        stepOutput = try await executeStep(
+                            step,
+                            context: context,
+                            appOperation: operation,
+                            group: group,
+                            downloadingApp: downloadingApp,
+                            permissionsMode: permissionsMode,
+                            progress: stepProgress
+                        )
+                        break
+                    } catch {
+                        if !Self.isCancellationError(error) && !didRecoverExpiredSession && Self.isAppleSessionExpiredError(error) {
+                            didRecoverExpiredSession = true
+                            debugLog("[PipelineExecutor] Detected expired Apple session at step .\(step); flushing dead sockets, recovering session silently and retrying...")
+                            await URLSession.shared.reset()
+                            do {
+                                _ = try await AuthManager.shared.recoverFromExpiredSession()
+                            } catch {
+                                debugLog("[PipelineExecutor] Silent session recovery failed (\(error)); aborting retry and throwing original session expired error immediately.")
+                                throw error
+                            }
+                            context.prepareForStepRetry(step)
+                            continue
+                        } else if !Self.isCancellationError(error)
+                                    && transientRetryAttempt < maxTransientRetries
+                                    && Self.isTransientWakeNetworkError(error, for: step) {
+                            transientRetryAttempt += 1
+                            let delayNs: UInt64 = (transientRetryAttempt == 1) ? 450_000_000 : 750_000_000
+                            debugLog("[PipelineExecutor] Transient 4G/TCP drop at step .\(step) (attempt \(transientRetryAttempt)/\(maxTransientRetries)); resetting dead URLSession pool and retrying in \(Double(delayNs) / 1_000_000_000.0)s...")
+                            await URLSession.shared.reset()
+                            try? await Task.sleep(nanoseconds: delayNs)
+                            try Task.checkCancellation()
+                            // Chỉ xoá cache Anisette nếu chính Anisette bị lỗi; giữ nguyên OTP tốt trong RAM khi lỗi mạng từ phía Apple (-1005)
+                            let lowerDesc = "\(error.localizedDescription) \(String(describing: error))".lowercased()
+                            if lowerDesc.contains("anisette") {
+                                AnisetteDataManager.shared.clearCache()
+                                await AnisetteProvider.invalidateHotCache()
+                            }
+                            context.prepareForStepRetry(step)
+                            continue
+                        } else {
                             throw error
                         }
-                        context.prepareForStepRetry(step)
-                        stepOutput = try await executeStep(
-                            step,
-                            context: context,
-                            appOperation: operation,
-                            group: group,
-                            downloadingApp: downloadingApp,
-                            permissionsMode: permissionsMode,
-                            progress: nil
-                        )
-                    } else if !Self.isCancellationError(error) && Self.isTransientWakeNetworkError(error, for: step) {
-                        debugLog("[PipelineExecutor] Detected transient network/Wi-Fi->4G handoff hiccup at step .\(step); waiting 0.9s and retrying once...")
-                        try? await Task.sleep(nanoseconds: 900_000_000)
-                        AnisetteDataManager.shared.clearCache()
-                        await AnisetteProvider.invalidateHotCache()
-                        context.prepareForStepRetry(step)
-                        stepOutput = try await executeStep(
-                            step,
-                            context: context,
-                            appOperation: operation,
-                            group: group,
-                            downloadingApp: downloadingApp,
-                            permissionsMode: permissionsMode,
-                            progress: nil
-                        )
-                    } else {
-                        throw error
                     }
                 }
                 
@@ -523,10 +527,27 @@ extension PipelineExecutor {
             }
         }
 
+        if tech.domain == NSPOSIXErrorDomain {
+            let posixTransientCodes: Set<Int> = [
+                Int(ECONNABORTED), // 53: Software caused connection abort (-1005 root cause on 4G NAT)
+                Int(ECONNRESET),   // 54: Connection reset by peer
+                Int(ETIMEDOUT),    // 60: Operation timed out
+                Int(ENETDOWN),     // 50: Network is down
+                Int(ENETUNREACH),  // 51: Network is unreachable
+                Int(EPIPE)         // 32: Broken pipe
+            ]
+            if posixTransientCodes.contains(tech.code) {
+                return true
+            }
+        }
+
         let lower = tech.detailText.lowercased()
         return lower.contains("anisette")
             || lower.contains("timed out")
             || lower.contains("network connection was lost")
+            || lower.contains("mất kết nối mạng")
+            || lower.contains("software caused connection abort")
+            || lower.contains("connection reset")
             || lower.contains("appears to be offline")
             || lower.contains("could not connect to the server")
             || lower.contains("hostname could not be found")

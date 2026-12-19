@@ -359,6 +359,20 @@ private enum Stage1DiskPersistence
     }
 
     private static var fileURL: URL {
+        let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? FileManager.default.temporaryDirectory
+        let dir = appSupport.appendingPathComponent("SideStore", isDirectory: true)
+        if !FileManager.default.fileExists(atPath: dir.path) {
+            try? FileManager.default.createDirectory(
+                at: dir,
+                withIntermediateDirectories: true,
+                attributes: [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication]
+            )
+        }
+        return dir.appendingPathComponent("SideStore.ShortcutStage1Batches.plist")
+    }
+
+    private static var legacyCachesFileURL: URL {
         let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
             ?? FileManager.default.temporaryDirectory
         return caches.appendingPathComponent("SideStore.ShortcutStage1Batches.plist")
@@ -380,7 +394,8 @@ private enum Stage1DiskPersistence
 
     static func loadValidItems(maxAgeSeconds: TimeInterval = 180.0, now: TimeInterval = Date().timeIntervalSince1970) -> [PersistedBatchItem]?
     {
-        guard let data = try? Data(contentsOf: Self.fileURL),
+        let data = (try? Data(contentsOf: Self.fileURL)) ?? (try? Data(contentsOf: Self.legacyCachesFileURL))
+        guard let data,
               let payload = try? PropertyListDecoder().decode(Payload.self, from: data)
         else {
             return nil
@@ -398,7 +413,10 @@ private enum Stage1DiskPersistence
     static func clear()
     {
         try? FileManager.default.removeItem(at: Self.fileURL)
+        try? FileManager.default.removeItem(at: Self.legacyCachesFileURL)
     }
+
+Mục 2: Bổ sung bản dịch tiếng Việt cho mã lỗi -45061 trong ShortcutRefreshAuditRecorder.translateToVietnamese
 }
 
 // MARK: - Bộ ổn định định tuyến mạng cho cả Giai đoạn 1 (Wi-Fi -> 4G + VPN) và Giai đoạn 2 (Tắt 4G -> LocalDevVPN)
@@ -766,7 +784,10 @@ private enum ShortcutRefreshAuditRecorder
             ("Failed to verify code signature", "Xác thực chữ ký số (Code Signature) thất bại"),
             ("Certificate has been revoked", "Chứng chỉ phát triển đã bị thu hồi (Revoked)"),
             ("This action could not be completed. Try again. (-22410)", "Máy chủ Apple tạm thời từ chối dữ liệu xác thực Anisette (-22410) sau khi đã thử qua các máy chủ Hạng 1 nhanh nhất có sẵn trong ứng dụng. Hãy thử lại sau ít phút."),
+            ("This action could not be completed. Try again. (-45061)", "Định danh xác thực Anisette bị lệch phiên (-45061). Hệ thống đã tự làm sạch định danh để cấp mới."),
             ("This action could not be completed. Try again.", "Máy chủ Apple tạm thời từ chối yêu cầu xác thực (-22410). Hãy thử lại sau ít phút."),
+
+Mục 3: Bọc IntentBackgroundExecutionGuard và AutomatedExecutionScope cho InstallIPAIntent để cài IPA qua Phím tắt cũng được giữ tiến trình nền và không bị kẹt bởi hộp thoại báo lỗi UI
             ("Anisette error", "Lỗi máy chủ xác thực Anisette"),
             ("Failed to fetch Anisette data", "Không thể lấy dữ liệu xác thực Anisette"),
             ("Primary Anisette server timed out", "Máy chủ Anisette chính phản hồi quá thời gian chờ"),
@@ -1375,38 +1396,48 @@ struct InstallIPAIntent: AppIntent, ProgressReportingIntent
 
     func perform() async throws -> some IntentResult
     {
+        let executionGuard = IntentBackgroundExecutionGuard(name: "com.sidestore.shortcut.install-ipa")
+        await executionGuard.acquireBackgroundAssertion(name: "com.sidestore.shortcut.install-ipa.bg")
+
         do
         {
-            try await DatabaseManager.shared.start()
-            await AppBootManager.shared.performBootSequence()
-            _ = await CellularRefreshManager.shared.waitForMinimuxerReady(timeout: 5.0)
+            try await AutomatedExecutionScope.$isUnattendedShortcutTask.withValue(true) {
+                try await DatabaseManager.shared.start()
+                await AppBootManager.shared.performBootSequence()
+                AuthManager.shared.warmUpCredentialsCache()
+                _ = await CellularRefreshManager.shared.waitForMinimuxerReady(timeout: 5.0)
 
-            let temporaryDirectory = FileManager.default.uniqueTemporaryURL()
-            defer { try? FileManager.default.removeItem(at: temporaryDirectory) }
+                let temporaryDirectory = FileManager.default.uniqueTemporaryURL()
+                defer { try? FileManager.default.removeItem(at: temporaryDirectory) }
 
-            try FileManager.default.createDirectory(at: temporaryDirectory, withIntermediateDirectories: true)
+                try FileManager.default.createDirectory(at: temporaryDirectory, withIntermediateDirectories: true)
 
-            let ipaURL = temporaryDirectory.appendingPathComponent("App.ipa")
-            try self.ipaFile.data.write(to: ipaURL)
+                let ipaURL = temporaryDirectory.appendingPathComponent("App.ipa")
+                try self.ipaFile.data.write(to: ipaURL)
 
-            let intentProgress = self.progress
-            let installGate = OneShotContinuationGate<InstalledApp>()
+                let intentProgress = self.progress
+                let installGate = OneShotContinuationGate<InstalledApp>()
 
-            _ = try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<InstalledApp, Error>) in
-                installGate.install(continuation)
-                let group = AppManager.shared.install(.url(ipaURL)) { result in
-                    installGate.resumeOnce(with: result)
+                _ = try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<InstalledApp, Error>) in
+                    installGate.install(continuation)
+                    let group = AppManager.shared.install(.url(ipaURL)) { result in
+                        installGate.resumeOnce(with: result)
+                    }
+                    intentProgress.addChild(group.progress, withPendingUnitCount: 1)
                 }
-                intentProgress.addChild(group.progress, withPendingUnitCount: 1)
             }
 
+            await executionGuard.endAll()
             return .result()
         }
         catch
         {
+            await executionGuard.endAll()
             throw IntentError(error)
         }
     }
+
+Mục 4: Tự động chuyển mượt sang chế độ Giai đoạn 1 (tải & lưu tạm Profile trước, chờ Giai đoạn 2 bật LocalDevVPN tiêm sau) ngay cả khi chạy Phím tắt 2 giai đoạn lúc 6h sáng trên mạng Wi-Fi mà LocalDevVPN chưa bật ở Bước 1
 }
 
 // MARK: - RefreshAllAppsIntent
@@ -1938,8 +1969,8 @@ private extension RefreshAllAppsIntent
     /// Luồng thực thi Giai đoạn 1 (Tải Profile qua 4G) hoặc Làm mới trực tiếp qua Wi-Fi
     func performStage1OrWifiRefresh(runStartDate: Date) async throws
     {
-        // Đợi tuyến Internet (4G + VPN máy chủ vừa đánh thức sau đêm ngủ sâu hoặc Wi-Fi) thực sự sẵn sàng (tối đa 8.5s nếu mạng lên chậm, 0.05s nếu đã sẵn sàng)
-        let routeSnapshot = await NetworkRouteStabilizer.waitForStage1InternetReady(maxWaitSeconds: 8.5)
+        // Đợi tuyến Internet (4G + VPN máy chủ vừa đánh thức sau đêm ngủ sâu hoặc Wi-Fi) thực sự sẵn sàng (tối đa 6.5s để dành trọn >= 19s cho Anisette & Apple)
+        let routeSnapshot = await NetworkRouteStabilizer.waitForStage1InternetReady(maxWaitSeconds: 6.5)
         if !routeSnapshot.isSatisfied
         {
             throw IntentError(
@@ -1955,8 +1986,7 @@ private extension RefreshAllAppsIntent
             CellularRefreshManager.shared.isShortcutTwoStageMode = true
         }
 
-        // Khởi chạy song song bộ kiểm tra & xếp hạng tốc độ các máy chủ Anisette có sẵn trong App ngay giây đầu tiên có mạng
-        // (không tải GitHub), chuẩn bị sẵn ứng viên Hạng 1 nhanh nhất trong RAM để xác thực với Apple bằng ID của App đã cài!
+        // Khởi chạy song song Sticky Champion Anisette ngay giây 0.00 có mạng (hợp nhất chung khóa TaskChainCoalescer với fetch(), 0ms trễ chờ, 0 kết nối trùng)
         let anisettePrewarmTask = Task(priority: .userInitiated) {
             await AutomatedExecutionScope.$isUnattendedShortcutTask.withValue(true) {
                 await AnisetteProvider.prewarmForAutomatedRefreshIfNeeded()
@@ -1996,35 +2026,21 @@ private extension RefreshAllAppsIntent
             resetRemotePairingPortResolveThrottle()
             let muxerReady = await CellularRefreshManager.shared.waitForMinimuxerReady(timeout: 2.2)
             if !muxerReady {
-                // Nếu Wi-Fi vừa bị Phím tắt ngắt muộn sau ~1-2s và sóng 4G vừa lên thay thế -> chuyển mượt sang Giai đoạn 1 (4G) thay vì văng lỗi!
+                // Nếu Wi-Fi vừa chuyển sang 4G HOẶC đang chạy Phím tắt 2 giai đoạn trên Wi-Fi mà Bước 1 chưa bật LocalDevVPN -> chuyển sang Giai đoạn 1 lưu tạm để Bước 2 bật LocalDevVPN tiêm!
                 let latestRoute = await NetworkRouteStabilizer.currentSnapshot()
-                if !latestRoute.usesWifi || latestRoute.usesCellular {
-                    debugLog("[RefreshAllAppsIntent] Detected late Wi-Fi -> 4G handoff; switching dynamically to Shortcut Stage 1 (4G) mode.")
+                if !latestRoute.usesWifi || latestRoute.usesCellular || !latestRoute.tunnels.hasLocalDevVPN {
+                    debugLog("[RefreshAllAppsIntent] Minimuxer not reachable yet (LocalDevVPN=\(latestRoute.tunnels.hasLocalDevVPN), WiFi=\(latestRoute.usesWifi)); switching dynamically to Shortcut Stage 1 staging mode.")
                     isFourGMode = true
                     CellularRefreshManager.shared.isActivelyInjectingInBackground = false
                     CellularRefreshManager.shared.isShortcutTwoStageMode = true
                     CellularRefreshManager.shared.stagedBatches = []
                 }
             }
+
+Mục 5: Đồng bộ cùng logic kiểm tra LocalDevVPN / Minimuxer khi Giai đoạn 1 retry sau nhịp rớt mạng đầu tiên
         }
         defer {
             CellularRefreshManager.shared.isActivelyInjectingInBackground = false
-        }
-
-        // Nhường tối đa 0.35s để prewarm kịp chốt xong nếu gần hoàn tất, tránh chạy chồng lấn khi vào PipelineRunner
-        if !anisettePrewarmTask.isCancelled {
-            let prewarmWaitGate = OneShotContinuationGate<Void>()
-            Task {
-                _ = await anisettePrewarmTask.result
-                prewarmWaitGate.resumeOnce(returning: ())
-            }
-            Task {
-                try? await Task.sleep(nanoseconds: 350_000_000)
-                prewarmWaitGate.resumeOnce(returning: ())
-            }
-            try? await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
-                prewarmWaitGate.install(cont)
-            }
         }
 
         do {
@@ -2039,7 +2055,7 @@ private extension RefreshAllAppsIntent
             } catch {
                 let elapsedSoFar = Date().timeIntervalSince(runStartDate)
                 let canRetryHandoff = !Task.isCancelled
-                    && elapsedSoFar < 17.5
+                    && elapsedSoFar < 13.5
                     && Self.shouldRetryStage1AfterEarlyFailure(error)
 
                 guard canRetryHandoff else {
@@ -2050,14 +2066,21 @@ private extension RefreshAllAppsIntent
                 await ShortcutRefreshAuditRecorder.removePrematureStage1SuccessAttempt(since: runStartDate)
                 await URLSession.shared.reset()
                 let errLower = "\(error.localizedDescription) \(String(describing: error))".lowercased()
-                if errLower.contains("anisette") || AnisetteProvider.isAppleAnisetteRejectionError(error) {
+                if errLower.contains("anisette") {
+                    AuthManager.shared.invalidateCachedSession()
                     await AnisetteProvider.invalidateHotCache()
                 }
                 try? await Task.sleep(nanoseconds: 450_000_000)
 
                 let retryRoute = await NetworkRouteStabilizer.waitForStage1InternetReady(maxWaitSeconds: 2.5)
                 await minimuxer.network.refreshEndpoint()
-                let retryWifiActive = retryRoute.usesWifi && !retryRoute.usesCellular && minimuxer.network.isWifiSatisfied
+                var retryWifiActive = retryRoute.usesWifi && !retryRoute.usesCellular && minimuxer.network.isWifiSatisfied
+                if retryWifiActive && !retryRoute.tunnels.hasLocalDevVPN {
+                    let retryMuxerReady = await CellularRefreshManager.shared.waitForMinimuxerReady(timeout: 1.2)
+                    if !retryMuxerReady {
+                        retryWifiActive = false
+                    }
+                }
                 isFourGMode = !retryWifiActive
                 CellularRefreshManager.shared.isShortcutTwoStageMode = isFourGMode
                 CellularRefreshManager.shared.isActivelyInjectingInBackground = !isFourGMode
@@ -2173,7 +2196,7 @@ private extension RefreshAllAppsIntent
     /// tuyệt đối không thử lại nếu lỗi do sai mật khẩu / hết hạn 2FA / thu hồi chứng chỉ / chạm trần 10 App ID.
     static func shouldRetryStage1AfterEarlyFailure(_ error: any Error) -> Bool
     {
-        if PipelineExecutor.isAppleSessionExpiredError(error) {
+        if PipelineExecutor.isAppleSessionExpiredError(error) || AnisetteProvider.isAppleAnisetteRejectionError(error) {
             return false
         }
         let lower = "\(error.localizedDescription) \(String(describing: error))".lowercased()

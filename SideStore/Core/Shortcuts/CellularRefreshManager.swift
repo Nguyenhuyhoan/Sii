@@ -123,7 +123,10 @@ public final class CellularRefreshManager: @unchecked Sendable {
                         PersistedProfileBatch(bundleID: $0.bundleID, profiles: $0.profiles, timestamp: now)
                     }
                     if let data = try? JSONEncoder().encode(persisted) {
-                        try? data.write(to: stagedBatchesFileURL, options: .atomic)
+                        try? data.write(
+                            to: stagedBatchesFileURL,
+                            options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication]
+                        )
                     }
                 }
             }

@@ -289,11 +289,13 @@ public final class AuthManager: @unchecked Sendable {
                 throw OperationError.notAuthenticated
             }
 
-            // Nếu app nằm sống trong RAM qua đêm lúc cắm sạc (> 60 giây kể từ lần lấy phiên gần nhất),
-            // xóa cache Anisette trong RAM để luôn lấy mốc thời gian X-Apple-I-Client-Time chuẩn xác nhất.
+            // Nếu app nằm sống trong RAM qua đêm (> 60 giây) HOẶC đang chạy Phím tắt/Failover ngầm,
+            // luôn xóa cache nội bộ của SideSign để ưu tiên gói Anisette V3 mới nhất từ AnisetteProvider.
             let shouldRefreshAnisetteCache = self.sessionTimestampLock.withLock {
                 let now = CFAbsoluteTimeGetCurrent()
-                return (self.lastSessionTimestamp == 0) || (now - self.lastSessionTimestamp > 60)
+                return AutomatedExecutionScope.hasActiveAutomatedSession
+                    || (self.lastSessionTimestamp == 0)
+                    || (now - self.lastSessionTimestamp > 60)
             }
             if shouldRefreshAnisetteCache {
                 debugLog("[AuthManager] Clearing stale in-memory Anisette cache before creating Apple API session.")
@@ -529,6 +531,10 @@ public final class AuthManager: @unchecked Sendable {
                 } catch {
                     renewalError = error
                     debugLog("[AuthManager] Silent Apple ID token renewal failed (\(error)).")
+                    // Nếu chính bước xin lại token bị Apple từ chối Anisette (-22410), ném ra ngay cho PipelineRunner đổi sang máy chủ V3 dự phòng!
+                    if AnisetteProvider.isAppleAnisetteRejectionError(error) {
+                        throw error
+                    }
                 }
             }
 

@@ -335,6 +335,13 @@ final class SharedPipelineContext: @unchecked Sendable
     func addPendingProfileBatch(_ batch: PendingProfileBatch) {
         lock.withLock { rawPendingProfiles[batch.bundleID] = batch }
     }
+
+    func resetForAnisetteFailoverRetry() {
+        lock.withLock {
+            rawAppIDs = nil
+            rawAppGroups = nil
+        }
+    }
 }
 
 class InstallAppOperationContext: PipelineOperationContext

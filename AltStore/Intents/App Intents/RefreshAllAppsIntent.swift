@@ -721,6 +721,8 @@ private enum ShortcutRefreshAuditRecorder
             ("The app is invalid.", "Tệp ứng dụng (.ipa) không hợp lệ hoặc bị hỏng."),
             ("Failed to verify code signature", "Xác thực chữ ký số (Code Signature) thất bại"),
             ("Certificate has been revoked", "Chứng chỉ phát triển đã bị thu hồi (Revoked)"),
+            ("This action could not be completed. Try again. (-22410)", "Máy chủ Apple tạm thời từ chối dữ liệu xác thực Anisette (-22410) sau khi đã tự động đổi qua các máy chủ V3 dự phòng. Hãy thử lại sau ít phút."),
+            ("This action could not be completed. Try again.", "Máy chủ Apple tạm thời từ chối yêu cầu xác thực (-22410). Hãy thử lại sau ít phút."),
             ("Anisette error", "Lỗi máy chủ xác thực Anisette"),
             ("Failed to fetch Anisette data", "Không thể lấy dữ liệu xác thực Anisette"),
             ("Primary Anisette server timed out", "Máy chủ Anisette chính phản hồi quá thời gian chờ"),
@@ -1913,9 +1915,26 @@ private extension RefreshAllAppsIntent
 
         if installedApps.isEmpty
         {
+            anisettePrewarmTask.cancel()
             CellularRefreshManager.shared.isShortcutTwoStageMode = false
             UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: Self.stage1NoStageCompleteTimestampKey)
             return
+        }
+
+        // Nhường tối đa 0.35s để prewarm kịp chốt xong nếu gần hoàn tất, tránh chạy chồng lấn khi vào PipelineRunner
+        if !anisettePrewarmTask.isCancelled {
+            let prewarmWaitGate = OneShotContinuationGate<Void>()
+            Task {
+                _ = await anisettePrewarmTask.result
+                prewarmWaitGate.resumeOnce(returning: ())
+            }
+            Task {
+                try? await Task.sleep(nanoseconds: 350_000_000)
+                prewarmWaitGate.resumeOnce(returning: ())
+            }
+            try? await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
+                prewarmWaitGate.install(cont)
+            }
         }
 
         let refreshGate = OneShotContinuationGate<Void>()

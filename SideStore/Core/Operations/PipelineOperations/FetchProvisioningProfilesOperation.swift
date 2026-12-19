@@ -101,10 +101,15 @@ class FetchProvisioningProfilesOperation: BasePipelineOperation<InstallAppOperat
 
 
     private func getPreferredBundleID(for targetAppBundle: ALTApplication, team: ALTTeam) async -> String? {
-        // 1. Ưu tiên đọc trực tiếp từ self.context.installedApp (khi đang Refresh / Resign / Update / Cài đè lên App)
+        // 1. Ưu tiên đọc an toàn theo objectID từ self.context.installedApp (khi đang Refresh / Resign / Update / Cài đè lên App)
         if let currentInstalledApp = self.context.installedApp {
-            let directResigned: String? = await self.context.dbBackgroundContext.perform {
-                let resigned = currentInstalledApp.resignedBundleIdentifier.trimmingCharacters(in: .whitespacesAndNewlines)
+            let appObjectID = currentInstalledApp.objectID
+            let bgContext = self.context.dbBackgroundContext
+            let directResigned: String? = await bgContext.perform {
+                guard let appInContext = (try? bgContext.existingObject(with: appObjectID)) as? InstalledApp else {
+                    return nil
+                }
+                let resigned = appInContext.resignedBundleIdentifier.trimmingCharacters(in: .whitespacesAndNewlines)
                 guard !resigned.isEmpty else { return nil }
                 return resigned
             }
@@ -474,13 +479,17 @@ private extension FetchProvisioningProfilesOperation{
                 guard seenGroupIDs.insert(adjustedGroupIdentifier).inserted else { continue }
                 
                 let group: ALTAppGroup
-                if let existing = self.context.sharedContext.appGroups?.first(where: { $0.groupIdentifier == adjustedGroupIdentifier }) {
+                if let existing = self.context.sharedContext.appGroups?.first(where: {
+                    $0.groupIdentifier.caseInsensitiveCompare(adjustedGroupIdentifier) == .orderedSame
+                }) {
                     group = existing
                 } else {
                     let name = "SideStore " + groupIdentifier.replacingOccurrences(of: ".", with: " ")
                     do {
-                        group = try await TaskChainCoalescer.shared.coalesce(key: "add_app_group_\(adjustedGroupIdentifier)") {
-                            if let existing = self.context.sharedContext.appGroups?.first(where: { $0.groupIdentifier == adjustedGroupIdentifier }) {
+                        group = try await TaskChainCoalescer.shared.coalesce(key: "add_app_group_\(adjustedGroupIdentifier.lowercased())") {
+                            if let existing = self.context.sharedContext.appGroups?.first(where: {
+                                $0.groupIdentifier.caseInsensitiveCompare(adjustedGroupIdentifier) == .orderedSame
+                            }) {
                                 return existing
                             }
                             let newGroup = try await DeveloperPortalProxy.shared.addAppGroup(name: name, groupIdentifier: adjustedGroupIdentifier, team: team)
@@ -527,7 +536,10 @@ private extension FetchProvisioningProfilesOperation{
             let correctedGroup = "group." + appID.bundleIdentifier
             let originalGroupWithTeam = groupIdentifier + "." + team.identifier
             
-            if UserDefaults.standard.autoFixAppGroupIDs {
+            if UserDefaults.standard.autoFixAppGroupIDs
+                || self.context.isAutomatedBackgroundRun
+                || AutomatedExecutionScope.hasActiveAutomatedSession
+            {
                 return correctedGroup
             } else {
                 let decision = try await self.context.handler.userCustomizationHandler.resolveAppGroupMismatch(

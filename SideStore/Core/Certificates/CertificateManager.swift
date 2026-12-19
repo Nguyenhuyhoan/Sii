@@ -7,6 +7,7 @@
 //
 
 import Foundation
+import Security
 import CoreData
 import SideSign
 import CodeSignKit
@@ -32,11 +33,63 @@ public final class CertificateManager: @unchecked Sendable {
     
     private let serialsKey = "importedCertificateSerials"
     private let metadataPrefix = "certMetadata_"
-    
-    public private(set) var activeCertificate: ActiveSigningCertificate?
+    private static let overnightCertService = "com.sidestore.cert.overnight.v1"
+    private let activeCertLock = NSLock()
+    private var _activeCertificate: ActiveSigningCertificate?
+
+    public var activeCertificate: ActiveSigningCertificate? {
+        get { activeCertLock.withLock { _activeCertificate } }
+        set { activeCertLock.withLock { _activeCertificate = newValue } }
+    }
     
     private init() {
         _ = try? loadActiveCertificate()
+    }
+
+    private static func saveOvernightData(_ data: Data?, account: String) {
+        let baseQuery: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: Self.overnightCertService,
+            kSecAttrAccount as String: account
+        ]
+        guard let data, !data.isEmpty else {
+            SecItemDelete(baseQuery as CFDictionary)
+            return
+        }
+        let attrs: [String: Any] = [
+            kSecValueData as String: data,
+            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+        ]
+        let status = SecItemUpdate(baseQuery as CFDictionary, attrs as CFDictionary)
+        if status == errSecItemNotFound {
+            var addQuery = baseQuery
+            addQuery[kSecValueData as String] = data
+            addQuery[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+            SecItemAdd(addQuery as CFDictionary, nil)
+        }
+    }
+
+    private static func loadOvernightData(account: String) -> Data? {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: Self.overnightCertService,
+            kSecAttrAccount as String: account,
+            kSecReturnData as String: true,
+            kSecMatchLimit as String: kSecMatchLimitOne
+        ]
+        var item: CFTypeRef?
+        guard SecItemCopyMatching(query as CFDictionary, &item) == errSecSuccess,
+              let data = item as? Data,
+              !data.isEmpty else {
+            return nil
+        }
+        return data
+    }
+
+    public func backupActiveCertificateForOvernight(_ active: ActiveSigningCertificate) {
+        Self.saveOvernightData(active.p12Data, account: "active_p12")
+        Self.saveOvernightData(active.password?.data(using: .utf8), account: "active_pwd")
+        Self.saveOvernightData(active.p12Data, account: "serial_\(active.serialNumber.lowercased())")
     }
     
     public static func parse(_ data: Data, password: String?) throws -> ALTCertificate {
@@ -57,19 +110,25 @@ public final class CertificateManager: @unchecked Sendable {
 
     // MARK: - Active Keychain Certificate Encapsulation
     
-    /// Loads active signing certificate from Keychain into memory.
+    /// Loads active signing certificate from Keychain into memory (with AfterFirstUnlock overnight fallback).
     @discardableResult
     public func loadActiveCertificate() throws -> ActiveSigningCertificate? {
-        guard let data = Keychain.shared.signingCertificate else {
+        let primaryData = Keychain.shared.signingCertificate
+        let data = primaryData ?? Self.loadOvernightData(account: "active_p12")
+        guard let data else {
             debugLog("[CertificateManager] loadActiveCertificate: No signingCertificate data found in Keychain.")
             self.activeCertificate = nil
             return nil
         }
-        let password = Keychain.shared.signingCertificatePassword
+        let overnightPwd = Self.loadOvernightData(account: "active_pwd").flatMap { String(data: $0, encoding: .utf8) }
+        let password = Keychain.shared.signingCertificatePassword ?? overnightPwd
         do {
             let cert = try Self.parse(data, password: password)
             let active = ActiveSigningCertificate(certificate: cert, p12Data: data, password: password)
             self.activeCertificate = active
+            if primaryData != nil {
+                self.backupActiveCertificateForOvernight(active)
+            }
             debugLog("[CertificateManager] loadActiveCertificate: Successfully loaded certificate (serial: \(cert.serialNumber)).")
             return active
         } catch {
@@ -98,6 +157,7 @@ public final class CertificateManager: @unchecked Sendable {
                 saveCertificate(cert)
                 let active = ActiveSigningCertificate(certificate: cert, p12Data: p12Data, password: password)
                 self.activeCertificate = active
+                self.backupActiveCertificateForOvernight(active)
                 debugLog("[CertificateManager] setActiveCertificate: Successfully stored certificate (serial: \(cert.serialNumber)).")
             } catch {
                 debugLog("[CertificateManager] setActiveCertificate failed to export/encrypt certificate: \(error)")
@@ -105,6 +165,8 @@ public final class CertificateManager: @unchecked Sendable {
             }
         } else {
             self.activeCertificate = nil
+            Self.saveOvernightData(nil, account: "active_p12")
+            Self.saveOvernightData(nil, account: "active_pwd")
             Keychain.shared.clearCertificates()
             debugLog("[CertificateManager] setActiveCertificate: Cleared active certificate in Keychain.")
         }
@@ -114,6 +176,8 @@ public final class CertificateManager: @unchecked Sendable {
     public func clearActiveCertificate() {
         debugLog("[CertificateManager] clearActiveCertificate: Clearing active certificate.")
         self.activeCertificate = nil
+        Self.saveOvernightData(nil, account: "active_p12")
+        Self.saveOvernightData(nil, account: "active_pwd")
         Keychain.shared.clearCertificates()
     }
     
@@ -136,6 +200,7 @@ public final class CertificateManager: @unchecked Sendable {
             let p12Data = try Self.convert(cert, password: password)
             debugLog("[CertificateManager] p12Data generated, size: \(p12Data.count)")
             Keychain.shared[certificateSerial: cert.serialNumber] = p12Data
+            Self.saveOvernightData(p12Data, account: "serial_\(cert.serialNumber.lowercased())")
             debugLog("[CertificateManager] Successfully saved p12 to keychain")
         } catch {
             debugLog("[CertificateManager] Failed to export/save p12 to keychain: \(error)")
@@ -184,10 +249,12 @@ public final class CertificateManager: @unchecked Sendable {
     }
     
     public func getLocalCertificate(serialNumber: String) -> ALTCertificate? {
-        if let active = self.activeCertificate, active.serialNumber == serialNumber {
+        if let active = self.activeCertificate, Self.serialsMatch(active.serialNumber, serialNumber) {
             return active.certificate
         }
-        if let data = Keychain.shared[certificateSerial: serialNumber] {
+        let rawData = Keychain.shared[certificateSerial: serialNumber]
+            ?? Self.loadOvernightData(account: "serial_\(serialNumber.lowercased())")
+        if let data = rawData {
             if data.isPKCS12 {
                 let savedPassword = getPassword(for: serialNumber)
                 if var cert = try? Self.parse(data, password: savedPassword) {
@@ -251,6 +318,7 @@ public final class CertificateManager: @unchecked Sendable {
         if self.activeCertificate?.serialNumber == serialNumber {
             clearActiveCertificate()
         }
+        Self.saveOvernightData(nil, account: "serial_\(serialNumber.lowercased())")
         Keychain.shared[certificateSerial: serialNumber] = nil
         setCertificateMetadata(nil, for: serialNumber)
         var serials = getImportedCertificateSerials()
@@ -391,7 +459,13 @@ public final class CertificateManager: @unchecked Sendable {
         let fm = FileManager.default
         let parentDir = certURL.deletingLastPathComponent()
         if !fm.fileExists(atPath: parentDir.path) {
-            try? fm.createDirectory(at: parentDir, withIntermediateDirectories: true)
+            try? fm.createDirectory(
+                at: parentDir,
+                withIntermediateDirectories: true,
+                attributes: [.protectionKey: FileProtectionType.none]
+            )
+        } else {
+            try? fm.setAttributes([.protectionKey: FileProtectionType.none], ofItemAtPath: parentDir.path)
         }
         do {
             try derData.write(to: certURL, options: [.atomic, .noFileProtection])

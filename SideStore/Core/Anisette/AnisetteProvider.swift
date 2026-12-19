@@ -718,9 +718,12 @@ enum AnisetteProvider {
         return isAppleAnisetteRejectionError(error)
     }
 
-    /// Daytime Pre-Baker: Quietly provisions and stores an isolated `(identifier, adi.pb)` compartment
-    /// for EVERY alive V3 Anisette server while the user has the app open in foreground on Wi-Fi/4G,
-    /// paced gently (1.6s apart) so 5 AM lock-screen refreshes NEVER have to cold-provision `adi.pb`.
+    /// Daytime Pre-Baker & 3-Day Health Maintainer:
+    /// Runs ONLY when the user opens the app in foreground (never during 5 AM unattended Shortcuts):
+    /// 1) Missing `adi.pb` -> provisions a fresh isolated compartment.
+    /// 2) `adi.pb` older than 3 days -> runs a 1-roundtrip warm OTP check:
+    ///    - If healthy: keeps the trusted long-lived `adi.pb` and extends its 3-day health timestamp.
+    ///    - If broken/rejected (`-45061` or invalid OTP): automatically regenerates a fresh `adi.pb`.
     static func prebakeIdentitiesForAllAliveServersInForeground(force: Bool = false) async {
         guard !UserDefaults.standard.useOnDeviceAnisette else { return }
         guard !(await isRunningUnattendedOrBackground()) else { return }
@@ -733,6 +736,14 @@ enum AnisetteProvider {
             }
         }
 
+        // Let main UI finish rendering smoothly for 2.0s after opening the app
+        if !force {
+            try? await Task.sleep(nanoseconds: 2_000_000_000)
+            if Task.isCancelled || (await isRunningUnattendedOrBackground()) {
+                return
+            }
+        }
+
         AnisetteBackgroundFileProtection.relaxSideStoreIdentityDirectories()
         let allCandidates = await AnisetteServersManager.shared.getAllCandidateServerURLsForPrebaking()
         guard !allCandidates.isEmpty else {
@@ -740,39 +751,97 @@ enum AnisetteProvider {
             return
         }
 
-        let unbakedURLs = allCandidates.filter { !AnisetteConfigManager.shared.hasProvisionedAdiBlob(forServerURL: $0) }
-        guard !unbakedURLs.isEmpty else {
+        let maxAdiAge = AnisetteConfigManager.defaultAdiHealthCheckIntervalSeconds
+        var targetsToMaintain: [(url: String, hasExistingBlob: Bool)] = []
+        for rawURL in allCandidates {
+            let status = AnisetteConfigManager.shared.needsForegroundAdiMaintenance(
+                forServerURL: rawURL,
+                maxAgeSeconds: maxAdiAge
+            )
+            if force || status.needsAction {
+                targetsToMaintain.append((rawURL, status.hasExistingBlob))
+            }
+        }
+
+        guard !targetsToMaintain.isEmpty else {
             finishedCleanly = true
             return
         }
 
-        debugLog("[AnisetteProvider] Daytime Pre-Bake: Checking \(unbakedURLs.count) server(s) missing isolated adi.pb...")
+        let missingCount = targetsToMaintain.filter { !$0.hasExistingBlob }.count
+        let staleCount = targetsToMaintain.count - missingCount
+        debugLog("[AnisetteProvider] Foreground ADI Maintenance: \(missingCount) missing + \(staleCount) older than 3d to verify...")
 
         let config = URLSessionConfiguration.ephemeral
         config.timeoutIntervalForRequest = 2.2
         config.timeoutIntervalForResource = 2.2
         config.waitsForConnectivity = false
+        config.httpMaximumConnectionsPerHost = 2
         let pingSession = URLSession(configuration: config)
         defer { pingSession.finishTasksAndInvalidate() }
 
+        // Probe V3 liveness in gentle waves of 4 so offline servers are skipped quickly
+        var aliveTargets: [(url: String, hasExistingBlob: Bool, rtt: Double)] = []
+        var waveStart = 0
+        let waveSize = 4
+        while waveStart < targetsToMaintain.count {
+            if Task.isCancelled || (await isRunningUnattendedOrBackground()) {
+                return
+            }
+            let waveEnd = min(targetsToMaintain.count, waveStart + waveSize)
+            let slice = Array(targetsToMaintain[waveStart..<waveEnd])
+            let waveAlive = await withTaskGroup(of: (String, Bool, ProbedCandidate?)?.self) { group in
+                for item in slice {
+                    group.addTask {
+                        guard !Task.isCancelled else { return nil }
+                        let probe = await AnisetteProvider.probeSingleCandidate(
+                            item.url,
+                            session: pingSession,
+                            timeout: 2.0
+                        )
+                        return (item.url, item.hasExistingBlob, probe)
+                    }
+                }
+                var collected: [(url: String, hasExistingBlob: Bool, rtt: Double)] = []
+                for await result in group {
+                    if let (url, hasBlob, maybeProbe) = result,
+                       let probe = maybeProbe,
+                       probe.tier == 1 {
+                        collected.append((url, hasBlob, probe.rttMilliseconds))
+                    }
+                }
+                return collected
+            }
+            aliveTargets.append(contentsOf: waveAlive)
+            waveStart = waveEnd
+        }
+
+        guard !aliveTargets.isEmpty else {
+            finishedCleanly = true
+            return
+        }
+
         let activePrimaryURL = UserDefaults.standard.menuAnisetteURL.trimmingCharacters(in: .whitespacesAndNewlines)
         let activePrimaryNorm = AnisetteServersManager.normalizeServerURLString(activePrimaryURL)
+
+        // Prioritize active primary first, then fastest RTT servers
+        aliveTargets.sort { lhs, rhs in
+            let lPrimary = (!activePrimaryNorm.isEmpty && AnisetteServersManager.normalizeServerURLString(lhs.url) == activePrimaryNorm)
+            let rPrimary = (!activePrimaryNorm.isEmpty && AnisetteServersManager.normalizeServerURLString(rhs.url) == activePrimaryNorm)
+            if lPrimary != rPrimary { return lPrimary }
+            return lhs.rtt < rhs.rtt
+        }
+
         var newlyBakedCount = 0
+        var verifiedHealthyCount = 0
+        var regeneratedStaleCount = 0
 
-        for rawURL in unbakedURLs {
-            if Task.isCancelled {
+        for target in aliveTargets {
+            if Task.isCancelled || (await isRunningUnattendedOrBackground()) {
                 return
             }
-            if await isRunningUnattendedOrBackground() {
-                return
-            }
+            let rawURL = target.url
             guard let serverURL = URL(string: rawURL) else { continue }
-
-            // Only pre-bake genuinely alive V3 servers
-            guard let probe = await probeSingleCandidate(rawURL, session: pingSession, timeout: 2.0),
-                  probe.tier == 1 else {
-                continue
-            }
 
             let serverNorm = AnisetteServersManager.normalizeServerURLString(rawURL)
             let isCurrentPrimary = (!activePrimaryNorm.isEmpty && serverNorm == activePrimaryNorm)
@@ -781,34 +850,105 @@ enum AnisetteProvider {
                 activateAsCurrent: isCurrentPrimary
             )
 
-            do {
-                let res = try await fetchSingleServerWithHardTimeout(
-                    serverURL: serverURL,
-                    timeout: 5.5,
-                    isPrimary: isCurrentPrimary,
-                    unattended: false,
-                    strictV3Only: true,
-                    handlerBox: UncheckedHandlerBox(handler: nil),
-                    identityOverride: snapshot
-                )
-                if let blob = res.newAdiBlob ?? snapshot.adiBlob {
-                    AnisetteConfigManager.shared.commitIdentity(
-                        forServerURL: rawURL,
-                        identifier: snapshot.identifier,
-                        newAdiBlob: blob,
-                        clearExistingBlobIfNil: false,
-                        syncAsActiveLegacySlot: isCurrentPrimary
+            if target.hasExistingBlob, snapshot.adiBlob != nil {
+                // Case 1: Existing adi.pb is >= 3 days old -> run fast 1-roundtrip warm OTP check first
+                var didHitGSAProvision = false
+                do {
+                    let res = try await fetchSingleServerWithHardTimeout(
+                        serverURL: serverURL,
+                        timeout: 3.6,
+                        isPrimary: isCurrentPrimary,
+                        unattended: false,
+                        strictV3Only: true,
+                        handlerBox: UncheckedHandlerBox(handler: nil),
+                        identityOverride: snapshot
                     )
-                    newlyBakedCount += 1
-                    debugLog("[AnisetteProvider] Daytime Pre-Bake: Stored isolated adi.pb for '\(rawURL)' (\(newlyBakedCount) baked).")
+                    if let blob = res.newAdiBlob ?? snapshot.adiBlob {
+                        AnisetteConfigManager.shared.commitIdentity(
+                            forServerURL: rawURL,
+                            identifier: snapshot.identifier,
+                            newAdiBlob: blob,
+                            clearExistingBlobIfNil: false,
+                            syncAsActiveLegacySlot: isCurrentPrimary
+                        )
+                    }
+                    AnisetteConfigManager.shared.markServerAdiHealthChecked(rawURL)
+                    await AnisetteBadServerQuarantine.shared.markHealthy(rawURL)
+                    verifiedHealthyCount += 1
+                    debugLog("[AnisetteProvider] 3d ADI Health Check: '\(rawURL)' still healthy -> preserved trusted adi.pb.")
+                } catch {
+                    // Only wipe & recreate adi.pb if the server/Apple rejected the ADI state (-45061 or empty OTP)
+                    if isAdiProvisionError(error) || (error is AnisettePayloadValidationError) {
+                        didHitGSAProvision = true
+                        let freshID = UUID()
+                        do {
+                            let rescued = try await fetchSingleServerWithHardTimeout(
+                                serverURL: serverURL,
+                                timeout: 5.5,
+                                isPrimary: isCurrentPrimary,
+                                unattended: false,
+                                strictV3Only: true,
+                                handlerBox: UncheckedHandlerBox(handler: nil),
+                                identityOverride: (freshID, nil)
+                            )
+                            if let freshBlob = rescued.newAdiBlob {
+                                AnisetteConfigManager.shared.commitIdentity(
+                                    forServerURL: rawURL,
+                                    identifier: freshID,
+                                    newAdiBlob: freshBlob,
+                                    clearExistingBlobIfNil: true,
+                                    syncAsActiveLegacySlot: isCurrentPrimary
+                                )
+                                AnisetteConfigManager.shared.markServerAdiHealthChecked(rawURL)
+                                await AnisetteBadServerQuarantine.shared.markHealthy(rawURL)
+                                regeneratedStaleCount += 1
+                                debugLog("[AnisetteProvider] 3d ADI Health Check: Recreated broken adi.pb for '\(rawURL)'.")
+                            }
+                        } catch {
+                            debugLog("[AnisetteProvider] 3d ADI Health Check: Re-provision failed for '\(rawURL)': \(error.localizedDescription)")
+                        }
+                    } else {
+                        debugLog("[AnisetteProvider] 3d ADI Health Check: Transient error on '\(rawURL)' (kept existing adi.pb): \(error.localizedDescription)")
+                    }
                 }
-            } catch {
-                debugLog("[AnisetteProvider] Daytime Pre-Bake skipped '\(rawURL)': \(error.localizedDescription)")
-            }
 
-            AnisetteBackgroundFileProtection.relaxSideStoreIdentityDirectories()
-            // Gentle 1.6s spacing so Apple GSA never rate-limits daytime pre-provisioning
-            try? await Task.sleep(nanoseconds: 1_600_000_000)
+                AnisetteBackgroundFileProtection.relaxSideStoreIdentityDirectories()
+                // Warm OTP check only needs 0.25s pause; full GSA re-provision pauses 1.2s
+                let pauseNs: UInt64 = didHitGSAProvision ? 1_200_000_000 : 250_000_000
+                try? await Task.sleep(nanoseconds: pauseNs)
+            } else {
+                // Case 2: Missing adi.pb -> provision a brand-new isolated compartment
+                do {
+                    let res = try await fetchSingleServerWithHardTimeout(
+                        serverURL: serverURL,
+                        timeout: 5.5,
+                        isPrimary: isCurrentPrimary,
+                        unattended: false,
+                        strictV3Only: true,
+                        handlerBox: UncheckedHandlerBox(handler: nil),
+                        identityOverride: snapshot
+                    )
+                    if let blob = res.newAdiBlob ?? snapshot.adiBlob {
+                        AnisetteConfigManager.shared.commitIdentity(
+                            forServerURL: rawURL,
+                            identifier: snapshot.identifier,
+                            newAdiBlob: blob,
+                            clearExistingBlobIfNil: false,
+                            syncAsActiveLegacySlot: isCurrentPrimary
+                        )
+                        AnisetteConfigManager.shared.markServerAdiHealthChecked(rawURL)
+                        await AnisetteBadServerQuarantine.shared.markHealthy(rawURL)
+                        newlyBakedCount += 1
+                        debugLog("[AnisetteProvider] Daytime Pre-Bake: Stored isolated adi.pb for '\(rawURL)' (\(newlyBakedCount) baked).")
+                    }
+                } catch {
+                    debugLog("[AnisetteProvider] Daytime Pre-Bake skipped '\(rawURL)': \(error.localizedDescription)")
+                }
+
+                AnisetteBackgroundFileProtection.relaxSideStoreIdentityDirectories()
+                // Gentle 1.2s spacing so Apple GSA never rate-limits cold provisioning
+                try? await Task.sleep(nanoseconds: 1_200_000_000)
+            }
         }
 
         // Restore active primary server's slot into legacy Keychain/Vault pointer when finished
@@ -816,6 +956,7 @@ enum AnisetteProvider {
             _ = AnisetteConfigManager.shared.identitySnapshot(forServerURL: activePrimaryURL, activateAsCurrent: true)
         }
         AnisetteBackgroundFileProtection.relaxSideStoreIdentityDirectories()
+        debugLog("[AnisetteProvider] Foreground ADI Maintenance finished: \(verifiedHealthyCount) verified, \(regeneratedStaleCount) recreated, \(newlyBakedCount) newly baked.")
         finishedCleanly = true
     }
 

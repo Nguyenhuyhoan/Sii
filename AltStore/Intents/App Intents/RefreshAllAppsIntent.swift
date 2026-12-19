@@ -541,7 +541,7 @@ private enum NetworkRouteStabilizer
         )
     }
 
-    /// Đợi sóng 4G (kể cả khi đi kèm VPN) hoặc Wi-Fi sẵn sàng ở đầu Giai đoạn 1
+    /// Đợi sóng 4G (kể cả khi vừa tắt Wi-Fi trong Phím tắt hoặc đi kèm VPN) hoặc Wi-Fi ổn định thật sự ở đầu Giai đoạn 1
     static func waitForStage1InternetReady(maxWaitSeconds: TimeInterval = 5.0) async -> RouteSnapshot
     {
         let monitor = NWPathMonitor()
@@ -555,7 +555,13 @@ private enum NetworkRouteStabilizer
         defer { monitor.cancel() }
 
         let startTime = CFAbsoluteTimeGetCurrent()
-        var hadToWaitForTransition = false
+
+        // Nhịp đệm 450ms đầu tiên cực kỳ quan trọng: Khi người dùng bấm Phím tắt lúc đang bật Wi-Fi
+        // ("Tắt Wi-Fi" -> "Bật 4G" -> "Refresh All Apps"), iOS cần ~0.4s-0.8s để rút hẳn IP cũ trên en0.
+        // Đợi nhịp này giúp không nhìn nhầm Wi-Fi đang tắt thành Wi-Fi sống và không mở socket trên cổng mạng sắp sập!
+        try? await Task.sleep(nanoseconds: 450_000_000)
+
+        var lastModeSignature: String?
 
         while (CFAbsoluteTimeGetCurrent() - startTime) < maxWaitSeconds
         {
@@ -565,25 +571,32 @@ private enum NetworkRouteStabilizer
             {
                 let tunnels = inspectTunnelInterfaces()
                 let pathSatisfied = (path.status == .satisfied)
-                let usesWifi = path.usesInterfaceType(.wifi) || (pathSatisfied && tunnels.hasWifiInterface)
+                let usesWifi = path.usesInterfaceType(.wifi) && tunnels.hasWifiInterface
                 let usesCellular = path.usesInterfaceType(.cellular) || (pathSatisfied && !usesWifi && tunnels.hasCellularInterface)
                 let usesWired = path.usesInterfaceType(.wiredEthernet)
 
                 if pathSatisfied && (usesWifi || usesCellular || usesWired)
                 {
-                    if hadToWaitForTransition || tunnels.hasAnyActiveTunnel
+                    let currentSignature = "\(usesWifi)-\(usesCellular)-\(tunnels.hasAnyActiveTunnel)"
+                    if lastModeSignature == currentSignature
                     {
-                        // Đệm ngắn 350ms khi sóng 4G + VPN máy chủ vừa thức dậy sau đêm ngủ sâu để bảng định tuyến utun/DNS ổn định hẳn
-                        try? await Task.sleep(nanoseconds: 350_000_000)
+                        if tunnels.hasAnyActiveTunnel || usesCellular
+                        {
+                            // Đệm thêm 200ms khi sóng 4G / VPN vừa nhận tuyến để DNS & NAT nhà mạng thông suốt hẳn
+                            try? await Task.sleep(nanoseconds: 200_000_000)
+                        }
+                        return RouteSnapshot(
+                            isSatisfied: true,
+                            usesWifi: usesWifi,
+                            usesCellular: usesCellular,
+                            tunnels: tunnels
+                        )
                     }
-                    return RouteSnapshot(
-                        isSatisfied: true,
-                        usesWifi: usesWifi,
-                        usesCellular: usesCellular,
-                        tunnels: tunnels
-                    )
+                    lastModeSignature = currentSignature
+                    try? await Task.sleep(nanoseconds: 220_000_000)
+                    continue
                 }
-                hadToWaitForTransition = true
+                lastModeSignature = nil
             }
 
             try? await Task.sleep(nanoseconds: 120_000_000)
@@ -633,7 +646,8 @@ private enum NetworkRouteStabilizer
             let wifiSatisfied = (currentPath?.usesInterfaceType(.wifi) == true) || tunnels.hasWifiInterface
             let elapsed = CFAbsoluteTimeGetCurrent() - startTime
 
-            if cellularDropped && (tunnels.hasLocalDevVPN || wifiSatisfied)
+            if (cellularDropped && (tunnels.hasLocalDevVPN || wifiSatisfied))
+                || (tunnels.hasLocalDevVPN && elapsed >= 2.2)
             {
                 try? await Task.sleep(nanoseconds: 250_000_000)
                 debugLog("[NetworkRouteStabilizer] Route settled cleanly in \(String(format: "%.2fs", CFAbsoluteTimeGetCurrent() - startTime))")
@@ -1510,9 +1524,9 @@ struct RefreshAllAppsIntent: AppIntent, CustomIntentMigratedAppIntent, Predictab
                     Stage1DiskPersistence.clear()
                     CellularRefreshManager.shared.stagedBatches = []
 
-                    // GIAI ĐOẠN 1 / WI-FI: Nếu màn hình đang khóa qua đêm thì không bao giờ đòi mở Foreground (tránh làm đứt Phím tắt),
-                    // nới ngân sách lên 26.5s (cùng 1.6s ghi lỗi = 28.1s < 30.0s XPC trần) để dò Anisette dự phòng + tải chứng chỉ dư dả 100%.
-                    try await self.runStage1OrWifiWithWatchdog(backgroundSeconds: 26.5, runStartDate: runStartDate)
+                    // GIAI ĐOẠN 1 / WI-FI: Giữ ngân sách chạy ngầm 25.5s (cùng 1.6s ghi lỗi = 27.1s < 30.0s XPC trần)
+                    // và không bao giờ bung UI giữa chừng để Phím tắt 2 giai đoạn luôn chạy liền mạch tới bước cuối.
+                    try await self.runStage1OrWifiWithWatchdog(backgroundSeconds: 25.5, runStartDate: runStartDate)
                 }
             }
             catch
@@ -1661,14 +1675,14 @@ private extension RefreshAllAppsIntent
                 let operation = await self.operationActor.operation
                 operation?.presentsFinishedNotification = false
 
-                // Nếu màn hình đang khóa (qua đêm): TUYỆT ĐỐI KHÔNG gọi requestToContinueInForeground()
-                // vì sẽ làm sáng màn hình đòi Face ID và khiến Phím tắt bị ngắt ngang không bật lại Wi-Fi / tắt VPN!
+                // Khi chạy qua Phím tắt tự động hoặc khi màn hình đang khóa: TUYỆT ĐỐI KHÔNG gọi requestToContinueInForeground()
+                // vì mở tung giao diện SideStore giữa chừng sẽ làm đứt chuỗi Phím tắt (không chạy tiếp sang Giai đoạn 2 / không bật lại Wi-Fi).
                 let isDeviceLocked = await MainActor.run { !UIApplication.shared.isProtectedDataAvailable }
-                if isDeviceLocked
+                if isDeviceLocked || AutomatedExecutionScope.hasActiveAutomatedSession
                 {
                     gate.resumeOnce(
                         throwing: IntentError(
-                            message: "Quá thời gian tải chứng chỉ dưới nền khi màn hình đang khóa do mạng phản hồi chậm. Phím tắt vẫn tự động khôi phục lại mạng an toàn.",
+                            message: "Quá thời gian tải chứng chỉ dưới nền do mạng phản hồi chậm. Phím tắt vẫn tự động khôi phục lại mạng an toàn.",
                             code: 2003
                         )
                     )
@@ -1934,11 +1948,11 @@ private extension RefreshAllAppsIntent
             }
         }
 
-        // Đang dùng Wi-Fi 1 giai đoạn thực sự khi tuyến mặc định đi qua Wi-Fi và Minimuxer xác nhận Wi-Fi sẵn sàng (không bị đánh lừa khi nút 4G/VoLTE vẫn bật ở chế độ chờ)
+        // Đang dùng Wi-Fi 1 giai đoạn thực sự khi tuyến mặc định đi qua Wi-Fi và Minimuxer xác nhận Wi-Fi sẵn sàng
         let isWifiTrulyActive = routeSnapshot.usesWifi
             && !routeSnapshot.usesCellular
             && minimuxer.network.isWifiSatisfied
-        let isFourGMode = !isWifiTrulyActive
+        var isFourGMode = !isWifiTrulyActive
 
         if isFourGMode {
             CellularRefreshManager.shared.isShortcutTwoStageMode = true
@@ -1948,24 +1962,21 @@ private extension RefreshAllAppsIntent
             CellularRefreshManager.shared.isShortcutTwoStageMode = false
             CellularRefreshManager.shared.isActivelyInjectingInBackground = true
             resetRemotePairingPortResolveThrottle()
-            _ = await CellularRefreshManager.shared.waitForMinimuxerReady(timeout: 5.0)
-        }
-        defer {
-            if !isFourGMode {
-                CellularRefreshManager.shared.isActivelyInjectingInBackground = false
+            let muxerReady = await CellularRefreshManager.shared.waitForMinimuxerReady(timeout: 2.2)
+            if !muxerReady {
+                // Nếu Wi-Fi vừa bị Phím tắt ngắt muộn sau ~1-2s và sóng 4G vừa lên thay thế -> chuyển mượt sang Giai đoạn 1 (4G) thay vì văng lỗi!
+                let latestRoute = await NetworkRouteStabilizer.currentSnapshot()
+                if !latestRoute.usesWifi || latestRoute.usesCellular {
+                    debugLog("[RefreshAllAppsIntent] Detected late Wi-Fi -> 4G handoff; switching dynamically to Shortcut Stage 1 (4G) mode.")
+                    isFourGMode = true
+                    CellularRefreshManager.shared.isActivelyInjectingInBackground = false
+                    CellularRefreshManager.shared.isShortcutTwoStageMode = true
+                    CellularRefreshManager.shared.stagedBatches = []
+                }
             }
         }
-
-        let context = DatabaseManager.shared.persistentContainer.newBackgroundContext()
-        context.mergePolicy = NSMergeByPropertyObjectTrumpMergePolicy
-        let installedApps = await context.perform { InstalledApp.fetchAppsForRefreshingAll(in: context) }
-
-        if installedApps.isEmpty
-        {
-            anisettePrewarmTask.cancel()
-            CellularRefreshManager.shared.isShortcutTwoStageMode = false
-            UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: Self.stage1NoStageCompleteTimestampKey)
-            return
+        defer {
+            CellularRefreshManager.shared.isActivelyInjectingInBackground = false
         }
 
         // Nhường tối đa 0.35s để prewarm kịp chốt xong nếu gần hoàn tất, tránh chạy chồng lấn khi vào PipelineRunner
@@ -1984,70 +1995,39 @@ private extension RefreshAllAppsIntent
             }
         }
 
-        let refreshGate = OneShotContinuationGate<Void>()
-
         do {
-            try await withTaskCancellationHandler {
-                try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-                    refreshGate.install(continuation)
-
-                    do {
-                        let operation = try AppManager.shared.backgroundRefresh(installedApps, presentsNotifications: false) { result in
-                            do
-                            {
-                                let results = try result.get()
-
-                                var firstNonCancelError: (any Error)?
-                                var fallbackFailureError: (any Error)?
-
-                                for (_, appResult) in results
-                                {
-                                    guard case let .failure(error) = appResult else { continue }
-                                    if fallbackFailureError == nil
-                                    {
-                                        fallbackFailureError = error
-                                    }
-                                    if !PipelineExecutor.isCancellationError(error) && firstNonCancelError == nil
-                                    {
-                                        firstNonCancelError = error
-                                    }
-                                }
-
-                                if let realError = firstNonCancelError ?? fallbackFailureError
-                                {
-                                    throw realError
-                                }
-
-                                refreshGate.resumeOnce(returning: ())
-                            }
-                            catch OperationError.noInstalledApps
-                            {
-                                refreshGate.resumeOnce(returning: ())
-                            }
-                            catch
-                            {
-                                refreshGate.resumeOnce(throwing: error)
-                            }
-                        }
-
-                        operation.ignoresServerNotFoundError = isFourGMode
-
-                        self.progress.addChild(operation.progress, withPendingUnitCount: 1)
-
-                        Task {
-                            await self.operationActor.set(operation)
-                        }
-                    } catch OperationError.noInstalledApps {
-                        refreshGate.resumeOnce(returning: ())
-                    } catch {
-                        refreshGate.resumeOnce(throwing: error)
-                    }
+            do {
+                let didHaveApps = try await self.executeSingleBackgroundRefreshAttempt(isFourGMode: isFourGMode)
+                if !didHaveApps {
+                    anisettePrewarmTask.cancel()
+                    CellularRefreshManager.shared.isShortcutTwoStageMode = false
+                    UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: Self.stage1NoStageCompleteTimestampKey)
+                    return
                 }
-            } onCancel: {
-                Task {
-                    await self.operationActor.operation?.cancel()
+            } catch {
+                let elapsedSoFar = Date().timeIntervalSince(runStartDate)
+                let canRetryHandoff = !Task.isCancelled
+                    && elapsedSoFar < 12.0
+                    && Self.shouldRetryStage1AfterEarlyFailure(error)
+
+                guard canRetryHandoff else {
+                    throw error
                 }
-                refreshGate.resumeOnce(throwing: CancellationError())
+
+                debugLog("[RefreshAllAppsIntent] Stage 1 hit early handoff/network hiccup at \(String(format: "%.2fs", elapsedSoFar)) (\(error.localizedDescription)); stabilizing route & retrying once...")
+                await ShortcutRefreshAuditRecorder.removePrematureStage1SuccessAttempt(since: runStartDate)
+                await AnisetteProvider.invalidateHotCache()
+                try? await Task.sleep(nanoseconds: 850_000_000)
+
+                let retryRoute = await NetworkRouteStabilizer.waitForStage1InternetReady(maxWaitSeconds: 3.5)
+                await minimuxer.network.refreshEndpoint()
+                let retryWifiActive = retryRoute.usesWifi && !retryRoute.usesCellular && minimuxer.network.isWifiSatisfied
+                isFourGMode = !retryWifiActive
+                CellularRefreshManager.shared.isShortcutTwoStageMode = isFourGMode
+                CellularRefreshManager.shared.isActivelyInjectingInBackground = !isFourGMode
+                CellularRefreshManager.shared.stagedBatches = []
+
+                _ = try await self.executeSingleBackgroundRefreshAttempt(isFourGMode: isFourGMode)
             }
 
             CellularRefreshManager.shared.isShortcutTwoStageMode = false
@@ -2070,5 +2050,107 @@ private extension RefreshAllAppsIntent
             CellularRefreshManager.shared.stagedBatches = []
             throw error
         }
+    }
+
+    /// Thực thi 1 lượt `AppManager.shared.backgroundRefresh` với danh sách ứng dụng lấy mới từ CoreData. Trả về `false` nếu không có ứng dụng nào cần gia hạn.
+    func executeSingleBackgroundRefreshAttempt(isFourGMode: Bool) async throws -> Bool
+    {
+        let context = DatabaseManager.shared.persistentContainer.newBackgroundContext()
+        context.mergePolicy = NSMergeByPropertyObjectTrumpMergePolicy
+        let installedApps = await context.perform { InstalledApp.fetchAppsForRefreshingAll(in: context) }
+
+        guard !installedApps.isEmpty else {
+            return false
+        }
+
+        let refreshGate = OneShotContinuationGate<Void>()
+
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+                refreshGate.install(continuation)
+
+                do {
+                    let operation = try AppManager.shared.backgroundRefresh(installedApps, presentsNotifications: false) { result in
+                        do
+                        {
+                            let results = try result.get()
+
+                            var firstNonCancelError: (any Error)?
+                            var fallbackFailureError: (any Error)?
+
+                            for (_, appResult) in results
+                            {
+                                guard case let .failure(error) = appResult else { continue }
+                                if fallbackFailureError == nil
+                                {
+                                    fallbackFailureError = error
+                                }
+                                if !PipelineExecutor.isCancellationError(error) && firstNonCancelError == nil
+                                {
+                                    firstNonCancelError = error
+                                }
+                            }
+
+                            if let realError = firstNonCancelError ?? fallbackFailureError
+                            {
+                                throw realError
+                            }
+
+                            refreshGate.resumeOnce(returning: ())
+                        }
+                        catch OperationError.noInstalledApps
+                        {
+                            refreshGate.resumeOnce(returning: ())
+                        }
+                        catch
+                        {
+                            refreshGate.resumeOnce(throwing: error)
+                        }
+                    }
+
+                    operation.ignoresServerNotFoundError = isFourGMode
+
+                    if self.progress.completedUnitCount == 0 {
+                        self.progress.addChild(operation.progress, withPendingUnitCount: 1)
+                    }
+
+                    Task {
+                        await self.operationActor.set(operation)
+                    }
+                } catch OperationError.noInstalledApps {
+                    refreshGate.resumeOnce(returning: ())
+                } catch {
+                    refreshGate.resumeOnce(throwing: error)
+                }
+            }
+        } onCancel: {
+            Task {
+                await self.operationActor.operation?.cancel()
+            }
+            refreshGate.resumeOnce(throwing: CancellationError())
+        }
+
+        return true
+    }
+
+    /// Chỉ cho phép thử lại tự động ở Giai đoạn 1 khi lỗi thuộc nhóm chuyển mạng Wi-Fi -> 4G / rớt socket / Minimuxer,
+    /// tuyệt đối không thử lại nếu lỗi do sai mật khẩu / hết hạn 2FA / thu hồi chứng chỉ / chạm trần 10 App ID.
+    static func shouldRetryStage1AfterEarlyFailure(_ error: any Error) -> Bool
+    {
+        if PipelineExecutor.isAppleSessionExpiredError(error) {
+            return false
+        }
+        let lower = "\(error.localizedDescription) \(String(describing: error))".lowercased()
+        if lower.contains("maximum number of app ids")
+            || lower.contains("more than 3 apps")
+            || lower.contains("revoked")
+            || lower.contains("not signed in")
+            || lower.contains("no active account")
+            || lower.contains("invalid credentials")
+            || lower.contains("incorrect")
+        {
+            return false
+        }
+        return true
     }
 }

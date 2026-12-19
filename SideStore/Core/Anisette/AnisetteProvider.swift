@@ -760,7 +760,10 @@ enum AnisetteProvider {
         var newlyBakedCount = 0
 
         for rawURL in unbakedURLs {
-            if Task.isCancelled || (await isRunningUnattendedOrBackground()) {
+            if Task.isCancelled {
+                return
+            }
+            if await isRunningUnattendedOrBackground() {
                 return
             }
             guard let serverURL = URL(string: rawURL) else { continue }
@@ -1949,10 +1952,10 @@ enum AnisetteProvider {
 
         let workerTask = Task<Void, Never> {
             do {
-                let (anisetteData, newAdiBlob) = try await SideSignSerialGate.shared.withExclusiveAccess {
+                let fetchResult: SingleServerFetchResult = try await SideSignSerialGate.shared.withExclusiveAccess {
                     try Task.checkCancellation()
                     let provider = SideSign.AnisetteDataManager.shared
-                    return try await provider.fetchAnisetteDataWithFailover(
+                    let (anisetteData, newAdiBlob) = try await provider.fetchAnisetteDataWithFailover(
                         servers: [serverURL],
                         startIndex: 0,
                         identifier: identifier,
@@ -1980,17 +1983,18 @@ enum AnisetteProvider {
                         },
                         onSuccess: { _ in }
                     )
+                    return SingleServerFetchResult(
+                        data: anisetteData,
+                        newAdiBlob: newAdiBlob,
+                        serverURL: serverURL
+                    )
                 }
 
-                guard isGenuineAnisetteData(anisetteData) else {
+                guard isGenuineAnisetteData(fetchResult.data) else {
                     throw AnisettePayloadValidationError.emptyOTPHeaders(serverURL.host ?? serverURL.absoluteString)
                 }
 
-                gate.resolve(.success(SingleServerFetchResult(
-                    data: anisetteData,
-                    newAdiBlob: newAdiBlob,
-                    serverURL: serverURL
-                )))
+                gate.resolve(.success(fetchResult))
             } catch {
                 gate.resolve(.failure(error))
             }

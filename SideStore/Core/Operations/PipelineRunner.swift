@@ -519,13 +519,22 @@ final class PipelineRunner: Sendable
 
             var lastFailoverError: Error = error
 
-            // Pha A: Lấy lần lượt máy chủ Hạng 1 nhanh nhất từ danh sách có sẵn trong App -> mang thẳng ID của App đã cài lên xin thử Apple (tối đa 3 máy chủ nhanh nhất)
-            for attemptIndex in 1...3 {
+            let isBackgroundRun = group.sharedContext.isAutomatedBackgroundRun
+            let maxPhaseAAttempts = isBackgroundRun ? 1 : 3
+            let candidateTimeout: TimeInterval = isBackgroundRun ? 2.0 : 2.4
+
+            // Pha A: Lấy máy chủ Hạng 1 nhanh nhất từ danh sách có sẵn trong App -> mang thẳng ID của App đã cài lên xin thử Apple
+            // (Khi chạy ngầm Phím tắt chỉ thử tối đa 1 lượt adi.pb cũ để chuyển nhanh sang định danh RAM mới, giữ trọn quỹ thời gian 26.5s)
+            for attemptIndex in 1...maxPhaseAAttempts {
                 try Task.checkCancellation()
+                if isBackgroundRun && (CFAbsoluteTimeGetCurrent() - group.operationStartTime) > 15.5 {
+                    debugLog("[PipelineRunner] Shortcut time budget tight (>15.5s); skipping remaining Phase A retries to preserve budget for clean RAM identity.")
+                    break
+                }
                 guard let candidate = await AnisetteProvider.prepareNextRankedCandidateForAppleVerification(
                     excluding: excludedServers,
                     forceFreshIdentity: false,
-                    timeoutPerServer: 2.4
+                    timeoutPerServer: candidateTimeout
                 ) else {
                     break
                 }
@@ -558,17 +567,18 @@ final class PipelineRunner: Sendable
                         throw error
                     }
                     debugLog("[PipelineRunner] Candidate '\(candidate.serverURLString)' rejected by Apple for App ID '\(operation.bundleIdentifier)'.")
-                    try? await Task.sleep(nanoseconds: 150_000_000)
+                    try? await Task.sleep(nanoseconds: 100_000_000)
                 }
             }
 
-            // Pha B (Lượt chốt an toàn): Nếu tệp adi.pb cũ bị Apple đánh dấu chặn trên mọi máy chủ,
+            // Pha B (Lượt chốt an toàn): Nếu tệp adi.pb cũ bị Apple đánh dấu chặn trên máy chủ mới,
             // tạo 1 định danh mới sạch trên RAM với máy chủ Hạng 1 nhanh nhất (chỉ lưu nếu Apple duyệt ID App!)
             try Task.checkCancellation()
-            if let freshCandidate = await AnisetteProvider.prepareNextRankedCandidateForAppleVerification(
+            let canRunPhaseB = !isBackgroundRun || (CFAbsoluteTimeGetCurrent() - group.operationStartTime) < 20.5
+            if canRunPhaseB, let freshCandidate = await AnisetteProvider.prepareNextRankedCandidateForAppleVerification(
                 excluding: primaryFailedSet,
                 forceFreshIdentity: true,
-                timeoutPerServer: 2.3
+                timeoutPerServer: isBackgroundRun ? 1.9 : 2.3
             ) {
                 try Task.checkCancellation()
                 group.sharedContext.resetForAnisetteFailoverRetry()
@@ -600,6 +610,7 @@ final class PipelineRunner: Sendable
     private func performSinglePipelineAttempt(for operation: AppOperation, handler: PipelineExecutionHandler, group: RefreshGroup, operationsCount: Int = 1) async throws -> InstalledApp
     {
         let pipelineSteps = PipelineStepDefinition.steps(for: operation)
+        let resolvedActiveCert = (CertificateManager.shared.activeCertificate ?? (try? CertificateManager.shared.loadActiveCertificate()))?.certificate
         let context = InstallAppOperationContext(
             pipelineSteps: pipelineSteps,
             bundleIdentifier: operation.bundleIdentifier,
@@ -607,7 +618,7 @@ final class PipelineRunner: Sendable
             sharedContext: group.sharedContext,
             handler: handler,
             additionalEntitlements: defaultEntitlements,
-            activeSigningCertificate: CertificateManager.shared.activeCertificate?.certificate
+            activeSigningCertificate: resolvedActiveCert
         )
         context.isCellularRefreshGroup = group.isCellularRefreshGroup
         context.isAutomatedBackgroundRun = group.sharedContext.isAutomatedBackgroundRun

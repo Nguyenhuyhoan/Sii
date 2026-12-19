@@ -739,7 +739,10 @@ enum AnisetteProvider {
         // Let main UI finish rendering smoothly for 2.0s after opening the app
         if !force {
             try? await Task.sleep(nanoseconds: 2_000_000_000)
-            if Task.isCancelled || (await isRunningUnattendedOrBackground()) {
+            if Task.isCancelled {
+                return
+            }
+            if await isRunningUnattendedOrBackground() {
                 return
             }
         }
@@ -785,7 +788,10 @@ enum AnisetteProvider {
         var waveStart = 0
         let waveSize = 4
         while waveStart < targetsToMaintain.count {
-            if Task.isCancelled || (await isRunningUnattendedOrBackground()) {
+            if Task.isCancelled {
+                return
+            }
+            if await isRunningUnattendedOrBackground() {
                 return
             }
             let waveEnd = min(targetsToMaintain.count, waveStart + waveSize)
@@ -837,7 +843,10 @@ enum AnisetteProvider {
         var regeneratedStaleCount = 0
 
         for target in aliveTargets {
-            if Task.isCancelled || (await isRunningUnattendedOrBackground()) {
+            if Task.isCancelled {
+                return
+            }
+            if await isRunningUnattendedOrBackground() {
                 return
             }
             let rawURL = target.url

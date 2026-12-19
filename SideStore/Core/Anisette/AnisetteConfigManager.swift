@@ -49,7 +49,21 @@ private final class OvernightAnisetteIdentityVault: @unchecked Sendable {
     private struct Payload: Codable {
         var identifier: String?
         var adiBlob: String?
+        var serverAdiBlobs: [String: String]?
+        var migratedLegacyHost: String?
         var isVaultAuthoritative: Bool?
+    }
+
+    static func serverVaultKey(for url: URL?) -> String? {
+        guard let url,
+              let host = url.host?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+              !host.isEmpty else {
+            return nil
+        }
+        if let port = url.port, port != 80 && port != 443 {
+            return "\(host):\(port)"
+        }
+        return host
     }
 
     private let lock = NSLock()
@@ -122,14 +136,31 @@ private final class OvernightAnisetteIdentityVault: @unchecked Sendable {
     }
 
     func writeIdentifier(_ newValue: String?) {
+        var shouldClearKeychainBlob = false
         lock.lock()
-        defer { lock.unlock() }
         var current = loadUnlocked()
-        guard current.identifier != newValue || current.isVaultAuthoritative != true else { return }
+        let idChanged = (current.identifier != newValue)
+        guard idChanged || current.isVaultAuthoritative != true else {
+            lock.unlock()
+            return
+        }
+        if idChanged {
+            current.adiBlob = nil
+            current.serverAdiBlobs = nil
+            current.migratedLegacyHost = nil
+            shouldClearKeychainBlob = true
+        }
         current.identifier = newValue
         current.isVaultAuthoritative = true
         persistUnlocked(current)
+        lock.unlock()
+
+        if shouldClearKeychainBlob {
+            Keychain.shared.adiPb = nil
+        }
     }
+
+Mục 2: Đảm bảo writeAdiBlob(nil) dọn sạch luôn cả serverAdiBlobs và migratedLegacyHost trong Vault
 
     func readAdiBlob(keychainValue: String?) -> String? {
         var healKeychainTo: String?
@@ -172,16 +203,29 @@ private final class OvernightAnisetteIdentityVault: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         var current = loadUnlocked()
-        guard current.adiBlob != newValue || current.isVaultAuthoritative != true else { return }
+        let hasPerServerBlobs = (newValue == nil && (current.serverAdiBlobs?.isEmpty == false || current.migratedLegacyHost != nil))
+        guard current.adiBlob != newValue || hasPerServerBlobs || current.isVaultAuthoritative != true else { return }
         current.adiBlob = newValue
+        if newValue == nil {
+            current.serverAdiBlobs = nil
+            current.migratedLegacyHost = nil
+        }
         current.isVaultAuthoritative = true
         persistUnlocked(current)
     }
 
-    func atomicSnapshot(keychainIdentifier: String?, keychainAdiBlob: String?) -> (identifier: UUID, adiBlob: Data?) {
+Mục 3: Trong atomicCommit, nếu UUID thiết bị thay đổi thì dọn sạch serverAdiBlobs cũ của các máy chủ khác trước khi ghi adi.pb mới
+
+    func atomicSnapshot(
+        keychainIdentifier: String?,
+        keychainAdiBlob: String?,
+        serverURL: URL? = nil
+    ) -> (identifier: UUID, adiBlob: Data?) {
         var generatedNewIdString: String?
         var healId: String?
         var healBlob: String?
+        let serverKey = Self.serverVaultKey(for: serverURL)
+        let defaultSelectedKey = Self.serverVaultKey(for: UserDefaults.standard.selectedAnisetteURL)
 
         let pair: (UUID, Data?) = {
             lock.lock()
@@ -215,19 +259,42 @@ private final class OvernightAnisetteIdentityVault: @unchecked Sendable {
             }
 
             let rawBlobString: String?
-            if let vBlob = current.adiBlob, !vBlob.isEmpty {
-                rawBlobString = vBlob
-                if let kcBlob = keychainAdiBlob, kcBlob != vBlob {
-                    healBlob = vBlob
+            if let serverKey {
+                if let storedForServer = current.serverAdiBlobs?[serverKey] {
+                    // Chuỗi rỗng "" là dấu hiệu đã xóa adi.pb cũ sau lỗi -22410 để ép cấp mới sạch 100%
+                    rawBlobString = storedForServer.isEmpty ? nil : storedForServer
+                } else if current.migratedLegacyHost == nil,
+                          serverKey == defaultSelectedKey,
+                          let legacyBlob = (current.adiBlob?.isEmpty == false ? current.adiBlob : keychainAdiBlob),
+                          !legacyBlob.isEmpty {
+                    var map = current.serverAdiBlobs ?? [:]
+                    map[serverKey] = legacyBlob
+                    current.serverAdiBlobs = map
+                    current.migratedLegacyHost = serverKey
+                    if current.adiBlob != legacyBlob {
+                        current.adiBlob = legacyBlob
+                    }
+                    dirty = true
+                    rawBlobString = legacyBlob
+                } else {
+                    // Máy chủ khác chưa từng cấp phát -> trả nil để cấp adi.pb riêng, tuyệt đối không dùng chéo adi.pb của máy chủ khác
+                    rawBlobString = nil
                 }
-            } else if current.isVaultAuthoritative == true {
-                rawBlobString = nil
-            } else if let kcBlob = keychainAdiBlob, !kcBlob.isEmpty {
-                current.adiBlob = kcBlob
-                dirty = true
-                rawBlobString = kcBlob
             } else {
-                rawBlobString = nil
+                if let vBlob = current.adiBlob, !vBlob.isEmpty {
+                    rawBlobString = vBlob
+                    if let kcBlob = keychainAdiBlob, kcBlob != vBlob {
+                        healBlob = vBlob
+                    }
+                } else if current.isVaultAuthoritative == true {
+                    rawBlobString = nil
+                } else if let kcBlob = keychainAdiBlob, !kcBlob.isEmpty {
+                    current.adiBlob = kcBlob
+                    dirty = true
+                    rawBlobString = kcBlob
+                } else {
+                    rawBlobString = nil
+                }
             }
 
             if current.isVaultAuthoritative != true {
@@ -253,9 +320,15 @@ private final class OvernightAnisetteIdentityVault: @unchecked Sendable {
         return pair
     }
 
-    func atomicCommit(identifier: UUID, newAdiBlob: Data?, clearExistingBlobIfNil: Bool) {
+    func atomicCommit(
+        identifier: UUID,
+        newAdiBlob: Data?,
+        serverURL: URL? = nil,
+        clearExistingBlobIfNil: Bool
+    ) {
         let idStr = identifier.uuidString
         let encodedBlob = newAdiBlob?.base64EncodedString()
+        let serverKey = Self.serverVaultKey(for: serverURL)
         var finalBlobToSync: String?
         var shouldSyncBlob = false
 
@@ -264,24 +337,66 @@ private final class OvernightAnisetteIdentityVault: @unchecked Sendable {
         var changed = false
 
         if current.identifier != idStr {
+            if let oldId = current.identifier, !oldId.isEmpty {
+                current.adiBlob = nil
+                current.serverAdiBlobs = nil
+                current.migratedLegacyHost = nil
+            }
             current.identifier = idStr
             changed = true
         }
-        if let blobStr = encodedBlob {
-            if current.adiBlob != blobStr {
-                current.adiBlob = blobStr
-                changed = true
+
+Mục 4: Thêm hàm clearAllIdentity() trong Vault và clearStoredIdentity() trong AnisetteConfigManager để khi signOut(keepAnisetteData: false) không bị Vault bơm ngược UUID/adi.pb cũ trở lại Keychain
+
+        if let serverKey {
+            var map = current.serverAdiBlobs ?? [:]
+            if let blobStr = encodedBlob {
+                if map[serverKey] != blobStr {
+                    map[serverKey] = blobStr
+                    current.serverAdiBlobs = map
+                    changed = true
+                }
+                if current.migratedLegacyHost == nil {
+                    current.migratedLegacyHost = serverKey
+                    changed = true
+                }
+                if current.adiBlob != blobStr {
+                    current.adiBlob = blobStr
+                    changed = true
+                }
+                finalBlobToSync = blobStr
+                shouldSyncBlob = true
+            } else if clearExistingBlobIfNil {
+                if map[serverKey] != "" {
+                    map[serverKey] = ""
+                    current.serverAdiBlobs = map
+                    changed = true
+                }
+                if current.migratedLegacyHost == serverKey && current.adiBlob != nil {
+                    current.adiBlob = nil
+                    changed = true
+                    finalBlobToSync = nil
+                    shouldSyncBlob = true
+                }
             }
-            finalBlobToSync = blobStr
-            shouldSyncBlob = true
-        } else if clearExistingBlobIfNil {
-            if current.adiBlob != nil {
-                current.adiBlob = nil
-                changed = true
+        } else {
+            if let blobStr = encodedBlob {
+                if current.adiBlob != blobStr {
+                    current.adiBlob = blobStr
+                    changed = true
+                }
+                finalBlobToSync = blobStr
+                shouldSyncBlob = true
+            } else if clearExistingBlobIfNil {
+                if current.adiBlob != nil {
+                    current.adiBlob = nil
+                    changed = true
+                }
+                finalBlobToSync = nil
+                shouldSyncBlob = true
             }
-            finalBlobToSync = nil
-            shouldSyncBlob = true
         }
+
         if current.isVaultAuthoritative != true {
             current.isVaultAuthoritative = true
             changed = true
@@ -297,6 +412,55 @@ private final class OvernightAnisetteIdentityVault: @unchecked Sendable {
         }
     }
 
+    @discardableResult
+    func invalidateServerAdiBlob(for serverURL: URL?) -> Bool {
+        guard let serverKey = Self.serverVaultKey(for: serverURL) else { return false }
+        var shouldClearKeychainBlob = false
+        let hadNonEmptyBlob: Bool = {
+            lock.lock()
+            defer { lock.unlock() }
+            var current = loadUnlocked()
+            var map = current.serverAdiBlobs ?? [:]
+            let existing = map[serverKey]
+            let wasNonEmpty = (existing?.isEmpty == false)
+                || (existing == nil && current.migratedLegacyHost == nil && current.adiBlob?.isEmpty == false)
+
+            if map[serverKey] != "" {
+                map[serverKey] = ""
+                current.serverAdiBlobs = map
+                if current.migratedLegacyHost == serverKey && current.adiBlob != nil {
+                    current.adiBlob = nil
+                    shouldClearKeychainBlob = true
+                }
+                current.isVaultAuthoritative = true
+                persistUnlocked(current)
+            }
+            return wasNonEmpty
+        }()
+
+        if shouldClearKeychainBlob {
+            Keychain.shared.adiPb = nil
+        }
+        return hadNonEmptyBlob
+    }
+
+    func clearAllIdentity() {
+        lock.lock()
+        memoryCache = Payload(
+            identifier: nil,
+            adiBlob: nil,
+            serverAdiBlobs: nil,
+            migratedLegacyHost: nil,
+            isVaultAuthoritative: true
+        )
+        try? FileManager.default.removeItem(at: vaultURL)
+        lock.unlock()
+
+        Keychain.shared.identifier = nil
+        Keychain.shared.adiPb = nil
+        UserDefaults.standard.removeObject(forKey: "SideStore.LastAppleVerifiedAnisetteURL")
+    }
+
     fileprivate static func parseUUID(_ storedId: String) -> UUID? {
         if let parsed = UUID(uuidString: storedId) {
             return parsed
@@ -307,6 +471,8 @@ private final class OvernightAnisetteIdentityVault: @unchecked Sendable {
         return nil
     }
 }
+
+Mục 5: Expose hàm clearStoredIdentity() ra ngoài AnisetteConfigManager
 
 public actor AnisetteConfigManager {
     public static let shared = AnisetteConfigManager()
@@ -327,23 +493,35 @@ public actor AnisetteConfigManager {
         }
     }
 
-    public nonisolated func currentIdentitySnapshot() -> (identifier: UUID, adiBlob: Data?) {
+    public nonisolated func currentIdentitySnapshot(for serverURL: URL? = nil) -> (identifier: UUID, adiBlob: Data?) {
         return OvernightAnisetteIdentityVault.shared.atomicSnapshot(
             keychainIdentifier: Keychain.shared.identifier,
-            keychainAdiBlob: Keychain.shared.adiPb
+            keychainAdiBlob: Keychain.shared.adiPb,
+            serverURL: serverURL
         )
     }
 
     public nonisolated func commitIdentity(
         identifier: UUID,
         newAdiBlob: Data?,
+        for serverURL: URL? = nil,
         clearExistingBlobIfNil: Bool = false
     ) {
         OvernightAnisetteIdentityVault.shared.atomicCommit(
             identifier: identifier,
             newAdiBlob: newAdiBlob,
+            serverURL: serverURL,
             clearExistingBlobIfNil: clearExistingBlobIfNil
         )
+    }
+
+    @discardableResult
+    public nonisolated func invalidateAdiBlob(for serverURL: URL?) -> Bool {
+        return OvernightAnisetteIdentityVault.shared.invalidateServerAdiBlob(for: serverURL)
+    }
+
+    public nonisolated func clearStoredIdentity() {
+        OvernightAnisetteIdentityVault.shared.clearAllIdentity()
     }
     
     public func resolveDeviceIdentifier() -> UUID {

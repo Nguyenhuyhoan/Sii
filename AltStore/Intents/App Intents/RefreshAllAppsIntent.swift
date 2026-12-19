@@ -1389,12 +1389,12 @@ struct InstallIPAIntent: AppIntent, ProgressReportingIntent
             try self.ipaFile.data.write(to: ipaURL)
 
             let intentProgress = self.progress
-            let installGate = OneShotContinuationGate<InstalledApp>()
+            let installGate = OneShotContinuationGate<Void>()
 
-            _ = try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<InstalledApp, Error>) in
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
                 installGate.install(continuation)
                 let group = AppManager.shared.install(.url(ipaURL)) { result in
-                    installGate.resumeOnce(with: result)
+                    installGate.resumeOnce(with: result.map { _ in () })
                 }
                 intentProgress.addChild(group.progress, withPendingUnitCount: 1)
             }
@@ -1962,7 +1962,8 @@ private extension RefreshAllAppsIntent
     {
         // Khởi động song song CoreData + Pairing + Keychain + Kho két adi.pb ngay trong lúc chờ sóng 4G/Wi-Fi thức dậy (tiết kiệm 1.2s - 2.5s lúc 6h sáng!)
         let localBootTask = Task(priority: .userInitiated) { () throws -> Void in
-            AnisetteDataManager.shared.migrateLegacyFileIntoVaultIfNeeded()
+            AnisetteBackgroundFileProtection.relaxSideStoreIdentityDirectories()
+            _ = AnisetteConfigManager.shared.currentIdentitySnapshot()
             try await DatabaseManager.shared.start()
             await AppBootManager.shared.performBootSequence()
             AuthManager.shared.warmUpCredentialsCache()

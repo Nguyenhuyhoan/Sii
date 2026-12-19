@@ -2051,7 +2051,6 @@ private extension RefreshAllAppsIntent
                 await URLSession.shared.reset()
                 let errLower = "\(error.localizedDescription) \(String(describing: error))".lowercased()
                 if errLower.contains("anisette") || AnisetteProvider.isAppleAnisetteRejectionError(error) {
-                    AnisetteDataManager.shared.clearCache()
                     await AnisetteProvider.invalidateHotCache()
                 }
                 try? await Task.sleep(nanoseconds: 450_000_000)

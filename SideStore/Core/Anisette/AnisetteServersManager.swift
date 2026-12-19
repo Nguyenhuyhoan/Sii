@@ -81,6 +81,9 @@ public actor AnisetteServersManager {
     private init() {}
 
     public nonisolated static func normalizeServerURLString(_ raw: String) -> String {
+        if let canonical = AnisetteConfigManager.normalizeServerKey(raw) {
+            return canonical
+        }
         var trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         while trimmed.hasSuffix("/") && trimmed.count > 10 {
             trimmed.removeLast()
@@ -587,8 +590,44 @@ public actor AnisetteServersManager {
         hardenExistingFilesForLockScreen()
     }
 
+    /// Returns all visible/active in-app server URLs for daytime pre-baking of per-server `adi.pb` identities.
+    public func getAllCandidateServerURLsForPrebaking() -> [String] {
+        var seen = Set<String>()
+        var ordered: [String] = []
+
+        func appendURL(_ raw: String) {
+            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty,
+                  let parsed = URL(string: trimmed),
+                  let scheme = parsed.scheme?.lowercased(),
+                  (scheme == "https" || scheme == "http"),
+                  parsed.host != nil else {
+                return
+            }
+            let norm = Self.normalizeServerURLString(trimmed)
+            if seen.insert(norm).inserted {
+                ordered.append(trimmed)
+            }
+        }
+
+        // Primary selected server first so it is always pre-baked first
+        appendURL(UserDefaults.standard.menuAnisetteURL)
+        for url in getActiveServerURLs() {
+            appendURL(url)
+        }
+        if ordered.isEmpty {
+            for item in loadLocalServers() {
+                appendURL(item.address)
+            }
+        }
+        if ordered.isEmpty {
+            appendURL("https://ani.sidestore.io")
+        }
+        return ordered
+    }
+
     /// Returns all in-app Anisette server URLs immediately (< 1ms, zero network)
-    /// for instant parallel racing when the primary server fails.
+    /// for instant scouting when the primary server stalls or fails.
     public func getCachedEmergencyCandidateURLs(excluding excludedURLs: Set<String> = []) -> [String] {
         let normalizedExcluded = Set(excludedURLs.map { Self.normalizeServerURLString($0) })
         var seen = normalizedExcluded
@@ -609,17 +648,19 @@ public actor AnisetteServersManager {
             }
         }
 
-        // 1. Active servers configured inside the app
+        // 1. Currently selected URL & visible active servers configured inside the app
+        appendCandidate(UserDefaults.standard.menuAnisetteURL)
         for url in getActiveServerURLs() {
             appendCandidate(url)
         }
-        // 2. Currently selected URL & any remaining in-app local servers
-        appendCandidate(UserDefaults.standard.menuAnisetteURL)
-        for item in loadLocalServers() {
-            appendCandidate(item.address)
+        // 2. Only fall back to hidden local servers if visible candidates are exhausted
+        if result.isEmpty {
+            for item in loadLocalServers() {
+                appendCandidate(item.address)
+            }
         }
         // 3. Fallback canonical seed only if the in-app list is completely empty
-        if result.isEmpty {
+        if result.isEmpty && !normalizedExcluded.contains(Self.normalizeServerURLString("https://ani.sidestore.io")) {
             appendCandidate("https://ani.sidestore.io")
         }
 

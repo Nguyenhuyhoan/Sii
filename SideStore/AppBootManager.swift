@@ -52,11 +52,11 @@ public final class AppBootManager {
         try await minimuxerStart(pairingFile, preferred: preferred)
         
         // Ưu tiên lấy UDID từ Keychain cache (forceLive: false) để mở app nhanh.
-        // Nếu chưa có trong cache thì fallback sang forceLive: true để lấy và lưu vào Keychain.
+        // Ở Giai đoạn 1 chạy Phím tắt qua 4G (chưa có LocalDevVPN), bỏ qua forceLive: true để không bị nghẽn socket chờ Minimuxer.
         do {
             if let udid = try? await fetchUDID(forceLive: false), !udid.isEmpty {
                 self.needsPairingPrompt = false
-            } else {
+            } else if !CellularRefreshManager.shared.isShortcutTwoStageMode {
                 _ = try await fetchUDID(forceLive: true)
                 self.needsPairingPrompt = false
             }

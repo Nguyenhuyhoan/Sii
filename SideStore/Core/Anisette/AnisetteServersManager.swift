@@ -18,6 +18,7 @@ public struct AnisetteServerItem: Codable, Identifiable, Hashable {
     }
 }
 
+
 public actor AnisetteServersManager {
     public static let shared = AnisetteServersManager()
     public static let defaultSource = AppConstants.Anisette.Servers.defaultSource

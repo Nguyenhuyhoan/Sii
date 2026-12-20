@@ -6,6 +6,7 @@
 	<key>INEnums</key>
 	<array/>
 	<key>INIntentDefinitionModelVersion</key>
+
 	<string>1.2</string>
 	<key>INIntentDefinitionNamespace</key>
 	<string>KyhEWE</string>

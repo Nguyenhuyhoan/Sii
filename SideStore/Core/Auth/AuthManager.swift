@@ -2,9 +2,6 @@
 //  AuthManager.swift
 //  SideStore
 //
-//  Created by Magesh K on 1/8/26.
-//  Copyright © 2026 SideStore. All rights reserved.
-//
 
 @preconcurrency import UIKit
 import Foundation
@@ -79,7 +76,6 @@ public final class AuthManager: @unchecked Sendable {
     private let sessionTimestampLock = NSLock()
     private var lastSessionTimestamp: CFAbsoluteTime = 0
 
-    // Bộ đệm RAM + Keychain AfterFirstUnlockThisDeviceOnly để đọc an toàn 100% lúc 6h sáng dù màn hình khóa cứng hay cold-boot qua đêm
     private static let overnightKeychainService = "com.sidestore.auth.overnight.v1"
     private static let overnightKeychainLock = NSLock()
     private static var syncedOvernightValues: [String: String] = [:]
@@ -337,27 +333,24 @@ public final class AuthManager: @unchecked Sendable {
     @discardableResult
     public func getAuthenticatedSession() async throws -> ALTAppleAPISession {
         return try await TaskChainCoalescer.shared.coalesce(key: "apple_auth_session") {
-            guard let adsid = self.adsid,                           // directory services id
-                  let xcodeToken = self.xcodeToken else             // xcode token
+            guard let adsid = self.adsid,
+                  let xcodeToken = self.xcodeToken else
             {
                 debugLog("[AuthManager] No stored tokens found.")
                 throw OperationError.notAuthenticated
             }
 
-            // Nếu app nằm sống trong RAM qua đêm (> 60 giây) HOẶC đang chạy Phím tắt/Failover ngầm,
-            // luôn xóa cache nội bộ của SideSign để ưu tiên gói Anisette V3 mới nhất từ AnisetteProvider.
             let shouldRefreshAnisetteCache = self.sessionTimestampLock.withLock {
                 let now = CFAbsoluteTimeGetCurrent()
-                return AutomatedExecutionScope.hasActiveAutomatedSession
-                    || (self.lastSessionTimestamp == 0)
-                    || (now - self.lastSessionTimestamp > 60)
+                let maxAge: CFAbsoluteTime = AutomatedExecutionScope.hasActiveAutomatedSession ? 35.0 : 60.0
+                return (self.lastSessionTimestamp == 0) || (now - self.lastSessionTimestamp > maxAge)
             }
             if shouldRefreshAnisetteCache {
-                debugLog("[AuthManager] Clearing stale in-memory Anisette cache before creating Apple API session.")
+                debugLog("[AuthManager] Clearing stale SideSign cache before creating Apple API session.")
                 AnisetteDataManager.shared.clearCache()
             }
 
-            let anisetteData = try await AnisetteProvider.fetch()   // one time pass
+            let anisetteData = try await AnisetteProvider.fetch()
             let xcodeVersion = await AnisetteConfigManager.shared.resolvedXcodeVersion()
             
             let session = ALTAppleAPISession(
@@ -377,7 +370,6 @@ public final class AuthManager: @unchecked Sendable {
     private static let overnightPrepLock = NSLock()
     private static var lastOvernightPrepTimestamp: CFAbsoluteTime = 0
 
-    /// Nạp trước thông tin Keychain vào bộ nhớ đệm & chuẩn hóa quyền đọc Keychain/File sang AfterFirstUnlock để chạy ngầm lúc 6h sáng luôn đọc được 100%
     public func warmUpCredentialsCache() {
         _ = self.currentAppleID
         _ = self.password
@@ -398,7 +390,7 @@ public final class AuthManager: @unchecked Sendable {
             }
             let shouldRunPrep = Self.overnightPrepLock.withLock {
                 let now = CFAbsoluteTimeGetCurrent()
-                guard now - Self.lastOvernightPrepTimestamp > 30.0 else { return false }
+                guard now - Self.lastOvernightPrepTimestamp > 900.0 else { return false }
                 Self.lastOvernightPrepTimestamp = now
                 return true
             }
@@ -411,7 +403,6 @@ public final class AuthManager: @unchecked Sendable {
         }
     }
 
-    /// Chuyển tại chỗ (không xóa dữ liệu) TẤT CẢ các lớp Keychain của App (Generic, Internet, Cert, PrivateKey, Identity) từ WhenUnlocked sang AfterFirstUnlock
     private static func upgradeAppKeychainForOvernightAccess() {
         let secClasses: [CFString] = [
             kSecClassGenericPassword,
@@ -473,13 +464,11 @@ public final class AuthManager: @unchecked Sendable {
         }
     }
 
-    /// Hạ cấp cờ NSFileProtectionComplete (kể cả trong App Group Container chứa Pairing File / Database) xuống completeUntilFirstUserAuthentication
     private static func normalizeSandboxFileProtectionForOvernightAccess() {
         let fm = FileManager.default
         let searchDomains: [FileManager.SearchPathDirectory] = [
             .documentDirectory,
             .applicationSupportDirectory,
-            .cachesDirectory,
             .libraryDirectory
         ]
         var roots = searchDomains.compactMap { fm.urls(for: $0, in: .userDomainMask).first }
@@ -533,7 +522,6 @@ public final class AuthManager: @unchecked Sendable {
         }
     }
 
-    /// Tự động phục hồi phiên Apple ngầm khi gặp lỗi `Your session has expired` sau khi để qua đêm (Không bao giờ bật UI/WebView gây treo)
     @discardableResult
     public func recoverFromExpiredSession() async throws -> ALTAppleAPISession {
         return try await TaskChainCoalescer.shared.coalesce(key: "apple_auth_session_recovery") {
@@ -544,73 +532,124 @@ public final class AuthManager: @unchecked Sendable {
                 self.lastSessionTimestamp = 0
             }
             AnisetteDataManager.shared.clearCache()
+            await AnisetteProvider.invalidateHotCache()
 
-            let freshAnisetteData = try await AnisetteProvider.fetch()
+            var activeAnisetteData = try await AnisetteProvider.fetch()
             let xcodeVersion = await AnisetteConfigManager.shared.resolvedXcodeVersion()
             var renewalError: Error?
 
             let isAutomated = AutomatedExecutionScope.hasActiveAutomatedSession
             let canAttemptSRPRenewal = !isAutomated || OvernightRefreshBudgetClock.shared.hasAtLeast(4.5)
 
-            // Nếu có lưu sẵn Apple ID & mật khẩu, tự động xin cấp lại xcodeToken mới ngầm với chốt ngắt co giãn theo OvernightRefreshBudgetClock
             if canAttemptSRPRenewal,
                let appleID = self.currentAppleID?.trimmingCharacters(in: .whitespacesAndNewlines),
                !appleID.isEmpty,
                let password = self.password,
                !password.isEmpty
             {
-                do {
-                    let srpTimeoutSeconds: TimeInterval = isAutomated
-                        ? OvernightRefreshBudgetClock.shared.clampedTimeout(ideal: 10.0, minimum: 3.5, reserveAfter: 4.0)
-                        : 12.0
-                    let timeoutGate = AuthSessionTimeoutGate()
-                    let signInWorker = Task {
-                        do {
-                            let (_, session) = try await self.signIn(
-                                appleID: appleID,
-                                password: password,
-                                anisetteData: freshAnisetteData,
-                                xcodeVersion: xcodeVersion,
-                                verificationHandler: nil
-                            )
-                            timeoutGate.resumeOnce(with: .success(session))
-                        } catch {
-                            timeoutGate.resumeOnce(with: .failure(error))
-                        }
-                    }
-                    let timerTask = Task {
-                        try? await Task.sleep(nanoseconds: UInt64(srpTimeoutSeconds * 1_000_000_000))
-                        guard !Task.isCancelled else { return }
-                        timeoutGate.resumeOnce(with: .failure(CancellationError()))
-                        signInWorker.cancel()
-                    }
-                    defer {
-                        signInWorker.cancel()
-                        timerTask.cancel()
-                    }
+                var excludedRejectedServers = Set<String>()
+                var srpAttempt = 0
+                let maxSRPAttempts = (UserDefaults.standard.useOnDeviceAnisette || UserDefaults.standard.disableAnisetteRotation) ? 1 : 3
 
-                    let renewedSession = try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<ALTAppleAPISession, Error>) in
-                        timeoutGate.install(continuation)
+                while srpAttempt < maxSRPAttempts {
+                    if srpAttempt > 0 && isAutomated && !OvernightRefreshBudgetClock.shared.hasAtLeast(4.5) {
+                        break
                     }
-                    self.adsid = renewedSession.dsid
-                    self.xcodeToken = renewedSession.authToken
-                    self.session = renewedSession
-                    self.sessionTimestampLock.withLock {
-                        self.lastSessionTimestamp = CFAbsoluteTimeGetCurrent()
-                    }
-                    debugLog("[AuthManager] Silently renewed expired Apple API session token successfully.")
-                    return renewedSession
-                } catch {
-                    renewalError = error
-                    debugLog("[AuthManager] Silent Apple ID token renewal failed (\(error)).")
-                    // Nếu chính bước xin lại token bị Apple từ chối Anisette (-22410), ném ra ngay cho PipelineRunner đổi sang máy chủ V3 dự phòng!
-                    if AnisetteProvider.isAppleAnisetteRejectionError(error) {
-                        throw error
+                    let currentOTP = activeAnisetteData
+                    do {
+                        let srpTimeoutSeconds: TimeInterval = isAutomated
+                            ? OvernightRefreshBudgetClock.shared.clampedTimeout(ideal: 9.0, minimum: 3.5, reserveAfter: 3.8)
+                            : 12.0
+                        let timeoutGate = AuthSessionTimeoutGate()
+                        let signInWorker = Task {
+                            do {
+                                let (_, session) = try await self.signIn(
+                                    appleID: appleID,
+                                    password: password,
+                                    anisetteData: currentOTP,
+                                    xcodeVersion: xcodeVersion,
+                                    verificationHandler: nil
+                                )
+                                timeoutGate.resumeOnce(with: .success(session))
+                            } catch {
+                                timeoutGate.resumeOnce(with: .failure(error))
+                            }
+                        }
+                        let timerTask = Task {
+                            try? await Task.sleep(nanoseconds: UInt64(srpTimeoutSeconds * 1_000_000_000))
+                            guard !Task.isCancelled else { return }
+                            let timeoutErr = NSError(
+                                domain: NSURLErrorDomain,
+                                code: NSURLErrorTimedOut,
+                                userInfo: [NSLocalizedDescriptionKey: "Apple ID session renewal timed out after \(String(format: "%.1f", srpTimeoutSeconds))s."]
+                            )
+                            timeoutGate.resumeOnce(with: .failure(timeoutErr))
+                            signInWorker.cancel()
+                        }
+                        defer {
+                            signInWorker.cancel()
+                            timerTask.cancel()
+                        }
+
+                        let renewedSession = try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<ALTAppleAPISession, Error>) in
+                            timeoutGate.install(continuation)
+                        }
+                        await AnisetteProvider.confirmDispatchedServerApprovedByApple()
+                        self.adsid = renewedSession.dsid
+                        self.xcodeToken = renewedSession.authToken
+                        self.session = renewedSession
+                        self.sessionTimestampLock.withLock {
+                            self.lastSessionTimestamp = CFAbsoluteTimeGetCurrent()
+                        }
+                        debugLog("[AuthManager] Silently renewed expired Apple API session token successfully (attempt #\(srpAttempt + 1)).")
+                        return renewedSession
+                    } catch {
+                        if Task.isCancelled {
+                            throw CancellationError()
+                        }
+                        renewalError = error
+                        debugLog("[AuthManager] Silent Apple ID token renewal attempt #\(srpAttempt + 1) failed (\(error)).")
+                        let nsErr = error as NSError
+                        let isSRPTimeout = (nsErr.domain == NSURLErrorDomain && nsErr.code == NSURLErrorTimedOut)
+                        let isAnisetteRejected = AnisetteProvider.isAppleAnisetteRejectionError(error)
+
+                        guard !UserDefaults.standard.useOnDeviceAnisette,
+                              !UserDefaults.standard.disableAnisetteRotation,
+                              (isAnisetteRejected || isSRPTimeout),
+                              srpAttempt + 1 < maxSRPAttempts else {
+                            if isAnisetteRejected {
+                                throw error
+                            }
+                            break
+                        }
+
+                        if let rejectedURL = await AnisetteProvider.lastDispatchedServerURL() {
+                            excludedRejectedServers.insert(rejectedURL)
+                            if isAnisetteRejected {
+                                await AnisetteProvider.quarantineAppleRejectedServer(
+                                    rejectedURL,
+                                    ttl: 1_800,
+                                    rejectedSlot: srpAttempt == 0 ? .primary : .backup
+                                )
+                            } else {
+                                await AnisetteProvider.invalidateHotCache()
+                            }
+                        }
+                        let nextSlot: GoldenAnisetteSlot = isAnisetteRejected ? ((srpAttempt == 0) ? .backup : .primary) : .primary
+                        guard let backupCandidate = await AnisetteProvider.nextHedgedStreamCandidate(
+                            preferredSlot: nextSlot,
+                            excluding: excludedRejectedServers,
+                            forceFreshIdentity: isAnisetteRejected && srpAttempt >= 1,
+                            maxWait: 4.5
+                        ) else {
+                            throw error
+                        }
+                        activeAnisetteData = backupCandidate.data
+                        srpAttempt += 1
                     }
                 }
             }
 
-            // Không dùng lại xcodeToken cũ vừa bị máy chủ Apple từ chối hết hạn để tránh retry vô ích gây chạm mốc timeout 2003
             guard let adsid = self.adsid,
                   let xcodeToken = self.xcodeToken,
                   xcodeToken != previousToken else
@@ -621,7 +660,7 @@ public final class AuthManager: @unchecked Sendable {
             let rebuiltSession = ALTAppleAPISession(
                 dsid: adsid,
                 authToken: xcodeToken,
-                anisetteData: freshAnisetteData,
+                anisetteData: activeAnisetteData,
                 xcodeVersion: xcodeVersion
             )
             self.session = rebuiltSession
@@ -716,7 +755,6 @@ public final class AuthManager: @unchecked Sendable {
     }
     
     
-    // Developer Portal Operations
     public func signIn(appleID: String, 
                        password: String, 
                        anisetteData: ALTAnisetteData, 
@@ -738,7 +776,6 @@ public final class AuthManager: @unchecked Sendable {
 }
 
 fileprivate extension DatabaseManager {
-    //TODO: this is not clean, but for now this should be fine, ie we should later make this proper async instead of blocking
     func deactivateActiveAccountAndTeam() async {
         guard self.isStarted else {
             debugLog("[AuthManager] DatabaseManager is not started. Skipping CoreData active account/team deactivation.")

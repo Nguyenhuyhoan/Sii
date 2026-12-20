@@ -1280,7 +1280,10 @@ private final class OvernightAnisetteIdentityVault: @unchecked Sendable {
         defer { lock.unlock() }
         let current = loadUnlocked()
         if slot == .backup {
-            let primaryIDs = Set((current.primaryGoldenByClientSig?.values ?? []).map { $0.identifier.lowercased() })
+            let primaryIDs: Set<String> = {
+                guard let primaryMap = current.primaryGoldenByClientSig else { return [] }
+                return Set(primaryMap.values.map { $0.identifier.lowercased() })
+            }()
             if let backupMap = current.backupGoldenByClientSig {
                 if let exact = backupMap[sig],
                    !exact.isInAppleCooldown,
@@ -1295,7 +1298,8 @@ private final class OvernightAnisetteIdentityVault: @unchecked Sendable {
                 }
             }
             let now = Date()
-            return (current.perServerRecords?.values ?? []).contains { rec in
+            guard let records = current.perServerRecords else { return false }
+            return records.values.contains { rec in
                 guard rec.adiBlob?.isEmpty == false, Self.parseUUID(rec.identifier) != nil else { return false }
                 if let until = rec.temporaryCooldownUntil, until > now { return false }
                 return !primaryIDs.contains(rec.identifier.lowercased())

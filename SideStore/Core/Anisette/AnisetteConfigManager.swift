@@ -50,19 +50,10 @@ public struct ServerAnisetteIdentitySummary: Sendable, Equatable {
     public let updatedAt: Date?
     public let lastAppleVerifiedAt: Date?
     public let temporaryCooldownUntil: Date?
-    public let lastHealthCheckedAt: Date?
 
     public var isInAppleCooldown: Bool {
         guard let until = temporaryCooldownUntil else { return false }
         return until > Date()
-    }
-
-    public func isAdiOlderThan(_ maxAgeSeconds: TimeInterval) -> Bool {
-        guard hasAdiBlob else { return true }
-        guard let referenceDate = lastHealthCheckedAt ?? lastAppleVerifiedAt ?? updatedAt else {
-            return true
-        }
-        return Date().timeIntervalSince(referenceDate) >= maxAgeSeconds
     }
 }
 
@@ -215,7 +206,6 @@ private final class OvernightAnisetteIdentityVault: @unchecked Sendable {
         var updatedAt: Date?
         var lastAppleVerifiedAt: Date?
         var temporaryCooldownUntil: Date?
-        var lastHealthCheckedAt: Date? = nil
     }
 
     private struct Payload: Codable {
@@ -709,13 +699,11 @@ private final class OvernightAnisetteIdentityVault: @unchecked Sendable {
                     rec.adiBlob = blobStr
                     changed = true
                 }
-                rec.lastHealthCheckedAt = Date()
             } else if clearExistingBlobIfNil {
                 if rec.adiBlob != nil {
                     rec.adiBlob = nil
                     changed = true
                 }
-                rec.lastHealthCheckedAt = nil
             }
             rec.updatedAt = Date()
             map[serverKey] = rec
@@ -797,20 +785,7 @@ private final class OvernightAnisetteIdentityVault: @unchecked Sendable {
         guard let key = Self.normalizeServerKey(rawServerURL) else { return nil }
         lock.lock()
         defer { lock.unlock() }
-        var current = loadUnlocked()
-        if current.hasMigratedLegacySingleSlot != true {
-            let menuURL = UserDefaults.standard.menuAnisetteURL.trimmingCharacters(in: .whitespacesAndNewlines)
-            let legacyDefaultServer = menuURL.isEmpty ? UserDefaults.standard.string(forKey: "anisetteServer") : menuURL
-            let dirty = migrateLegacySlotIfNeededUnlocked(
-                &current,
-                fallbackServerURL: legacyDefaultServer,
-                keychainIdentifier: Keychain.shared.identifier,
-                keychainAdiBlob: Keychain.shared.adiPb
-            )
-            if dirty {
-                persistUnlocked(current)
-            }
-        }
+        let current = loadUnlocked()
         guard let rec = current.perServerRecords?[key],
               let uuid = Self.parseUUID(rec.identifier) else {
             return nil
@@ -821,8 +796,7 @@ private final class OvernightAnisetteIdentityVault: @unchecked Sendable {
             hasAdiBlob: (rec.adiBlob?.isEmpty == false),
             updatedAt: rec.updatedAt,
             lastAppleVerifiedAt: rec.lastAppleVerifiedAt,
-            temporaryCooldownUntil: rec.temporaryCooldownUntil,
-            lastHealthCheckedAt: rec.lastHealthCheckedAt
+            temporaryCooldownUntil: rec.temporaryCooldownUntil
         )
     }
 
@@ -842,8 +816,7 @@ private final class OvernightAnisetteIdentityVault: @unchecked Sendable {
                     hasAdiBlob: (rec.adiBlob?.isEmpty == false),
                     updatedAt: rec.updatedAt,
                     lastAppleVerifiedAt: rec.lastAppleVerifiedAt,
-                    temporaryCooldownUntil: rec.temporaryCooldownUntil,
-                    lastHealthCheckedAt: rec.lastHealthCheckedAt
+                    temporaryCooldownUntil: rec.temporaryCooldownUntil
                 )
             )
         }
@@ -856,23 +829,8 @@ private final class OvernightAnisetteIdentityVault: @unchecked Sendable {
         defer { lock.unlock() }
         var current = loadUnlocked()
         guard var rec = current.perServerRecords?[key] else { return }
-        let now = Date()
-        rec.lastAppleVerifiedAt = now
-        rec.lastHealthCheckedAt = now
+        rec.lastAppleVerifiedAt = Date()
         rec.temporaryCooldownUntil = nil
-        current.perServerRecords?[key] = rec
-        persistUnlocked(current)
-    }
-
-    func markAdiHealthChecked(forServerURL rawServerURL: String) {
-        guard let key = Self.normalizeServerKey(rawServerURL) else { return }
-        lock.lock()
-        defer { lock.unlock() }
-        var current = loadUnlocked()
-        guard var rec = current.perServerRecords?[key] else { return }
-        let now = Date()
-        rec.lastHealthCheckedAt = now
-        rec.updatedAt = now
         current.perServerRecords?[key] = rec
         persistUnlocked(current)
     }
@@ -982,24 +940,8 @@ public actor AnisetteConfigManager {
         return OvernightAnisetteIdentityVault.shared.allProvisionedServerSummaries()
     }
 
-    public nonisolated static let defaultAdiHealthCheckIntervalSeconds: TimeInterval = 3 * 24 * 60 * 60
-
     public nonisolated func markServerAppleVerified(_ serverURL: String) {
         OvernightAnisetteIdentityVault.shared.markAppleVerified(forServerURL: serverURL)
-    }
-
-    public nonisolated func markServerAdiHealthChecked(_ serverURL: String) {
-        OvernightAnisetteIdentityVault.shared.markAdiHealthChecked(forServerURL: serverURL)
-    }
-
-    public nonisolated func needsForegroundAdiMaintenance(
-        forServerURL serverURL: String,
-        maxAgeSeconds: TimeInterval = AnisetteConfigManager.defaultAdiHealthCheckIntervalSeconds
-    ) -> (needsAction: Bool, hasExistingBlob: Bool) {
-        guard let summary = identitySummary(forServerURL: serverURL), summary.hasAdiBlob else {
-            return (true, false)
-        }
-        return (summary.isAdiOlderThan(maxAgeSeconds), true)
     }
 
     public nonisolated func markServerAppleCooldown(_ serverURL: String, durationSeconds: TimeInterval = 1800) {

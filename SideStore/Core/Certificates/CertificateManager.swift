@@ -2,9 +2,6 @@
 //  CertificateManager.swift
 //  SideStore
 //
-//  Created by Magesh K on 1/8/26.
-//  Copyright © 2026 SideStore. All rights reserved.
-//
 
 import Foundation
 import Security
@@ -20,6 +17,7 @@ public struct ActiveSigningCertificate: Sendable {
     public var serialNumber: String {
         certificate.serialNumber
     }
+
 
     fileprivate init(certificate: ALTCertificate, p12Data: Data, password: String?) {
         self.certificate = certificate
@@ -108,9 +106,7 @@ public final class CertificateManager: @unchecked Sendable {
         }
     }
 
-    // MARK: - Active Keychain Certificate Encapsulation
     
-    /// Loads active signing certificate from Keychain into memory (with AfterFirstUnlock overnight fallback).
     @discardableResult
     public func loadActiveCertificate() throws -> ActiveSigningCertificate? {
         let primaryData = Keychain.shared.signingCertificate
@@ -146,7 +142,6 @@ public final class CertificateManager: @unchecked Sendable {
         return serialNumber
     }
 
-    /// Sets active signing certificate in memory cache, encrypts and persists to Keychain.
     public func setActiveCertificate(_ cert: ALTCertificate?) throws {
         if let cert = cert {
             do {
@@ -172,7 +167,6 @@ public final class CertificateManager: @unchecked Sendable {
         }
     }
 
-    /// Clears active certificate in memory cache and Keychain.
     public func clearActiveCertificate() {
         debugLog("[CertificateManager] clearActiveCertificate: Clearing active certificate.")
         self.activeCertificate = nil
@@ -181,7 +175,6 @@ public final class CertificateManager: @unchecked Sendable {
         Keychain.shared.clearCertificates()
     }
     
-    // MARK: - Certificate Encoding Helpers
     
     public var activeSigningCertificateBase64Encoded: String? {
         guard let data = activeCertificate?.p12Data else { return nil }
@@ -378,7 +371,6 @@ public final class CertificateManager: @unchecked Sendable {
         return nil
     }
 
-    // Reads the Mach-O binary contents of an app bundle to extract its leaf signing certificate.
     private func readBinaryCertificate(at url: URL) -> ALTX509Certificate? {
         let executableURL: URL
         if url.pathExtension == "app" {
@@ -404,7 +396,6 @@ public final class CertificateManager: @unchecked Sendable {
             guard let derData = x509Cert.data else { continue }
             let details = parseCertificate(derData: derData)
             
-            // Filter out Root & Intermediate CA certificates
             let subjectDN = details.subject
             let isFilteredOut = subjectDN.contains("Root") || subjectDN.contains("Authority") || subjectDN.contains("Relations")
             
@@ -453,7 +444,6 @@ public final class CertificateManager: @unchecked Sendable {
         return !a.isEmpty && a == b
     }
 
-    /// Ghi file chứng chỉ cache vào App Group với cờ `.noFileProtection` để Phím tắt chạy lúc khóa màn hình đọc được 100% không bị chặn quyền (Error 257).
     public func persistUnlockedSigningCertificateCache(_ x509: ALTX509Certificate, to certURL: URL) {
         guard let derData = x509.data, !derData.isEmpty else { return }
         let fm = FileManager.default
@@ -487,7 +477,6 @@ public final class CertificateManager: @unchecked Sendable {
     ) -> ALTX509Certificate? {
         verboseLog("[CertificateManager] resolveSigningCertificate started for app: \(appName), isSelf: \(isSelf), bundleID: \(bundleID), recordedSerial: \(recordedSerial ?? "nil")")
 
-        // STEP 1: Mach-O Binary Check (Only for SideStore itself)
         if isSelf {
             if let machOCert = self.getSigningCertificate(at: Bundle.Info.activeBundleURL) {
                 return machOCert
@@ -497,7 +486,6 @@ public final class CertificateManager: @unchecked Sendable {
             }
         }
 
-        // STEP 2: App Group Cached Certificate Check (Mở khóa FileProtection để các lần chạy khóa màn hình sau luôn đọc mượt)
         let fm = FileManager.default
         if fm.fileExists(atPath: certURL.path) {
             try? fm.setAttributes([.protectionKey: FileProtectionType.none], ofItemAtPath: certURL.path)
@@ -512,7 +500,6 @@ public final class CertificateManager: @unchecked Sendable {
             }
         }
 
-        // STEP 3: Khôi phục theo Serial đã ghi trong CoreData từ RAM (activeCertificate), Keychain hoặc danh sách Portal vừa tải
         if self.activeCertificate == nil {
             _ = try? self.loadActiveCertificate()
         }
@@ -558,7 +545,6 @@ public final class CertificateManager: @unchecked Sendable {
                 return embedded
             }
         } else {
-            // STEP 4: Trường hợp bản ghi cũ trong DB chưa lưu Serial -> dùng chứng chỉ ký hiện hành và tự động hàn gắn lại file cache
             let candidate = fallbackX509
                 ?? self.activeCertificate?.certificate.x509
                 ?? self.getAllLocalX509Certificates().first
@@ -617,7 +603,6 @@ public final class CertificateManager: @unchecked Sendable {
     }
 }
 
-// MARK: - Private Domain Persistence Boundary Extension
 
 private extension CertificateManager {
     func getImportedCertificateSerials() -> [String] {

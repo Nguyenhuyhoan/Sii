@@ -19,6 +19,7 @@ public final class AppBootManager {
         set { lock.withLock { cachedNeedsPairingPrompt = newValue } }
     }
     
+
     private var cachedNeedsSideJITPrompt = false
     public var needsSideJITPrompt: Bool {
         get { lock.withLock { cachedNeedsSideJITPrompt } }

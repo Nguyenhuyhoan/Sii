@@ -13,7 +13,6 @@ import Minimuxer
 import Network
 import Darwin
 
-
 @available(iOS 16, tvOS 16, *)
 struct IntentError: Error, LocalizedError, CustomLocalizedStringResourceConvertible, Sendable
 {

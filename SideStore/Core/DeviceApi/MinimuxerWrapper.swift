@@ -3,8 +3,6 @@
 //  MinimuxerWrapper.swift
 //
 //  Created by Magesh K on 22/02/26.
-//  Copyright © 2026 SideStore. All rights reserved.
-//
 
 import Foundation
 import UIKit
@@ -12,6 +10,7 @@ import Network
 import Minimuxer
 import MinimuxerCommon
 import Combine
+
 
 public var selectedGatewayBackendCache: GatewayBackend = .idevice
 public var remotePairingPortCache: UInt16 = AppConstants.Minimuxer.remotePairingPort
@@ -70,7 +69,6 @@ private func resolveDiscoveredRemotePairingPort() async -> UInt16? {
     }
     
     let isAutomated = AutomatedExecutionScope.hasActiveAutomatedSession
-    // Cho phép dò cổng trên lo0 khi đang quản lý app HOẶC đang chạy Phím tắt tự động ngầm
     let isBackground = await MainActor.run { UIApplication.shared.applicationState == .background }
     if isBackground
         && !isAutomated
@@ -139,7 +137,6 @@ private func resolveDiscoveredRemotePairingPortThrottled() async -> UInt16? {
         let discovered = await resolveDiscoveredRemotePairingPort()
         remotePairingResolveLock.withLock {
             activeRemotePairingPortResolveTask = nil
-            // Nếu tìm thấy cổng thì khóa 30s; nếu chưa thấy thì chỉ nghỉ 3s để lần thử kế tiếp vẫn quét lại được
             lastRemotePairingPortResolveTime = (discovered != nil) ? Date() : Date().addingTimeInterval(-27.0)
         }
         return discovered
@@ -270,7 +267,6 @@ public func ensureMinimuxerReady() async throws {
     }
 }
 
-/// Kiểm tra kết nối Minimuxer thực sự thông suốt (dùng khi bắt đầu tiêm Profile ở Giai đoạn 2, kể cả khi bật Cellular Refresh)
 public func checkMinimuxerLiveReady() async throws {
     if CellularRefreshManager.shared.isEnabled && UserDefaults.standard.enableEMPforWireguard {
         throw OperationError.invalidVPN(
@@ -428,7 +424,6 @@ func installAppBundle(_ bundleId: String, appName: String) async throws {
     #endif
 }
 
-/// Bóc tách khóa UDID trực tiếp từ chuỗi XML/Plist của File Pairing hiện tại
 private func extractUDIDFromActivePairingFile() -> String? {
     guard let pairingString = PairingFileManager.shared.fetchPairingFile(),
           let data = pairingString.data(using: .utf8),
@@ -456,7 +451,6 @@ func fetchUDID(forceLive: Bool = false) async throws -> String {
     #else
     debugLog("[SideStore] fetchUDID() invoked (forceLive: \(forceLive))")
 
-    // Nếu bắt buộc kiểm tra kết nối sống (forceLive == true, ví dụ khi chờ Minimuxer sẵn sàng sau khi tắt 4G)
     if forceLive {
         return try await withRemotePairingRetry {
             let udid = try await minimuxer.core.fetchUDID()
@@ -469,8 +463,6 @@ func fetchUDID(forceLive: Bool = false) async throws -> String {
         }
     }
 
-    // Khi lấy UDID phục vụ Xác thực Apple / Xin Provisioning Profile / Ký IPA (forceLive == false):
-    // Nếu đang chạy tự động qua Phím tắt 6h sáng, ở Giai đoạn 1 4G hoặc không có Wi-Fi -> ưu tiên đọc tức thì (0ms) từ Pairing/Keychain để không bị treo TCP probe!
     let preferInstantCachedUDID = AutomatedExecutionScope.hasActiveAutomatedSession
         || CellularRefreshManager.shared.isShortcutTwoStageMode
         || !minimuxer.network.isWifiSatisfied
@@ -488,7 +480,6 @@ func fetchUDID(forceLive: Bool = false) async throws -> String {
         }
     }
 
-    // ƯU TIÊN 1 (Khi chạy thủ công trên màn hình và đang có Wi-Fi): Thử lấy trực tiếp từ Minimuxer
     if !preferInstantCachedUDID, let liveUDID = try? await minimuxer.core.fetchUDID() {
         let clean = liveUDID.trimmingCharacters(in: .whitespacesAndNewlines)
         if !clean.isEmpty {
@@ -498,21 +489,18 @@ func fetchUDID(forceLive: Bool = false) async throws -> String {
         }
     }
 
-    // ƯU TIÊN 2: Bóc trực tiếp UDID từ File Pairing gốc của máy
     if let pairingUDID = extractUDIDFromActivePairingFile() {
         Keychain.shared.deviceUDID = pairingUDID
         debugLog("[SideStore] fetchUDID() resolved from Priority 2 (Pairing File): \(pairingUDID)")
         return pairingUDID
     }
 
-    // ƯU TIÊN 3: Lấy từ Keychain.shared.deviceUDID đã lưu
     if let cachedUDID = Keychain.shared.deviceUDID?.trimmingCharacters(in: .whitespacesAndNewlines),
        !cachedUDID.isEmpty {
         debugLog("[SideStore] fetchUDID() resolved from Priority 3 (Keychain Cache): \(cachedUDID)")
         return cachedUDID
     }
 
-    // Nếu cả 3 nơi đều chưa có (trường hợp hiếm), thử lại qua RemotePairingRetry để báo lỗi chuẩn
     return try await withRemotePairingRetry {
         let udid = try await minimuxer.core.fetchUDID()
         let clean = udid.trimmingCharacters(in: .whitespacesAndNewlines)

@@ -3,9 +3,6 @@
 //  PipelineExecutor.swift
 //  SideStore
 //
-//  Created by Magesh K on 3/8/26.
-//  Copyright © 2026 SideStore. All rights reserved.
-//
 
 @preconcurrency import UIKit
 import SwiftUI
@@ -15,13 +12,11 @@ import Darwin
 import SideSign
 import Minimuxer
 
+
 final class PipelineExecutor: @unchecked Sendable {
     static let shared = PipelineExecutor()
     private init() {}
 
-    // Executes a flat list of `PipelineExecutionStep` items sequentially.
-    // NOTE: Each pipeline step is an atomic operation unit and CANNOT execute another pipeline step
-    //       nor trigger any standalone steps. Recursive step nesting or sub-pipeline invocation is strictly disallowed.
     @discardableResult
     func executePipeline(
         steps pipelineSteps: [PipelineExecutionStep],
@@ -36,8 +31,6 @@ final class PipelineExecutor: @unchecked Sendable {
         var didTurnOffCellularInSinglePipeline = false
         
         defer {
-            // Đảm bảo nếu luồng đơn lẻ (Refresh 1 app lẻ hoặc Cài IPA lẻ trên 4G) đã tắt 4G
-            // mà gặp lỗi dừng sớm trước khi về tới cuối PipelineRunner thì vẫn bật lại 4G an toàn.
             if didTurnOffCellularInSinglePipeline && !group.isCellularRefreshGroup {
                 Task {
                     await CellularRefreshManager.shared.turnOnDataIfNeeded()
@@ -119,16 +112,12 @@ final class PipelineExecutor: @unchecked Sendable {
                         || CellularRefreshManager.shared.isActivelyInjectingInBackground
                         || isAppInactive
                     
-                    // Khi chạy ngầm / qua Phím tắt trên màn hình khóa:
-                    // KHÔNG bật hộp thoại UI (tránh treo 24s) và ném thẳng lỗi thật về PipelineRunner / RefreshAllAppsIntent
-                    // (không ghi trùng LoggedError lần 1 ở đây vì PipelineRunner/ShortcutRefreshAuditRecorder sẽ ghi chuẩn xác nguyên nhân gốc).
                     if isRunningInBackgroundOrShortcut {
                         throw error
                     }
 
                     let actionTitle = Self.actionFailureTitle(for: operation)
                     
-                    // 1. Lưu lỗi trực tiếp vào CoreData (LoggedError) để hiển thị trong ErrorLogViewController (khi mở app trực tiếp)
                     await Self.recordDiagnosticErrorToDatabase(
                         for: group,
                         error: error,
@@ -137,7 +126,6 @@ final class PipelineExecutor: @unchecked Sendable {
                         operation: operation
                     )
                     
-                    // 2. Hiển thị bảng thông báo lỗi CSS duy nhất 1 lần với Chi tiết kỹ thuật trực tiếp (chỉ khi mở app trực tiếp)
                     await Self.presentDiagnosticErrorAlertOnce(
                         for: group,
                         phase: phase,
@@ -146,7 +134,6 @@ final class PipelineExecutor: @unchecked Sendable {
                         error: error
                     )
                     
-                    // 3. Ném lỗi cancelled để chặn Alert mặc định của hệ thống hiện trùng lặp
                     throw OperationError.cancelled
                 } else {
                     throw error
@@ -273,7 +260,6 @@ final class PipelineExecutor: @unchecked Sendable {
                 
             case .sendApp:
                 loggerType = SendAppOperation.self
-                // Nếu đang cài IPA qua 4G, tự động ngắt 4G sang VPN nội bộ trước khi đẩy IPA
                 if !CellularRefreshManager.shared.isShortcutTwoStageMode && CellularRefreshManager.shared.isCellularMode {
                     _ = await CellularRefreshManager.shared.turnOffDataIfNeeded()
                 }
@@ -303,8 +289,6 @@ final class PipelineExecutor: @unchecked Sendable {
                 
             case .refreshApp:
                 loggerType = RefreshAppOperation.self
-                // Nếu đang Refresh 1 app lẻ trực tiếp trên 4G (không nằm trong batch isCellularRefreshGroup),
-                // tự động tắt 4G sau khi đã tải xong Provisioning Profile từ Apple để tiêm Profile qua LocalDevVPN.
                 if !group.isCellularRefreshGroup &&
                    !CellularRefreshManager.shared.isShortcutTwoStageMode &&
                    CellularRefreshManager.shared.isCellularMode {
@@ -434,10 +418,8 @@ final class PipelineExecutor: @unchecked Sendable {
     }
 }
 
-// MARK: - 🛡️ HỆ THỐNG THÔNG BÁO LỖI TRỰC TIẾP (KHÔNG ĐOÁN MÒ, HIỆN RÕ CHI TIẾT KỸ THUẬT)
 extension PipelineExecutor {
 
-    // MARK: - 🔒 CHỐT CHẶN HIỂN THỊ & LƯU LOG 1 LẦN DUY NHẤT
     private static let alertStateLock = NSLock()
     private static var alertedGroupIDs: Set<ObjectIdentifier> = []
     private static var loggedDatabaseGroupIDs: Set<ObjectIdentifier> = []
@@ -446,9 +428,6 @@ extension PipelineExecutor {
     private static var lastAlertDismissTimestamp: CFAbsoluteTime = 0
     private static var lastDatabaseLogTimestamp: CFAbsoluteTime = 0
 
-    /// Kiểm tra xem bản thân `error` có phải là lỗi huỷ thật hay không.
-    /// Lưu ý: `NSURLErrorCancelled (-999)` khi `Task.isCancelled == false` KHÔNG phải lệnh huỷ của người dùng,
-    /// mà là iOS ngắt socket cũ khi Phím tắt vừa chuyển sóng Wi-Fi -> 4G (cần cho phép retry trên 4G).
     static func isCancellationError(_ error: Error) -> Bool {
         if error is CancellationError {
             return true
@@ -471,7 +450,6 @@ extension PipelineExecutor {
         return false
     }
 
-    /// Kiểm tra lỗi hết hạn phiên đăng nhập Apple ID trên cả tiếng Anh, tiếng Việt và mã lỗi nội bộ
     static func isAppleSessionExpiredError(_ error: Error) -> Bool {
         let tech = Self.extractTechnicalDetails(error)
         let combined = "\(tech.detailText) \(String(describing: error))".lowercased()
@@ -485,10 +463,7 @@ extension PipelineExecutor {
             || (combined.contains("phiên") && combined.contains("hết hạn"))
     }
 
-    /// Kiểm tra lỗi rớt gói mạng/DNS/TLS từ phía máy chủ Apple Developer (KHÔNG áp dụng cho lỗi Anisette vì AnisetteProvider đã tự failover toàn bộ dàn máy chủ!)
     static func isTransientWakeNetworkError(_ error: Error, for step: PipelineStep) -> Bool {
-        // CHỐT CHẶN TUYỆT ĐỐI: Mọi lỗi liên quan tới Anisette hoặc bị Apple từ chối OTP (-22410)
-        // đều KHÔNG ĐƯỢC tự retry lặp x3 ở đây — trả thẳng về PipelineRunner ngay lập tức!
         if AnisetteProvider.isAlreadyFailoverHandledError(error) {
             return false
         }
@@ -530,12 +505,12 @@ extension PipelineExecutor {
 
         if tech.domain == NSPOSIXErrorDomain {
             let posixTransientCodes: Set<Int> = [
-                Int(ECONNABORTED), // 53: Software caused connection abort (-1005 root cause on 4G NAT)
-                Int(ECONNRESET),   // 54: Connection reset by peer
-                Int(ETIMEDOUT),    // 60: Operation timed out
-                Int(ENETDOWN),     // 50: Network is down
-                Int(ENETUNREACH),  // 51: Network is unreachable
-                Int(EPIPE)         // 32: Broken pipe
+                Int(ECONNABORTED),
+                Int(ECONNRESET),
+                Int(ETIMEDOUT),
+                Int(ENETDOWN),
+                Int(ENETUNREACH),
+                Int(EPIPE)
             ]
             if posixTransientCodes.contains(tech.code) {
                 return true
@@ -553,7 +528,6 @@ extension PipelineExecutor {
             || (!Task.isCancelled && lowerCombined.contains("cancelled"))
     }
 
-    /// Kiểm tra xem `RefreshGroup` này đã từng hiển thị bảng thông báo lỗi hay chưa
     static func hasPresentedAlert(for group: RefreshGroup) -> Bool {
         let groupID = ObjectIdentifier(group)
         return alertStateLock.withLock {
@@ -622,8 +596,8 @@ extension PipelineExecutor {
     }
 
     enum MonitoredPhase: Sendable {
-        case authorization  // BƯỚC 1: Xin cấp phép & Chuẩn bị (10% - 30%)
-        case systemPush     // BƯỚC 2: Ký & Đẩy vào hệ thống (70% - 85%)
+        case authorization
+        case systemPush
         
         var title: String {
             switch self {
@@ -665,7 +639,6 @@ extension PipelineExecutor {
         }
     }
 
-    // MARK: - 🏷️ TẠO TIÊU ĐỀ TRỰC DIỆN: "Không thể cài đặt...", "Không thể làm mới..."
     static func actionFailureTitle(for operation: AppOperation) -> String {
         let appName = operation.app.name
         switch operation {
@@ -710,7 +683,6 @@ extension PipelineExecutor {
         return "Không thể cài đặt \(trimmed)"
     }
 
-    /// Trích xuất đầy đủ chi tiết kỹ thuật thực tế của lỗi (bao gồm cả lỗi con bên trong)
     static func extractTechnicalDetails(_ error: Error) -> (code: Int, domain: String, detailText: String) {
         let nsError = error as NSError
         var deepestCode = nsError.code
@@ -749,7 +721,6 @@ extension PipelineExecutor {
         return (deepestCode, deepestDomain, resolvedText)
     }
 
-    // MARK: - 💾 LƯU TRỰC TIẾP LỖI VÀO COREDATA (`LoggedError`) CHO `ErrorLogViewController`
     static func recordDiagnosticErrorToDatabase(
         for group: RefreshGroup?,
         error: Error,
@@ -800,7 +771,6 @@ extension PipelineExecutor {
         let cleanDomain = nsError.domain.isEmpty ? techInfo.domain : nsError.domain
         let cleanCode = (nsError.code != 0) ? nsError.code : techInfo.code
         
-        // Chỉ lưu chuỗi String chuẩn NSSecureCoding vào userInfo để CoreData lưu an toàn 100%
         let cleanUserInfo: [String: Any] = [
             NSLocalizedFailureErrorKey: failureTitle,
             NSLocalizedFailureReasonErrorKey: failureTitle,
@@ -893,7 +863,6 @@ extension PipelineExecutor {
         }
     }
 
-    /// Hiển thị Bảng Thông Báo Lỗi **CHỈ 1 LẦN DUY NHẤT** cho mỗi `RefreshGroup`
     @MainActor
     static func presentDiagnosticErrorAlertOnce(
         for group: RefreshGroup?,
@@ -915,7 +884,6 @@ extension PipelineExecutor {
             return .install
         }()
         
-        // Đảm bảo lỗi từ cả các bước ngoài executePipeline (như .injectBatchProfiles) cũng được lưu vào CoreData
         await Self.recordDiagnosticErrorToDatabaseCore(
             for: group,
             error: error,
@@ -928,7 +896,6 @@ extension PipelineExecutor {
             fallbackApp: nil
         )
         
-        // Tuyệt đối không bật hộp thoại UI chờ bấm nút khi đang chạy ngầm dưới màn hình khóa hoặc chạy qua Phím tắt
         if CellularRefreshManager.shared.isShortcutTwoStageMode
             || CellularRefreshManager.shared.isActivelyInjectingInBackground
             || UIApplication.shared.applicationState != .active
@@ -1030,12 +997,11 @@ extension PipelineExecutor {
     }
 }
 
-// MARK: - 🎨 GIAO DIỆN BẢNG THÔNG BÁO (HIỂN THỊ TRỰC TIẾP TIÊU ĐỀ & CHI TIẾT KỸ THUẬT)
 private enum CSSErrorTheme {
     static let cornerRadius: CGFloat = 15.0
-    static let primary = SwiftUI.Color(red: 0/255, green: 123/255, blue: 255/255)       // #007bff
-    static let secondary = SwiftUI.Color(red: 111/255, green: 66/255, blue: 193/255)    // #6f42c1
-    static let red = SwiftUI.Color(red: 220/255, green: 53/255, blue: 69/255)           // #dc3545
+    static let primary = SwiftUI.Color(red: 0/255, green: 123/255, blue: 255/255)
+    static let secondary = SwiftUI.Color(red: 111/255, green: 66/255, blue: 193/255)
+    static let red = SwiftUI.Color(red: 220/255, green: 53/255, blue: 69/255)
     static let pureBlack = SwiftUI.Color.black
     static let cardBackground = SwiftUI.Color.white
     static let innerRowBackground = SwiftUI.Color(red: 246/255, green: 248/255, blue: 251/255)

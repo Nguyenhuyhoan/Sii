@@ -3,9 +3,6 @@
 //  AppBootManager.swift
 //  SideStore
 //
-//  Created by Magesh K on 9/7/26.
-//  Copyright © 2026 SideStore. All rights reserved.
-//
 
 import Foundation
 import UIKit
@@ -35,12 +32,48 @@ public final class AppBootManager {
             forName: UIApplication.didBecomeActiveNotification,
             object: nil,
             queue: .main
-        ) { _ in
+        ) { [weak self] _ in
             guard UIApplication.shared.applicationState == .active else { return }
-            Task.detached(priority: .utility) {
-                AnisetteBackgroundFileProtection.relaxSideStoreIdentityDirectories()
-                await AnisetteServersManager.shared.ensureEmergencyBackupOnForegroundOpen()
-                await AnisetteProvider.prebakeIdentitiesForAllAliveServersInForeground()
+            self?.triggerGoldenKeyForegroundWarmup()
+        }
+    }
+
+    private nonisolated func triggerGoldenKeyForegroundWarmup() {
+        Task.detached(priority: .utility) {
+            final class WarmupTaskBox: @unchecked Sendable {
+                private let lock = NSLock()
+                private var id: UIBackgroundTaskIdentifier = .invalid
+                func set(_ newID: UIBackgroundTaskIdentifier) { lock.withLock { id = newID } }
+                func take() -> UIBackgroundTaskIdentifier {
+                    lock.withLock {
+                        let current = id
+                        id = .invalid
+                        return current
+                    }
+                }
+            }
+
+            let box = WarmupTaskBox()
+            let taskID = await MainActor.run {
+                UIApplication.shared.beginBackgroundTask(withName: "com.sidestore.anisette.golden-prebake") {
+                    let expiredID = box.take()
+                    if expiredID != .invalid {
+                        UIApplication.shared.endBackgroundTask(expiredID)
+                    }
+                }
+            }
+            box.set(taskID)
+
+            AnisetteBackgroundFileProtection.relaxSideStoreIdentityDirectories()
+            _ = AnisetteConfigManager.shared.currentIdentitySnapshot()
+            await AnisetteServersManager.shared.ensureEmergencyBackupOnForegroundOpen()
+            await AnisetteProvider.prebakeIdentitiesForAllAliveServersInForeground()
+
+            let finishedID = box.take()
+            if finishedID != .invalid {
+                await MainActor.run {
+                    UIApplication.shared.endBackgroundTask(finishedID)
+                }
             }
         }
     }
@@ -53,8 +86,6 @@ public final class AppBootManager {
         let preferred = PairingFileManager.shared.preferredProtocol
         try await minimuxerStart(pairingFile, preferred: preferred)
         
-        // Ưu tiên lấy UDID từ Keychain cache (forceLive: false) để mở app nhanh.
-        // Ở Giai đoạn 1 chạy Phím tắt qua 4G (chưa có LocalDevVPN), bỏ qua forceLive: true để không bị nghẽn socket chờ Minimuxer.
         do {
             if let udid = try? await fetchUDID(forceLive: false), !udid.isEmpty {
                 self.needsPairingPrompt = false
@@ -110,14 +141,12 @@ public final class AppBootManager {
     
     public nonisolated func performBootSequence() async {
         AnisetteBackgroundFileProtection.relaxSideStoreIdentityDirectories()
+        _ = AnisetteConfigManager.shared.currentIdentitySnapshot()
         let isForegroundActive = await MainActor.run {
             UIApplication.shared.applicationState == .active
         }
         if isForegroundActive {
-            Task.detached(priority: .utility) {
-                await AnisetteServersManager.shared.ensureEmergencyBackupOnForegroundOpen()
-                await AnisetteProvider.prebakeIdentitiesForAllAliveServersInForeground()
-            }
+            self.triggerGoldenKeyForegroundWarmup()
         }
 
         PairingFileManager.shared.migratePairingFilesIfNeeded()

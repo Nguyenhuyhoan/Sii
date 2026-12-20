@@ -3,9 +3,6 @@
 //  CellularRefreshManager.swift
 //  SideStore
 //
-//  Created by Magesh K on 4/9/26.
-//  Copyright © 2026 SideStore. All rights reserved.
-//
 
 import Foundation
 import UIKit
@@ -18,7 +15,7 @@ private struct PersistedProfileBatch: Codable {
     let timestamp: TimeInterval
 }
 
-/// Theo dõi chu kỳ SideStore nhường màn hình cho Phím tắt và quay trở lại Foreground
+
 private final class ShortcutTransitionTracker: @unchecked Sendable {
     private let lock = NSLock()
     private var _didResignActive = false
@@ -70,7 +67,6 @@ public final class CellularRefreshManager: @unchecked Sendable {
         set { lock.withLock { cachedDidTurnOffData = newValue } }
     }
 
-    // --- LƯU TRỮ TẠM CHO SHORTCUT 2 GIAI ĐOẠN ---
     private var cachedShortcutMode = false
     public var isShortcutTwoStageMode: Bool {
         get { lock.withLock { cachedShortcutMode } }
@@ -112,7 +108,6 @@ public final class CellularRefreshManager: @unchecked Sendable {
                 let now = Date().timeIntervalSince1970
                 let maxAge: TimeInterval = 300
 
-                // Ưu tiên đọc từ RAM trước để giữ trọn vẹn certStatus giữa Giai đoạn 1 và Giai đoạn 2
                 if let mem = inMemoryStagedSnapshot {
                     if (now - mem.timestamp) <= maxAge {
                         return mem.batches
@@ -146,7 +141,6 @@ public final class CellularRefreshManager: @unchecked Sendable {
                     try? fm.removeItem(at: fileURL)
                 } else {
                     let now = Date().timeIntervalSince1970
-                    // Xóa tham chiếu NSManagedObject (app: nil) để an toàn khác Context ở Giai đoạn 2 nhưng giữ nguyên certStatus
                     let cleanBatches = newValue.map {
                         PendingProfileBatch(bundleID: $0.bundleID, profiles: $0.profiles, app: nil, certStatus: $0.certStatus)
                     }
@@ -171,7 +165,6 @@ public final class CellularRefreshManager: @unchecked Sendable {
 
     private init() {}
 
-    // --- CẤU HÌNH & TRẠNG THÁI ---
     public var isSupported: Bool {
         #if os(tvOS)
         return false
@@ -194,7 +187,6 @@ public final class CellularRefreshManager: @unchecked Sendable {
         UserDefaults.standard.isCellularRefreshEnabled = enabled
     }
 
-    // --- QUẢN LÝ PHÍM TẮT (SHORTCUTS) ---
     public static func sanitizeShortcutName(_ name: String, fallback: String = "") -> String {
         let cleaned = name.components(separatedBy: .controlCharacters).joined()
                           .trimmingCharacters(in: .whitespacesAndNewlines)
@@ -251,7 +243,6 @@ public final class CellularRefreshManager: @unchecked Sendable {
         return await openShortcut(url: url)
     }
 
-    // --- CẤU HÌNH ĐỘ TRỄ (GIỮ LẠI ĐỂ TƯƠNG THÍCH UI SETTINGS) ---
     public var turnOffDataBaseDelayOverride: TimeInterval? {
         (UserDefaults.standard.object(forKey: "turnOffDataBaseDelayOverride") as? Double).map { max(0, $0) }
     }
@@ -288,9 +279,6 @@ public final class CellularRefreshManager: @unchecked Sendable {
         try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
     }
 
-    // --- KIỂM TRA MẠNG & MINIMUXER ---
-    /// Kiểm tra tầng nhân iOS xem giao diện dữ liệu di động chính (`pdp_ip0`) còn giữ IP hay đã ngắt hoàn toàn
-    /// (Bỏ qua pdp_ip1, pdp_ip2... vì đó là cổng VoLTE/IMS luôn giữ IP kể cả khi đã tắt 4G)
     public static func hasActiveCellularInterface() -> Bool {
         var ifaddr: UnsafeMutablePointer<ifaddrs>?
         guard getifaddrs(&ifaddr) == 0, let firstAddr = ifaddr else { return false }
@@ -320,7 +308,6 @@ public final class CellularRefreshManager: @unchecked Sendable {
         return false
     }
 
-    /// Mở Phím tắt và chờ chu trình: SideStore -> Phím tắt -> Quay lại SideStore (.active)
     private func runShortcutWithRoundTrip(_ action: () async -> Bool) async -> Bool {
         let wasActive = await MainActor.run { UIApplication.shared.applicationState == .active }
         let tracker = ShortcutTransitionTracker()
@@ -330,13 +317,11 @@ public final class CellularRefreshManager: @unchecked Sendable {
         let success = await action()
         guard success, wasActive else { return success }
 
-        // 1. Đợi tối đa 1.5s để chuyển sang Phím tắt
         let leaveDeadline = Date().addingTimeInterval(1.5)
         while !tracker.didResignActive && Date() < leaveDeadline {
             await sleep(0.08)
         }
 
-        // 2. Đợi Phím tắt chạy xong và đưa SideStore trở lại trạng thái .active (tối đa 10s)
         if tracker.didResignActive {
             let returnDeadline = Date().addingTimeInterval(10.0)
             while Date() < returnDeadline {
@@ -353,7 +338,6 @@ public final class CellularRefreshManager: @unchecked Sendable {
         let deadline = Date().addingTimeInterval(timeout)
 
         if case .success(true) = await minimuxer.core.isReady(withNetworkCheck: false) {
-            // Đã sẵn sàng
         } else if let pf = PairingFileManager.shared.fetchPairingFile() {
             try? await AppBootManager.shared.startMinimuxer(pairingFile: pf)
         }
@@ -365,7 +349,6 @@ public final class CellularRefreshManager: @unchecked Sendable {
         while !Task.isCancelled && Date() < deadline {
             await minimuxer.network.refreshEndpoint()
             if (try? await fetchUDID(forceLive: true)) != nil {
-                // Thêm đệm ngắn sau khi lockdown thông suốt để các dịch vụ con (RwAfc/misagent) ổn định hẳn
                 await sleep(settleDelay)
                 debugLog("[CellularRefreshManager] Minimuxer live lockdown connection is ready.")
                 return true
@@ -382,24 +365,18 @@ public final class CellularRefreshManager: @unchecked Sendable {
         debugLog("[CellularRefreshManager] Resetting Minimuxer session for LocalDevVPN...")
         resetRemotePairingPortResolveThrottle()
         try? await minimuxerStop()
-        // Đợi ngắn để OS thu hồi hoàn toàn các file descriptor / socket cũ tránh lỗi MinimuxerError 35 (EAGAIN)
         let stopCooldown: TimeInterval = AutomatedExecutionScope.hasActiveAutomatedSession ? 0.22 : 0.35
         await sleep(stopCooldown)
         guard !Task.isCancelled else { return false }
-        // Giao trực tiếp cho waitForMinimuxerReady gọi startMinimuxer đúng 1 lần duy nhất (tránh gọi startMinimuxer chồng chéo 2 lần)
         return await waitForMinimuxerReady(timeout: timeout)
     }
 
-    // --- PUBLIC APIS ---
     @discardableResult
     public func turnOffDataIfNeeded(addOnDelay: TimeInterval = 0) async -> Bool {
         guard !isShortcutTwoStageMode, isSupported, isEnabled else {
             return false
         }
 
-        // CHỐT CHẶN CHỐNG TẮT 4G 2 LẦN:
-        // Khi PipelineExecutor vừa gọi turnOffDataIfNeeded() xong, đến lượt SendAppOperation gọi lại,
-        // cờ didTurnOffData đã là true -> Tuyệt đối không mở Phím tắt lần 2, chỉ đảm bảo Minimuxer sẵn sàng!
         if didTurnOffData {
             _ = await waitForMinimuxerReady(timeout: 5.0)
             return false
@@ -414,13 +391,11 @@ public final class CellularRefreshManager: @unchecked Sendable {
 
         didTurnOffData = true
 
-        // Đợi iOS thu hồi hoàn toàn địa chỉ IP khỏi cổng 4G chính pdp_ip0 (tối đa 5s)
         let dropDeadline = Date().addingTimeInterval(5.0)
         while Self.hasActiveCellularInterface() && Date() < dropDeadline {
             await sleep(0.2)
         }
 
-        // Nghỉ đệm để bảng định tuyến chuyển hẳn sang utun (LocalDevVPN)
         let customDelay = turnOffDataBaseDelayOverride ?? 1.0
         await sleep(max(1.0, customDelay) + addOnDelay)
 
@@ -432,7 +407,6 @@ public final class CellularRefreshManager: @unchecked Sendable {
     public func turnOnDataIfNeeded(addOnDelay: TimeInterval = 0) async -> Bool {
         guard !isShortcutTwoStageMode, didTurnOffData else { return false }
 
-        // Đảm bảo app đang ở trạng thái .active trước khi gọi mở URL Phím tắt (tối đa 2.25s)
         for _ in 0..<15 {
             if await MainActor.run(body: { UIApplication.shared.applicationState == .active }) {
                 break

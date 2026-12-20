@@ -1975,9 +1975,11 @@ struct GitHubQAForumView: SwiftUI.View {
     @State private var showPhotoPicker = false
     @State private var fullScreenImageURL: String? = nil
     @State private var inputFieldHeight: CGFloat = 38
-    @State private var isInitialPositionReady = false
+    @State private var hasLoadedInitialBatch = false
+    @State private var lastObservedNewestTimestamp: Int64 = 0
 
     private let bottomAnchorID = "QAForumBottomAnchor_End"
+    private let topAnchorID = "QAForumTopAnchor_Start"
 
     var body: some SwiftUI.View {
         ZStack(alignment: .top) {
@@ -2046,7 +2048,6 @@ struct GitHubQAForumView: SwiftUI.View {
             vm.stopConnection()
         }
         .onDisappear {
-            isInitialPositionReady = false
             vm.stopConnection()
         }
     }
@@ -2055,13 +2056,13 @@ struct GitHubQAForumView: SwiftUI.View {
         var transaction = Transaction()
         transaction.disablesAnimations = true
         withTransaction(transaction) {
-            proxy.scrollTo(bottomAnchorID, anchor: .bottom)
+            proxy.scrollTo(bottomAnchorID, anchor: .top)
         }
     }
 
     private func smoothScrollToBottom(_ proxy: ScrollViewProxy) {
         withAnimation(.spring(response: 0.30, dampingFraction: 0.88)) {
-            proxy.scrollTo(bottomAnchorID, anchor: .bottom)
+            proxy.scrollTo(bottomAnchorID, anchor: .top)
         }
     }
 
@@ -2123,49 +2124,55 @@ struct GitHubQAForumView: SwiftUI.View {
             ZStack(alignment: .top) {
                 ScrollView(showsIndicators: false) {
                     VStack(spacing: 12) {
-                        if vm.messages.isEmpty && !vm.isLoadingHistory {
-                            emptyQAPlaceholder
-                                .padding(.top, 78)
-                        } else {
-                            ForEach(vm.messages) { msg in
-                                LiveChatBubbleRow(
-                                    msg: msg,
-                                    isMe: msg.senderId == vm.currentUser?.uid,
-                                    onReply: {
-                                        if vm.currentUser != nil {
-                                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                                            withAnimation(.easeInOut(duration: 0.18)) {
-                                                vm.replyingTo = msg
-                                            }
-                                        }
-                                    },
-                                    onDelete: {
-                                        vm.deleteOwnMessage(msg)
-                                    },
-                                    onTapImage: { imageURL in
-                                        fullScreenImageURL = imageURL
-                                    }
-                                )
-                                .equatable()
-                                .id(msg.id)
-                            }
-                        }
-
                         SwiftUI.Color.clear
                             .frame(height: 1)
                             .id(bottomAnchorID)
+
+                        ForEach(vm.messages.reversed()) { msg in
+                            LiveChatBubbleRow(
+                                msg: msg,
+                                isMe: msg.senderId == vm.currentUser?.uid,
+                                onReply: {
+                                    if vm.currentUser != nil {
+                                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                                        withAnimation(.easeInOut(duration: 0.18)) {
+                                            vm.replyingTo = msg
+                                        }
+                                    }
+                                },
+                                onDelete: {
+                                    vm.deleteOwnMessage(msg)
+                                },
+                                onTapImage: { imageURL in
+                                    fullScreenImageURL = imageURL
+                                }
+                            )
+                            .equatable()
+                            .scaleEffect(x: 1, y: -1)
+                            .id(msg.id)
+                        }
+
+                        SwiftUI.Color.clear
+                            .frame(height: 34)
+                            .id(topAnchorID)
                     }
+                    .frame(maxWidth: .infinity)
                     .padding(.horizontal, 14)
-                    .padding(.top, 46)
-                    .padding(.bottom, 12)
                 }
-                .opacity(isInitialPositionReady ? 1 : 0.001)
+                .scaleEffect(x: 1, y: -1)
                 .background(SwiftUI.Color.clear)
                 .simultaneousGesture(
                     DragGesture(minimumDistance: 10).onChanged { _ in
                         UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
                     }
                 )
+
+                if vm.messages.isEmpty && !vm.isLoadingHistory {
+                    emptyQAPlaceholder
+                        .padding(.top, 124)
+                        .padding(.horizontal, 14)
+                        .allowsHitTesting(false)
+                }
 
                 if vm.isLoadingHistory {
                     VStack(spacing: 9) {
@@ -2182,14 +2189,12 @@ struct GitHubQAForumView: SwiftUI.View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
 
-                if !vm.messages.isEmpty && isInitialPositionReady {
+                if !vm.messages.isEmpty {
                     VStack(spacing: 8) {
                         SwiftUI.Button {
-                            if let firstID = vm.messages.first?.id {
-                                UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                                withAnimation(.spring(response: 0.32, dampingFraction: 0.85)) {
-                                    proxy.scrollTo(firstID, anchor: .top)
-                                }
+                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                            withAnimation(.spring(response: 0.32, dampingFraction: 0.85)) {
+                                proxy.scrollTo(topAnchorID, anchor: .bottom)
                             }
                         } label: {
                             ZStack {
@@ -2234,43 +2239,33 @@ struct GitHubQAForumView: SwiftUI.View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(SwiftUI.Color.clear)
             .onAppear {
-                if vm.messages.isEmpty {
-                    isInitialPositionReady = true
-                } else {
-                    isInitialPositionReady = false
+                if !hasLoadedInitialBatch && !vm.messages.isEmpty {
+                    hasLoadedInitialBatch = true
+                    lastObservedNewestTimestamp = vm.messages.last?.timestampMs ?? 0
                     snapToBottomWithoutJitter(proxy)
-                    DispatchQueue.main.async {
-                        snapToBottomWithoutJitter(proxy)
-                        withAnimation(.easeOut(duration: 0.14)) {
-                            isInitialPositionReady = true
-                        }
-                    }
-                }
-            }
-            .onChange(of: vm.messages.count) { newCount in
-                guard newCount > 0 else { return }
-                if !isInitialPositionReady {
-                    snapToBottomWithoutJitter(proxy)
-                    DispatchQueue.main.async {
-                        snapToBottomWithoutJitter(proxy)
-                        withAnimation(.easeOut(duration: 0.14)) {
-                            isInitialPositionReady = true
-                        }
-                    }
-                } else {
-                    DispatchQueue.main.async {
-                        smoothScrollToBottom(proxy)
-                    }
                 }
             }
             .onChange(of: vm.messages.last?.id) { lastID in
-                guard lastID != nil, isInitialPositionReady else { return }
-                DispatchQueue.main.async {
-                    smoothScrollToBottom(proxy)
+                guard lastID != nil else {
+                    lastObservedNewestTimestamp = 0
+                    return
+                }
+                let newestTs = vm.messages.last?.timestampMs ?? 0
+                if !hasLoadedInitialBatch {
+                    hasLoadedInitialBatch = true
+                    lastObservedNewestTimestamp = newestTs
+                    snapToBottomWithoutJitter(proxy)
+                } else if newestTs >= lastObservedNewestTimestamp {
+                    lastObservedNewestTimestamp = newestTs
+                    DispatchQueue.main.async {
+                        smoothScrollToBottom(proxy)
+                    }
+                } else {
+                    lastObservedNewestTimestamp = newestTs
                 }
             }
             .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
-                guard !vm.messages.isEmpty, isInitialPositionReady else { return }
+                guard !vm.messages.isEmpty else { return }
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.06) {
                     smoothScrollToBottom(proxy)
                 }

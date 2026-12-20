@@ -2,9 +2,6 @@
 //  CacheSigningCertOperation.swift
 //  SideStore
 //
-//  Created by Magesh K on 8/5/26.
-//  Copyright © 2026 SideStore. All rights reserved.
-//
 
 import Foundation
 import CoreData
@@ -18,6 +15,7 @@ final class CacheSigningCertOperation: BasePipelineOperation<InstallAppOperation
             let elapsed = CFAbsoluteTimeGetCurrent() - startTime
             debugLog("[CacheSigningCertOperation] execute() took: \(String(format: "%.3fs", elapsed))")
         }
+
         try await super.executePreconditionCheck(parentProgress: parentProgress)
         
         guard let installedApp = self.context.installedApp else {
@@ -39,7 +37,6 @@ final class CacheSigningCertOperation: BasePipelineOperation<InstallAppOperation
             return
         }
         
-        // 1. Resolve the certificate used for signing this app
         guard let cert = self.context.targetSigningCertificate else
         {
             throw OperationError.invalidParameters("CacheSigningCertOperation: No signing certificate found in context.")
@@ -50,7 +47,6 @@ final class CacheSigningCertOperation: BasePipelineOperation<InstallAppOperation
             return
         }
         
-        // 2. Resolve target App Group directory and persist with `.noFileProtection` so locked-screen Shortcut runs can always read it
         let certDirectory = certURL.deletingLastPathComponent()
         
         do {

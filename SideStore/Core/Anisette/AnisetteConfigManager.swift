@@ -1861,6 +1861,7 @@ public actor AnisetteConfigManager {
         ud.customAnisetteRoutingInfo  = nil
         deleteConfigFile()
 
+
         let config = AnisetteConfig(
             clientInfo: AppConstants.Anisette.defaultClientInfo,
             userAgent: AppConstants.Anisette.defaultUserAgent

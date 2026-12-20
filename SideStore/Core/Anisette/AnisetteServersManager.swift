@@ -2,9 +2,6 @@
 //  AnisetteServersManager.swift
 //  SideStore
 //
-//  Created by Magesh K on 28/07/26.
-//  Copyright © 2026 SideStore. All rights reserved.
-//
 
 import Foundation
 
@@ -91,7 +88,6 @@ public actor AnisetteServersManager {
         return trimmed.lowercased()
     }
 
-    // MARK: - Local Persistence & In-Memory Caching
 
     private func decodeServerItems(from data: Data) -> [AnisetteServerItem] {
         let decoder = Foundation.JSONDecoder()
@@ -120,7 +116,6 @@ public actor AnisetteServersManager {
 
         let fileManager = FileManager.default
 
-        // If user-facing file was deleted by user, restore from private internal mirror backup
         if !fileManager.fileExists(atPath: userFacingFileURL.path) && fileManager.fileExists(atPath: privateBackupFileURL.path) {
             try? fileManager.copyItem(at: privateBackupFileURL, to: userFacingFileURL)
             try? fileManager.setAttributes(
@@ -141,7 +136,6 @@ public actor AnisetteServersManager {
             }
         }
 
-        // Lock-screen fallback if file read is temporarily unavailable
         if let mirrorData = UserDefaults.standard.data(forKey: lockScreenLocalMirrorKey) {
             let mirrored = decodeServerItems(from: mirrorData)
             if !mirrored.isEmpty {
@@ -159,11 +153,8 @@ public actor AnisetteServersManager {
         let encoder = Foundation.JSONEncoder()
         encoder.outputFormatting = .prettyPrinted
         if let data = try? encoder.encode(items) {
-            // 1. Write to user-facing Documents directory (readable after first unlock for 6 AM Shortcut)
             try? data.write(to: userFacingFileURL, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
-            // 2. Mirror write to internal Application Support backup directory
             try? data.write(to: privateBackupFileURL, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
-            // 3. Mirror to UserDefaults for guaranteed lock-screen availability
             UserDefaults.standard.set(data, forKey: lockScreenLocalMirrorKey)
         }
 
@@ -181,7 +172,6 @@ public actor AnisetteServersManager {
         return servers.filter { !$0.isHidden }.map(\.address)
     }
 
-    // MARK: - Offline File Mode State Keys
 
     private let isOfflineModeKey = "AnisetteServersManager.isOfflineMode"
     private let importedFileNameKey = "AnisetteServersManager.importedFileName"
@@ -235,7 +225,6 @@ public actor AnisetteServersManager {
 
         let importedItems = parsedServers.map { AnisetteServerItem(name: $0.name, address: $0.address, isHidden: false) }
         saveLocalServers(importedItems)
-        // Save raw imported file backup for Reset feature
         try? data.write(to: rawImportedBackupFileURL, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
         self.isOfflineMode = true
         self.importedFileName = filename
@@ -331,7 +320,6 @@ public actor AnisetteServersManager {
         UserDefaults.standard.menuAnisetteList = AnisetteServersManager.defaultSource
     }
 
-    // MARK: - Remote Fetching & Public Internet Check
 
     private func parseRemoteServerPayload(_ data: Data, sourceDescription: String) throws -> [Server] {
         let decoder = Foundation.JSONDecoder()
@@ -391,10 +379,16 @@ public actor AnisetteServersManager {
             config.timeoutIntervalForRequest = timeoutInterval
             config.timeoutIntervalForResource = timeoutInterval
             config.waitsForConnectivity = false
+            config.allowsCellularAccess = true
+            config.allowsExpensiveNetworkAccess = true
+            config.allowsConstrainedNetworkAccess = true
             let session = URLSession(configuration: config)
             defer { session.finishTasksAndInvalidate() }
             (data, response) = try await session.data(for: request)
         } else {
+            request.allowsCellularAccess = true
+            request.allowsExpensiveNetworkAccess = true
+            request.allowsConstrainedNetworkAccess = true
             (data, response) = try await URLSession.shared.data(for: request)
         }
 
@@ -413,6 +407,9 @@ public actor AnisetteServersManager {
         var request = URLRequest(url: url)
         request.timeoutInterval = 3.0
         request.httpMethod = "HEAD"
+        request.allowsCellularAccess = true
+        request.allowsExpensiveNetworkAccess = true
+        request.allowsConstrainedNetworkAccess = true
         do {
             let (_, response) = try await URLSession.shared.data(for: request)
             if let httpResp = response as? HTTPURLResponse, (200...399).contains(httpResp.statusCode) {
@@ -424,7 +421,6 @@ public actor AnisetteServersManager {
         }
     }
 
-    // MARK: - Smart Syncing
 
     @discardableResult
     public func syncWithRemote(sourceURLString: String? = nil, forceRemote: Bool = false) async throws -> [AnisetteServerItem] {
@@ -448,7 +444,6 @@ public actor AnisetteServersManager {
         var mergedItems: [AnisetteServerItem] = []
         var remainingRemote = remoteServers
 
-        // 1. Preserve local user preferences (ordering and hidden status) for existing servers
         for local in localItems {
             if let remoteIndex = remainingRemote.firstIndex(where: { $0.address == local.address }) {
                 let remote = remainingRemote.remove(at: remoteIndex)
@@ -458,7 +453,6 @@ public actor AnisetteServersManager {
             }
         }
 
-        // 2. Append newly added remote servers
         for newRemote in remainingRemote {
             mergedItems.append(AnisetteServerItem(name: newRemote.name, address: newRemote.address, isHidden: false))
         }
@@ -467,9 +461,7 @@ public actor AnisetteServersManager {
         return mergedItems
     }
 
-    // MARK: - Triggered Syncs
 
-    /// Kicks off background sync on app boot if > 24 hours ago OR if previous sync failed/interrupted
     public func performDailySyncIfNeeded() async {
         if isOfflineMode {
             return
@@ -494,8 +486,6 @@ public actor AnisetteServersManager {
         }
     }
 
-    /// Triggered when FetchAnisetteDataOperation encounters no working server.
-    /// Rate-limited to once per 15 minutes and ignores duplicate requests while syncing.
     public func syncOnFailureIfNeeded() async {
         if isOfflineMode {
             return
@@ -524,7 +514,6 @@ public actor AnisetteServersManager {
         }
     }
 
-    // MARK: - Emergency GitHub Backup & Overnight Failover Support
 
     private func loadEmergencyBackupItems() -> [AnisetteServerItem] {
         if let cached = inMemoryEmergencyBackupCache, !cached.isEmpty {
@@ -578,7 +567,6 @@ public actor AnisetteServersManager {
         }
     }
 
-    /// Prepares lock-screen readable mirror of in-app servers without downloading redundant GitHub `servers.json`.
     public func ensureEmergencyBackupOnForegroundOpen() async {
         hardenExistingFilesForLockScreen()
 
@@ -590,7 +578,6 @@ public actor AnisetteServersManager {
         hardenExistingFilesForLockScreen()
     }
 
-    /// Returns all visible/active in-app server URLs for daytime pre-baking of per-server `adi.pb` identities.
     public func getAllCandidateServerURLsForPrebaking() -> [String] {
         var seen = Set<String>()
         var ordered: [String] = []
@@ -610,7 +597,6 @@ public actor AnisetteServersManager {
             }
         }
 
-        // Primary selected server first so it is always pre-baked first
         appendURL(UserDefaults.standard.menuAnisetteURL)
         for url in getActiveServerURLs() {
             appendURL(url)
@@ -626,8 +612,6 @@ public actor AnisetteServersManager {
         return ordered
     }
 
-    /// Returns all in-app Anisette server URLs immediately (< 1ms, zero network)
-    /// for instant scouting when the primary server stalls or fails.
     public func getCachedEmergencyCandidateURLs(excluding excludedURLs: Set<String> = []) -> [String] {
         let normalizedExcluded = Set(excludedURLs.map { Self.normalizeServerURLString($0) })
         var seen = normalizedExcluded
@@ -648,26 +632,33 @@ public actor AnisetteServersManager {
             }
         }
 
-        // 1. Currently selected URL & visible active servers configured inside the app
-        appendCandidate(UserDefaults.standard.menuAnisetteURL)
+        let preferredCurrent = UserDefaults.standard.menuAnisetteURL
+        appendCandidate(preferredCurrent)
         for url in getActiveServerURLs() {
             appendCandidate(url)
         }
-        // 2. Only fall back to hidden local servers if visible candidates are exhausted
+        for backupItem in loadEmergencyBackupItems() where !backupItem.isHidden {
+            appendCandidate(backupItem.address)
+        }
         if result.isEmpty {
             for item in loadLocalServers() {
                 appendCandidate(item.address)
             }
         }
-        // 3. Fallback canonical seed only if the in-app list is completely empty
         if result.isEmpty && !normalizedExcluded.contains(Self.normalizeServerURLString("https://ani.sidestore.io")) {
             appendCandidate("https://ani.sidestore.io")
         }
 
-        return result
+        return AnisetteConfigManager.shared.rankServersForHedgedV3Stream(
+            result,
+            preferredCurrentURL: preferredCurrent
+        )
     }
 
-    /// Deprecated live GitHub pull: directly returns remaining in-app servers with zero network overhead.
+    public func getRankedCandidateURLsForHedgedStream(excluding excludedURLs: Set<String> = []) -> [String] {
+        return getCachedEmergencyCandidateURLs(excluding: excludedURLs)
+    }
+
     public func fetchLiveEmergencyCandidateURLs(
         timeout: TimeInterval = 2.2,
         excluding excludedURLs: Set<String> = []
@@ -675,8 +666,6 @@ public actor AnisetteServersManager {
         return getCachedEmergencyCandidateURLs(excluding: excludedURLs)
     }
 
-    /// Promotes an Apple-verified working server to be the active `menuAnisetteURL` permanently
-    /// and ensures it exists as a visible entry in local servers so Settings UI stays synced.
     public func promoteWorkingServerAsCurrent(_ serverURL: String) {
         let trimmed = serverURL.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
@@ -700,7 +689,6 @@ public actor AnisetteServersManager {
     }
 }
 
-// MARK: - Private AnisetteServersManager Domain Persistence Extension
 
 private extension AnisetteServersManager {
     var storedOfflineMode: Bool {

@@ -2,15 +2,13 @@
 //  FetchProvisioningProfilesOperation.swift
 //  AltStore
 //
-//  Created by Riley Testut on 2/27/20.
-//  Copyright © 2020 Riley Testut. All rights reserved.
-//
 
 import Foundation
 import SideSign
 import CoreData
 
 class FetchProvisioningProfilesOperation: BasePipelineOperation<InstallAppOperationContext, [String: ALTProvisioningProfile]>, @unchecked Sendable {
+
     
     override func execute(parentProgress: Progress?) async throws -> [String: ALTProvisioningProfile] {
         let startTime = CFAbsoluteTimeGetCurrent()
@@ -101,7 +99,6 @@ class FetchProvisioningProfilesOperation: BasePipelineOperation<InstallAppOperat
 
 
     private func getPreferredBundleID(for targetAppBundle: ALTApplication, team: ALTTeam) async -> String? {
-        // 1. Ưu tiên đọc an toàn theo objectID từ self.context.installedApp (khi đang Refresh / Resign / Update / Cài đè lên App)
         if let currentInstalledApp = self.context.installedApp {
             let appObjectID = currentInstalledApp.objectID
             let bgContext = self.context.dbBackgroundContext
@@ -122,7 +119,6 @@ class FetchProvisioningProfilesOperation: BasePipelineOperation<InstallAppOperat
             }
         }
 
-        // 2. Fallback: Tìm trong Database theo cả bundleIdentifier gốc, customBundleIdentifier và resignedBundleIdentifier
         return await DatabaseManager.shared.persistentContainer.performBackgroundTask { [weak self] (context) -> String? in
             guard let self else { return nil }
             let target = self.context.targetBundleIdentifier.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -201,9 +197,6 @@ class FetchProvisioningProfilesOperation: BasePipelineOperation<InstallAppOperat
         let requiredGroups = try await self.resolveRequiredAdjustedAppGroups(for: updatedAppID, targetAppBundle: targetAppBundle, team: team)
         verboseLog(targetAppBundle.dumpMachOInfo())
 
-        // LÀN THU PHÍ TỰ ĐỘNG KHI GIA HẠN:
-        // Nếu App ID đã tồn tại sẵn trên cổng Apple (Refresh / Update app cũ), tải thẳng Profile 7 ngày mới về trước!
-        // Nếu Profile trả về đã chứa đủ 100% App Groups cần thiết -> BỎ QUA HOÀN TOÀN fetchAppGroups + assignApplicationGroupToAppId (nơi hay nổ lỗi -1005 nhất)!
         if wasAlreadyOnPortal && (self.context.installedApp != nil || requiredGroups.isEmpty) {
             self.debugLog("[FetchProvisioningProfiles] Fast-lane renewal: downloading provisioning profile directly for existing App ID \(updatedAppID.bundleIdentifier)...")
             let fastProfile = try await self.downloadProfileWithDeviceRecovery(for: updatedAppID, team: team)
@@ -232,7 +225,6 @@ private extension FetchProvisioningProfilesOperation{
         do {
             return try await DeveloperPortalProxy.shared.downloadProvisioningProfile(for: appID, deviceType: DeveloperPortalProxy.currentDeviceType, team: team)
         } catch {
-            // TỰ ĐỘNG KHẮC PHỤC LỖI 8220 (Tài khoản chưa có thiết bị nào được đăng ký)
             let nsError = error as NSError
             if nsError.code == 8220 || nsError.localizedDescription.contains("8220") || nsError.localizedDescription.localizedCaseInsensitiveContains("no devices") {
                 self.debugLog("[FetchProvisioningProfiles] Caught error 8220 (No devices on team). Registering current device now and retrying...")

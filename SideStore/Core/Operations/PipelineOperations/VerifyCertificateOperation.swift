@@ -2,14 +2,12 @@
 //  VerifyCertificateOperation.swift
 //  SideStore
 //
-//  Created by Magesh K on 1/8/26.
-//  Copyright © 2026 SideStore. All rights reserved.
-//
 
 @preconcurrency import UIKit
 import Foundation
 import CoreData
 import SideSign
+
 
 private struct UncheckedPortalCertListBox: @unchecked Sendable {
     let certificates: [ALTX509Certificate]
@@ -84,7 +82,6 @@ final class VerifyCertificateOperation: BasePipelineOperation<InstallAppOperatio
         var finalStatus = initialStatus
         
         do {
-            // 2. Obtain active portal certificates (reusing in-memory batch snapshot across apps in the same refresh run)
             let teamID = team.identifier
             let portalCertificates: [ALTX509Certificate]
             if let cachedBox = await PortalCertificateBatchCache.shared.getCachedCertificates(teamID: teamID) {
@@ -127,7 +124,6 @@ final class VerifyCertificateOperation: BasePipelineOperation<InstallAppOperatio
                     throw OperationError.invalidParameters("VerifyCertificateOperation: installedApp is missing in context.")
                 }
 
-                // Đối chiếu sẵn chứng chỉ sống vừa tải từ Apple Portal để dự phòng khi màn hình khóa lúc 6h sáng chặn đọc file .cer trên đĩa
                 let matchedPortalX509: ALTX509Certificate? = {
                     if let serial = installedAppSerial, !serial.isEmpty,
                        let match = portalCertificates.first(where: { $0.serialNumber == serial }) {
@@ -177,7 +173,6 @@ final class VerifyCertificateOperation: BasePipelineOperation<InstallAppOperatio
                 try processValidationResult(result, description: "Target bundle binary certificate", appName: appName, team: team)
                 
             } else {
-                // resigning branch
                 debugLog("[VerifyCertificateOperation] Running in signing mode (resigning) for '\(appName)'...")
                 
                 let certType = self.context.overrideSigningCertificate != nil ? "Override" : "Active"
@@ -363,7 +358,6 @@ final class VerifyCertificateOperation: BasePipelineOperation<InstallAppOperatio
     }
     
     private func processValidationResult(_ result: CertificateStatus, description: String, appName: String, team: ALTTeam) throws {
-        // Check if there is a team ID mismatch with the active certificate
         var activeTeamID: String? = nil
         var isCustomCertActive = false
         
@@ -373,8 +367,6 @@ final class VerifyCertificateOperation: BasePipelineOperation<InstallAppOperatio
                 let belongsToAuthenticatedTeam = details.subject.contains(team.identifier) || details.issuer.contains(team.identifier)
                 if !belongsToAuthenticatedTeam {
                     isCustomCertActive = true
-                    // Try to extract the team ID of the active cert from its Subject
-                    // (It is friendly labeled as "Organizational Unit" in the parsed DN string)
                     if let ouPart = details.subject.components(separatedBy: ", ").first(where: { $0.hasPrefix("Organizational Unit=") }) {
                         activeTeamID = ouPart.replacingOccurrences(of: "Organizational Unit=", with: "")
                     }

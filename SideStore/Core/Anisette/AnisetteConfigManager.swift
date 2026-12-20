@@ -2,8 +2,6 @@
 //  SideStore
 //
 //  Created by Magesh K on 31/7/26.
-//  Copyright © 2026 SideStore. All rights reserved.
-//
 
 import Foundation
 import AnisetteKit
@@ -43,6 +41,86 @@ public struct AnisetteConfig: Codable, Equatable {
     }
 }
 
+public enum GoldenAnisetteSlot: String, Codable, Sendable, CaseIterable {
+    case primary
+    case backup
+}
+
+public struct CachedV3ServerClientMeta: Codable, Sendable, Equatable {
+    public var clientInfo: String
+    public var userAgent: String
+    public var updatedAt: Date
+
+    public init(clientInfo: String, userAgent: String, updatedAt: Date = Date()) {
+        self.clientInfo = clientInfo
+        self.userAgent = userAgent
+        self.updatedAt = updatedAt
+    }
+}
+
+public struct PortableGoldenIdentity: Codable, Sendable, Equatable {
+    public var identifier: String
+    public var adiBlob: String
+    public var clientInfoSignature: String
+    public var sourceServerKey: String?
+    public var updatedAt: Date
+    public var lastAppleVerifiedAt: Date?
+    public var temporaryCooldownUntil: Date?
+
+    public var parsedUUID: UUID? {
+        UUID(uuidString: identifier)
+    }
+
+    public var decodedAdiData: Data? {
+        Data(base64Encoded: adiBlob)
+    }
+
+    public var isInAppleCooldown: Bool {
+        guard let until = temporaryCooldownUntil else { return false }
+        return until > Date()
+    }
+}
+
+public struct PersistentServerScoreRecord: Codable, Sendable, Equatable {
+    public var detectedProtocol: String? // "v3" hoặc "v1" (không khai tử v1, chỉ xếp cuối)
+    public var ewmaLatencyMs: Double?
+    public var reliabilityScore: Double // 0.0 ... 100.0
+    public var appleApprovedCount: Int
+    public var lastSuccessAt: Date?
+    public var lastAppleVerifiedAt: Date?
+    public var lastTransientFailureAt: Date?
+    public var shortAppleCooldownUntil: Date?
+
+    public init(
+        detectedProtocol: String? = nil,
+        ewmaLatencyMs: Double? = nil,
+        reliabilityScore: Double = 50.0,
+        appleApprovedCount: Int = 0,
+        lastSuccessAt: Date? = nil,
+        lastAppleVerifiedAt: Date? = nil,
+        lastTransientFailureAt: Date? = nil,
+        shortAppleCooldownUntil: Date? = nil
+    ) {
+        self.detectedProtocol = detectedProtocol
+        self.ewmaLatencyMs = ewmaLatencyMs
+        self.reliabilityScore = reliabilityScore
+        self.appleApprovedCount = appleApprovedCount
+        self.lastSuccessAt = lastSuccessAt
+        self.lastAppleVerifiedAt = lastAppleVerifiedAt
+        self.lastTransientFailureAt = lastTransientFailureAt
+        self.shortAppleCooldownUntil = shortAppleCooldownUntil
+    }
+
+    public var isCurrentlyLegacyV1: Bool {
+        detectedProtocol == "v1"
+    }
+
+    public var isInShortAppleCooldown: Bool {
+        guard let until = shortAppleCooldownUntil else { return false }
+        return until > Date()
+    }
+}
+
 public struct ServerAnisetteIdentitySummary: Sendable, Equatable {
     public let normalizedServerURL: String
     public let identifier: UUID
@@ -60,7 +138,7 @@ public struct ServerAnisetteIdentitySummary: Sendable, Equatable {
 public final class OvernightRefreshBudgetClock: @unchecked Sendable {
     public static let shared = OvernightRefreshBudgetClock()
 
-    public static let defaultStage1HardCeilingSeconds: TimeInterval = 21.5
+    public static let defaultStage1HardCeilingSeconds: TimeInterval = 23.2
 
     private let lock = NSLock()
     private var activeStartedAt: Date?
@@ -215,6 +293,10 @@ private final class OvernightAnisetteIdentityVault: @unchecked Sendable {
         var activeServerKey: String?
         var perServerRecords: [String: ServerIdentityRecord]?
         var hasMigratedLegacySingleSlot: Bool?
+        var primaryGoldenByClientSig: [String: PortableGoldenIdentity]?
+        var backupGoldenByClientSig: [String: PortableGoldenIdentity]?
+        var cachedV3ClientMetaByServer: [String: CachedV3ServerClientMeta]?
+        var serverScoresByServer: [String: PersistentServerScoreRecord]?
     }
 
     private let lock = NSLock()
@@ -272,8 +354,135 @@ private final class OvernightAnisetteIdentityVault: @unchecked Sendable {
         if normalized.perServerRecords == nil {
             normalized.perServerRecords = [:]
         }
+        if normalized.primaryGoldenByClientSig == nil {
+            normalized.primaryGoldenByClientSig = [:]
+        }
+        if normalized.backupGoldenByClientSig == nil {
+            normalized.backupGoldenByClientSig = [:]
+        }
+        if normalized.cachedV3ClientMetaByServer == nil {
+            normalized.cachedV3ClientMetaByServer = [:]
+        }
+        if normalized.serverScoresByServer == nil {
+            normalized.serverScoresByServer = [:]
+        }
+        if normalized.primaryGoldenByClientSig?.isEmpty == true,
+           let records = normalized.perServerRecords {
+            Self.seedGoldenPoolFromExistingRecordsUnlocked(&normalized, records: records)
+        }
         memoryCache = normalized
         return normalized
+    }
+
+    static func normalizeClientSignature(_ rawClientInfo: String?) -> String {
+        let trimmed = (rawClientInfo ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty {
+            return "default-v3-client"
+        }
+        return trimmed.lowercased()
+    }
+
+    private static func seedGoldenPoolFromExistingRecordsUnlocked(
+        _ payload: inout Payload,
+        records: [String: ServerIdentityRecord]
+    ) {
+        let validEntries = records
+            .compactMap { (serverKey, rec) -> (String, ServerIdentityRecord)? in
+                guard let blob = rec.adiBlob, !blob.isEmpty, Self.parseUUID(rec.identifier) != nil else {
+                    return nil
+                }
+                return (serverKey, rec)
+            }
+            .sorted { lhs, rhs in
+                let lDate = lhs.1.lastAppleVerifiedAt ?? lhs.1.updatedAt ?? .distantPast
+                let rDate = rhs.1.lastAppleVerifiedAt ?? rhs.1.updatedAt ?? .distantPast
+                return lDate > rDate
+            }
+
+        guard let first = validEntries.first else { return }
+        let firstSig = payload.cachedV3ClientMetaByServer?[first.0]
+            .map { Self.normalizeClientSignature($0.clientInfo) } ?? "default-v3-client"
+
+        var primaryMap = payload.primaryGoldenByClientSig ?? [:]
+        primaryMap[firstSig] = PortableGoldenIdentity(
+            identifier: first.1.identifier,
+            adiBlob: first.1.adiBlob!,
+            clientInfoSignature: firstSig,
+            sourceServerKey: first.0,
+            updatedAt: first.1.updatedAt ?? Date(),
+            lastAppleVerifiedAt: first.1.lastAppleVerifiedAt,
+            temporaryCooldownUntil: first.1.temporaryCooldownUntil
+        )
+        payload.primaryGoldenByClientSig = primaryMap
+
+        if let second = validEntries.dropFirst().first(where: { $0.1.identifier.lowercased() != first.1.identifier.lowercased() }) {
+            let secondSig = payload.cachedV3ClientMetaByServer?[second.0]
+                .map { Self.normalizeClientSignature($0.clientInfo) } ?? firstSig
+            var backupMap = payload.backupGoldenByClientSig ?? [:]
+            backupMap[secondSig] = PortableGoldenIdentity(
+                identifier: second.1.identifier,
+                adiBlob: second.1.adiBlob!,
+                clientInfoSignature: secondSig,
+                sourceServerKey: second.0,
+                updatedAt: second.1.updatedAt ?? Date(),
+                lastAppleVerifiedAt: second.1.lastAppleVerifiedAt,
+                temporaryCooldownUntil: second.1.temporaryCooldownUntil
+            )
+            payload.backupGoldenByClientSig = backupMap
+        }
+    }
+
+    private func promoteBlobIntoGoldenPoolUnlocked(
+        _ current: inout Payload,
+        serverKey: String?,
+        identifier: String,
+        adiBlob: String,
+        clientInfo: String?,
+        appleVerified: Bool
+    ) {
+        guard !identifier.isEmpty, !adiBlob.isEmpty, Self.parseUUID(identifier) != nil else { return }
+        let resolvedClientInfo = clientInfo ?? serverKey.flatMap { current.cachedV3ClientMetaByServer?[$0]?.clientInfo }
+        let sig = Self.normalizeClientSignature(resolvedClientInfo)
+        let now = Date()
+
+        var primaryMap = current.primaryGoldenByClientSig ?? [:]
+        var backupMap = current.backupGoldenByClientSig ?? [:]
+
+        let candidate = PortableGoldenIdentity(
+            identifier: identifier,
+            adiBlob: adiBlob,
+            clientInfoSignature: sig,
+            sourceServerKey: serverKey,
+            updatedAt: now,
+            lastAppleVerifiedAt: appleVerified ? now : primaryMap[sig]?.lastAppleVerifiedAt,
+            temporaryCooldownUntil: nil
+        )
+
+        if let existingPrimary = primaryMap[sig] {
+            if existingPrimary.identifier.lowercased() == identifier.lowercased() {
+                var updated = existingPrimary
+                updated.adiBlob = adiBlob
+                updated.updatedAt = now
+                if let serverKey { updated.sourceServerKey = serverKey }
+                if appleVerified {
+                    updated.lastAppleVerifiedAt = now
+                    updated.temporaryCooldownUntil = nil
+                }
+                primaryMap[sig] = updated
+            } else if existingPrimary.isInAppleCooldown || appleVerified {
+                if !existingPrimary.isInAppleCooldown {
+                    backupMap[sig] = existingPrimary
+                }
+                primaryMap[sig] = candidate
+            } else if backupMap[sig] == nil || backupMap[sig]?.isInAppleCooldown == true || backupMap[sig]?.identifier.lowercased() == identifier.lowercased() {
+                backupMap[sig] = candidate
+            }
+        } else {
+            primaryMap[sig] = candidate
+        }
+
+        current.primaryGoldenByClientSig = primaryMap
+        current.backupGoldenByClientSig = backupMap
     }
 
     private func pruneRecordsIfNeeded(_ records: inout [String: ServerIdentityRecord], protectedKey: String?) {
@@ -575,7 +784,6 @@ private final class OvernightAnisetteIdentityVault: @unchecked Sendable {
                     let blobData = existing.adiBlob.flatMap { Data(base64Encoded: $0) }
                     return (parsedUUID, blobData)
                 } else {
-                    // Brand-new isolated compartment for this server — never overwrite another server's adi.pb!
                     let freshUUID = UUID()
                     let freshRecord = ServerIdentityRecord(
                         identifier: freshUUID.uuidString,
@@ -600,7 +808,6 @@ private final class OvernightAnisetteIdentityVault: @unchecked Sendable {
                 }
             }
 
-            // Fallback when no server URL context exists yet
             let rawId: String?
             if let vId = current.identifier, !vId.isEmpty {
                 rawId = vId
@@ -709,6 +916,16 @@ private final class OvernightAnisetteIdentityVault: @unchecked Sendable {
             map[serverKey] = rec
             pruneRecordsIfNeeded(&map, protectedKey: serverKey)
             current.perServerRecords = map
+            if let blobStr = encodedBlob, !blobStr.isEmpty {
+                promoteBlobIntoGoldenPoolUnlocked(
+                    &current,
+                    serverKey: serverKey,
+                    identifier: idStr,
+                    adiBlob: blobStr,
+                    clientInfo: nil,
+                    appleVerified: false
+                )
+            }
             changed = true
 
             if syncAsActiveLegacySlot {
@@ -828,10 +1045,32 @@ private final class OvernightAnisetteIdentityVault: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         var current = loadUnlocked()
-        guard var rec = current.perServerRecords?[key] else { return }
-        rec.lastAppleVerifiedAt = Date()
-        rec.temporaryCooldownUntil = nil
-        current.perServerRecords?[key] = rec
+        let now = Date()
+        if var rec = current.perServerRecords?[key] {
+            rec.lastAppleVerifiedAt = now
+            rec.temporaryCooldownUntil = nil
+            current.perServerRecords?[key] = rec
+            if let blob = rec.adiBlob, !blob.isEmpty {
+                promoteBlobIntoGoldenPoolUnlocked(
+                    &current,
+                    serverKey: key,
+                    identifier: rec.identifier,
+                    adiBlob: blob,
+                    clientInfo: current.cachedV3ClientMetaByServer?[key]?.clientInfo,
+                    appleVerified: true
+                )
+            }
+        }
+        var scores = current.serverScoresByServer ?? [:]
+        var scoreRec = scores[key] ?? PersistentServerScoreRecord()
+        scoreRec.detectedProtocol = "v3"
+        scoreRec.appleApprovedCount += 1
+        scoreRec.lastAppleVerifiedAt = now
+        scoreRec.lastSuccessAt = now
+        scoreRec.shortAppleCooldownUntil = nil
+        scoreRec.reliabilityScore = min(100.0, max(65.0, scoreRec.reliabilityScore) + 18.0)
+        scores[key] = scoreRec
+        current.serverScoresByServer = scores
         persistUnlocked(current)
     }
 
@@ -840,11 +1079,414 @@ private final class OvernightAnisetteIdentityVault: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         var current = loadUnlocked()
-        guard var rec = current.perServerRecords?[key] else { return }
-        // Keep the precious adi.pb intact! Only deprioritize temporarily.
-        rec.temporaryCooldownUntil = Date().addingTimeInterval(max(60, durationSeconds))
-        current.perServerRecords?[key] = rec
+        let clampedCooldown = min(max(60, durationSeconds), 2700) // Tối đa 45 phút, KHÔNG giam qua ngày
+        let until = Date().addingTimeInterval(clampedCooldown)
+        if var rec = current.perServerRecords?[key] {
+            rec.temporaryCooldownUntil = until
+            current.perServerRecords?[key] = rec
+        }
+        var scores = current.serverScoresByServer ?? [:]
+        var scoreRec = scores[key] ?? PersistentServerScoreRecord()
+        scoreRec.shortAppleCooldownUntil = until
+        scoreRec.reliabilityScore = max(12.0, scoreRec.reliabilityScore - 18.0)
+        scores[key] = scoreRec
+        current.serverScoresByServer = scores
         persistUnlocked(current)
+    }
+
+    func resolvePortableIdentity(
+        forServerURL rawServerURL: String,
+        clientInfo: String?,
+        preferredSlot: GoldenAnisetteSlot
+    ) -> (identifier: UUID, adiBlob: Data?, usedPortableGolden: Bool) {
+        let serverKey = Self.normalizeServerKey(rawServerURL)
+        let sig = Self.normalizeClientSignature(clientInfo)
+
+        lock.lock()
+        defer { lock.unlock() }
+        var current = loadUnlocked()
+
+        let pickFromGoldenMap: ([String: PortableGoldenIdentity]?) -> PortableGoldenIdentity? = { map in
+            guard let map, !map.isEmpty else { return nil }
+            if let exact = map[sig], !exact.isInAppleCooldown, exact.parsedUUID != nil, exact.decodedAdiData != nil {
+                return exact
+            }
+            if let fallbackDefault = map["default-v3-client"], !fallbackDefault.isInAppleCooldown, fallbackDefault.parsedUUID != nil, fallbackDefault.decodedAdiData != nil {
+                return fallbackDefault
+            }
+            return map.values
+                .filter { !$0.isInAppleCooldown && $0.parsedUUID != nil && $0.decodedAdiData != nil }
+                .sorted { ($0.lastAppleVerifiedAt ?? $0.updatedAt) > ($1.lastAppleVerifiedAt ?? $1.updatedAt) }
+                .first
+        }
+
+        let now = Date()
+        let coolingIdentifiersLower: Set<String> = {
+            var set = Set<String>()
+            for entry in (current.primaryGoldenByClientSig?.values.map { $0 } ?? []) where entry.isInAppleCooldown {
+                set.insert(entry.identifier.lowercased())
+            }
+            for entry in (current.backupGoldenByClientSig?.values.map { $0 } ?? []) where entry.isInAppleCooldown {
+                set.insert(entry.identifier.lowercased())
+            }
+            for rec in (current.perServerRecords?.values.map { $0 } ?? []) {
+                if let until = rec.temporaryCooldownUntil, until > now {
+                    set.insert(rec.identifier.lowercased())
+                }
+            }
+            return set
+        }()
+
+        let primaryActiveIDLower = pickFromGoldenMap(current.primaryGoldenByClientSig)?.identifier.lowercased()
+
+        if preferredSlot == .backup {
+            if let backupHit = pickFromGoldenMap(current.backupGoldenByClientSig),
+               backupHit.identifier.lowercased() != primaryActiveIDLower,
+               !coolingIdentifiersLower.contains(backupHit.identifier.lowercased()),
+               let uuid = backupHit.parsedUUID,
+               let data = backupHit.decodedAdiData {
+                return (uuid, data, true)
+            }
+            if let records = current.perServerRecords,
+               let distinctDonor = records.values
+                .filter({ rec in
+                    guard rec.adiBlob?.isEmpty == false, Self.parseUUID(rec.identifier) != nil else { return false }
+                    if let until = rec.temporaryCooldownUntil, until > now { return false }
+                    let lower = rec.identifier.lowercased()
+                    return lower != primaryActiveIDLower && !coolingIdentifiersLower.contains(lower)
+                })
+                .sorted(by: { ($0.lastAppleVerifiedAt ?? $0.updatedAt ?? .distantPast) > ($1.lastAppleVerifiedAt ?? $1.updatedAt ?? .distantPast) })
+                .first,
+               let uuid = Self.parseUUID(distinctDonor.identifier),
+               let blobStr = distinctDonor.adiBlob,
+               let data = Data(base64Encoded: blobStr) {
+                return (uuid, data, true)
+            }
+            // Không có khóa backup độc lập sạch -> cấp UUID mới để không nạp trùng lại khóa .primary vừa bị từ chối!
+            return (UUID(), nil, false)
+        }
+
+        // Ưu tiên 1: Chìa khóa Vàng dùng chung (Primary)
+        if let primaryHit = pickFromGoldenMap(current.primaryGoldenByClientSig),
+           !coolingIdentifiersLower.contains(primaryHit.identifier.lowercased()),
+           let uuid = primaryHit.parsedUUID,
+           let data = primaryHit.decodedAdiData {
+            return (uuid, data, true)
+        }
+
+        // Ưu tiên 2: Nếu máy chủ này đã có sẵn adi.pb riêng hợp lệ (và không đang bị Apple phạt cooldown)
+        if let serverKey,
+           let rec = current.perServerRecords?[serverKey],
+           (rec.temporaryCooldownUntil == nil || rec.temporaryCooldownUntil! <= now),
+           !coolingIdentifiersLower.contains(rec.identifier.lowercased()),
+           let uuid = Self.parseUUID(rec.identifier),
+           let blobStr = rec.adiBlob,
+           let blobData = Data(base64Encoded: blobStr) {
+            return (uuid, blobData, false)
+        }
+
+        // Ưu tiên 3: Quét bất kỳ adi.pb sống nào chưa bị phạt từ 13 máy chủ để mượn làm Chìa khóa Vàng
+        if let records = current.perServerRecords {
+            if let donor = records.values
+                .filter({ rec in
+                    guard rec.adiBlob?.isEmpty == false, Self.parseUUID(rec.identifier) != nil else { return false }
+                    if let until = rec.temporaryCooldownUntil, until > now { return false }
+                    return !coolingIdentifiersLower.contains(rec.identifier.lowercased())
+                })
+                .sorted(by: { ($0.lastAppleVerifiedAt ?? $0.updatedAt ?? .distantPast) > ($1.lastAppleVerifiedAt ?? $1.updatedAt ?? .distantPast) })
+                .first,
+               let uuid = Self.parseUUID(donor.identifier),
+               let blobStr = donor.adiBlob,
+               let data = Data(base64Encoded: blobStr) {
+                return (uuid, data, true)
+            }
+        }
+
+        // Cuối cùng: Chưa có bất kỳ adi.pb nào trên máy -> cấp UUID để provision mới
+        if let serverKey,
+           let existing = current.perServerRecords?[serverKey],
+           let uuid = Self.parseUUID(existing.identifier) {
+            return (uuid, nil, false)
+        }
+        let freshUUID = UUID()
+        if let serverKey {
+            var map = current.perServerRecords ?? [:]
+            map[serverKey] = ServerIdentityRecord(
+                identifier: freshUUID.uuidString,
+                adiBlob: nil,
+                updatedAt: Date(),
+                lastAppleVerifiedAt: nil,
+                temporaryCooldownUntil: nil
+            )
+            current.perServerRecords = map
+            persistUnlocked(current)
+        }
+        return (freshUUID, nil, false)
+    }
+
+    func storeGoldenIdentity(
+        slot: GoldenAnisetteSlot,
+        identifier: UUID,
+        adiBlob: Data,
+        clientInfo: String?,
+        sourceServerURL: String?,
+        appleVerified: Bool
+    ) {
+        let blobStr = adiBlob.base64EncodedString()
+        guard !blobStr.isEmpty else { return }
+        let sig = Self.normalizeClientSignature(clientInfo)
+        let serverKey = Self.normalizeServerKey(sourceServerURL)
+        let now = Date()
+
+        lock.lock()
+        defer { lock.unlock() }
+        var current = loadUnlocked()
+
+        let entry = PortableGoldenIdentity(
+            identifier: identifier.uuidString,
+            adiBlob: blobStr,
+            clientInfoSignature: sig,
+            sourceServerKey: serverKey,
+            updatedAt: now,
+            lastAppleVerifiedAt: appleVerified ? now : nil,
+            temporaryCooldownUntil: nil
+        )
+
+        switch slot {
+        case .primary:
+            var primaryMap = current.primaryGoldenByClientSig ?? [:]
+            if let old = primaryMap[sig],
+               old.identifier.lowercased() != identifier.uuidString.lowercased(),
+               !old.isInAppleCooldown {
+                var backupMap = current.backupGoldenByClientSig ?? [:]
+                if backupMap[sig] == nil {
+                    backupMap[sig] = old
+                    current.backupGoldenByClientSig = backupMap
+                }
+            }
+            primaryMap[sig] = entry
+            current.primaryGoldenByClientSig = primaryMap
+        case .backup:
+            var backupMap = current.backupGoldenByClientSig ?? [:]
+            backupMap[sig] = entry
+            current.backupGoldenByClientSig = backupMap
+        }
+        persistUnlocked(current)
+    }
+
+    func hasReadyGoldenIdentity(slot: GoldenAnisetteSlot, clientInfo: String? = nil) -> Bool {
+        let sig = Self.normalizeClientSignature(clientInfo)
+        lock.lock()
+        defer { lock.unlock() }
+        let current = loadUnlocked()
+        if slot == .backup {
+            let primaryIDs = Set((current.primaryGoldenByClientSig?.values ?? []).map { $0.identifier.lowercased() })
+            if let backupMap = current.backupGoldenByClientSig {
+                if let exact = backupMap[sig],
+                   !exact.isInAppleCooldown,
+                   exact.decodedAdiData != nil,
+                   !primaryIDs.contains(exact.identifier.lowercased()) {
+                    return true
+                }
+                if backupMap.values.contains(where: {
+                    !$0.isInAppleCooldown && $0.decodedAdiData != nil && !primaryIDs.contains($0.identifier.lowercased())
+                }) {
+                    return true
+                }
+            }
+            let now = Date()
+            return (current.perServerRecords?.values ?? []).contains { rec in
+                guard rec.adiBlob?.isEmpty == false, Self.parseUUID(rec.identifier) != nil else { return false }
+                if let until = rec.temporaryCooldownUntil, until > now { return false }
+                return !primaryIDs.contains(rec.identifier.lowercased())
+            }
+        }
+        guard let map = current.primaryGoldenByClientSig, !map.isEmpty else { return false }
+        if let exact = map[sig], !exact.isInAppleCooldown, exact.decodedAdiData != nil {
+            return true
+        }
+        return map.values.contains { !$0.isInAppleCooldown && $0.decodedAdiData != nil }
+    }
+
+    func markGoldenSlotCooldownAndRotateIfPossible(slot: GoldenAnisetteSlot, clientInfo: String?, durationSeconds: TimeInterval = 1800) {
+        let sig = Self.normalizeClientSignature(clientInfo)
+        let until = Date().addingTimeInterval(min(max(60, durationSeconds), 2700))
+        lock.lock()
+        defer { lock.unlock() }
+        var current = loadUnlocked()
+        switch slot {
+        case .primary:
+            var primaryMap = current.primaryGoldenByClientSig ?? [:]
+            if var target = primaryMap[sig] {
+                target.temporaryCooldownUntil = until
+                primaryMap[sig] = target
+            } else {
+                for key in primaryMap.keys {
+                    primaryMap[key]?.temporaryCooldownUntil = until
+                }
+            }
+            // Không tự chép đè backup sang primary tại đây để giữ nguyên 2 khoang độc lập cho Pha B xoay sang .backup sạch!
+            current.primaryGoldenByClientSig = primaryMap
+        case .backup:
+            var backupMap = current.backupGoldenByClientSig ?? [:]
+            if var target = backupMap[sig] {
+                target.temporaryCooldownUntil = until
+                backupMap[sig] = target
+            } else {
+                for key in backupMap.keys {
+                    backupMap[key]?.temporaryCooldownUntil = until
+                }
+            }
+            current.backupGoldenByClientSig = backupMap
+        }
+        persistUnlocked(current)
+    }
+
+    func cachedV3ClientMeta(forServerURL rawServerURL: String) -> CachedV3ServerClientMeta? {
+        guard let key = Self.normalizeServerKey(rawServerURL) else { return nil }
+        lock.lock()
+        defer { lock.unlock() }
+        let current = loadUnlocked()
+        return current.cachedV3ClientMetaByServer?[key]
+    }
+
+    func saveCachedV3ClientMeta(_ meta: CachedV3ServerClientMeta, forServerURL rawServerURL: String) {
+        guard let key = Self.normalizeServerKey(rawServerURL),
+              !meta.clientInfo.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        lock.lock()
+        defer { lock.unlock() }
+        var current = loadUnlocked()
+        var metaMap = current.cachedV3ClientMetaByServer ?? [:]
+        metaMap[key] = meta
+        current.cachedV3ClientMetaByServer = metaMap
+
+        // Hễ lấy được /v3/client_info -> Nếu trước đó là V1 thì tự động thăng hạng lên V3 ngay!
+        var scores = current.serverScoresByServer ?? [:]
+        var scoreRec = scores[key] ?? PersistentServerScoreRecord()
+        if scoreRec.detectedProtocol == "v1" {
+            scoreRec.reliabilityScore = max(55.0, scoreRec.reliabilityScore)
+        }
+        scoreRec.detectedProtocol = "v3"
+        scores[key] = scoreRec
+        current.serverScoresByServer = scores
+        persistUnlocked(current)
+    }
+
+    func recordServerV3OTPResponse(forServerURL rawServerURL: String, latencySeconds: TimeInterval) {
+        guard let key = Self.normalizeServerKey(rawServerURL) else { return }
+        let ms = max(20.0, min(latencySeconds * 1000.0, 15_000.0))
+        lock.lock()
+        defer { lock.unlock() }
+        var current = loadUnlocked()
+        var scores = current.serverScoresByServer ?? [:]
+        var rec = scores[key] ?? PersistentServerScoreRecord()
+        rec.detectedProtocol = "v3"
+        rec.lastSuccessAt = Date()
+        if let prev = rec.ewmaLatencyMs {
+            rec.ewmaLatencyMs = (prev * 0.65) + (ms * 0.35)
+        } else {
+            rec.ewmaLatencyMs = ms
+        }
+        rec.reliabilityScore = min(100.0, rec.reliabilityScore + 8.0)
+        scores[key] = rec
+        current.serverScoresByServer = scores
+        persistUnlocked(current)
+    }
+
+    func recordServerTransientNetworkFailure(forServerURL rawServerURL: String) {
+        guard let key = Self.normalizeServerKey(rawServerURL) else { return }
+        lock.lock()
+        defer { lock.unlock() }
+        var current = loadUnlocked()
+        var scores = current.serverScoresByServer ?? [:]
+        var rec = scores[key] ?? PersistentServerScoreRecord()
+        rec.lastTransientFailureAt = Date()
+        // Chỉ giảm nhẹ điểm ưu tiên để nhường Top 4 cho máy nhạy hơn, KHÔNG khóa qua ngày!
+        rec.reliabilityScore = max(18.0, rec.reliabilityScore - 6.0)
+        if let prev = rec.ewmaLatencyMs {
+            rec.ewmaLatencyMs = min(12_000.0, prev * 1.25 + 250.0)
+        }
+        scores[key] = rec
+        current.serverScoresByServer = scores
+        persistUnlocked(current)
+    }
+
+    func markServerCurrentlyLegacyV1(forServerURL rawServerURL: String) {
+        guard let key = Self.normalizeServerKey(rawServerURL) else { return }
+        lock.lock()
+        defer { lock.unlock() }
+        var current = loadUnlocked()
+        var scores = current.serverScoresByServer ?? [:]
+        var rec = scores[key] ?? PersistentServerScoreRecord()
+        // Không khai tử V1: chỉ ghi nhận đang là V1 để đẩy xuống đợt cuối (900ms)
+        rec.detectedProtocol = "v1"
+        rec.reliabilityScore = min(rec.reliabilityScore, 15.0)
+        scores[key] = rec
+        current.serverScoresByServer = scores
+        persistUnlocked(current)
+    }
+
+    func serverScoreSnapshot() -> [String: PersistentServerScoreRecord] {
+        lock.lock()
+        defer { lock.unlock() }
+        return loadUnlocked().serverScoresByServer ?? [:]
+    }
+
+    func rankServersForHedgedV3Stream(_ rawURLs: [String], preferredCurrentURL: String?) -> [String] {
+        lock.lock()
+        let current = loadUnlocked()
+        lock.unlock()
+
+        let scores = current.serverScoresByServer ?? [:]
+        let metaMap = current.cachedV3ClientMetaByServer ?? [:]
+        let records = current.perServerRecords ?? [:]
+        let preferredKey = Self.normalizeServerKey(preferredCurrentURL)
+
+        var seen = Set<String>()
+        var uniqueInputs: [(raw: String, key: String)] = []
+        for raw in rawURLs {
+            guard let key = Self.normalizeServerKey(raw), !seen.contains(key) else { continue }
+            seen.insert(key)
+            uniqueInputs.append((raw, key))
+        }
+
+        let compositeScore: (String) -> Double = { key in
+            let s = scores[key]
+            // Nhóm cuối bảng (900ms): Máy đang là V1 (vẫn giữ lại để lỡ lên V3 thì tự cứu)
+            if s?.isCurrentlyLegacyV1 == true {
+                return -5_000.0 + (s?.reliabilityScore ?? 0.0)
+            }
+            var total = s?.reliabilityScore ?? 50.0
+            if s?.isInShortAppleCooldown == true {
+                total -= 1_200.0
+            } else if let rec = records[key], let until = rec.temporaryCooldownUntil, until > Date() {
+                total -= 1_200.0
+            }
+            if key == preferredKey {
+                total += 28.0
+            }
+            if s?.detectedProtocol == "v3" || metaMap[key] != nil {
+                total += 22.0
+            }
+            if let approved = s?.appleApprovedCount, approved > 0 {
+                total += min(35.0, Double(approved) * 7.0)
+            }
+            if let verifiedAt = s?.lastAppleVerifiedAt ?? records[key]?.lastAppleVerifiedAt {
+                let hoursAgo = max(0.0, Date().timeIntervalSince(verifiedAt) / 3600.0)
+                if hoursAgo < 48.0 {
+                    total += max(0.0, 25.0 - hoursAgo * 0.4)
+                }
+            }
+            if let latency = s?.ewmaLatencyMs {
+                // Máy trả lời càng nhanh (200ms vs 3000ms) điểm càng cao để vào Top 4 (0ms)
+                total += max(-18.0, 20.0 - (latency / 180.0))
+            }
+            return total
+        }
+
+        return uniqueInputs
+            .sorted { compositeScore($0.key) > compositeScore($1.key) }
+            .map(\.raw)
     }
 
     fileprivate static func parseUUID(_ storedId: String) -> UUID? {
@@ -946,6 +1588,80 @@ public actor AnisetteConfigManager {
 
     public nonisolated func markServerAppleCooldown(_ serverURL: String, durationSeconds: TimeInterval = 1800) {
         OvernightAnisetteIdentityVault.shared.markAppleCooldown(forServerURL: serverURL, durationSeconds: durationSeconds)
+    }
+
+    public nonisolated func resolvePortableIdentity(
+        forServerURL serverURL: String,
+        clientInfo: String?,
+        preferredSlot: GoldenAnisetteSlot = .primary
+    ) -> (identifier: UUID, adiBlob: Data?, usedPortableGolden: Bool) {
+        return OvernightAnisetteIdentityVault.shared.resolvePortableIdentity(
+            forServerURL: serverURL,
+            clientInfo: clientInfo,
+            preferredSlot: preferredSlot
+        )
+    }
+
+    public nonisolated func storeGoldenIdentity(
+        slot: GoldenAnisetteSlot,
+        identifier: UUID,
+        adiBlob: Data,
+        clientInfo: String?,
+        sourceServerURL: String?,
+        appleVerified: Bool = false
+    ) {
+        OvernightAnisetteIdentityVault.shared.storeGoldenIdentity(
+            slot: slot,
+            identifier: identifier,
+            adiBlob: adiBlob,
+            clientInfo: clientInfo,
+            sourceServerURL: sourceServerURL,
+            appleVerified: appleVerified
+        )
+    }
+
+    public nonisolated func hasReadyGoldenIdentity(slot: GoldenAnisetteSlot, clientInfo: String? = nil) -> Bool {
+        return OvernightAnisetteIdentityVault.shared.hasReadyGoldenIdentity(slot: slot, clientInfo: clientInfo)
+    }
+
+    public nonisolated func markGoldenSlotCooldownAndRotateIfPossible(
+        slot: GoldenAnisetteSlot,
+        clientInfo: String? = nil,
+        durationSeconds: TimeInterval = 1800
+    ) {
+        OvernightAnisetteIdentityVault.shared.markGoldenSlotCooldownAndRotateIfPossible(
+            slot: slot,
+            clientInfo: clientInfo,
+            durationSeconds: durationSeconds
+        )
+    }
+
+    public nonisolated func cachedV3ClientMeta(forServerURL serverURL: String) -> CachedV3ServerClientMeta? {
+        return OvernightAnisetteIdentityVault.shared.cachedV3ClientMeta(forServerURL: serverURL)
+    }
+
+    public nonisolated func saveCachedV3ClientMeta(_ meta: CachedV3ServerClientMeta, forServerURL serverURL: String) {
+        OvernightAnisetteIdentityVault.shared.saveCachedV3ClientMeta(meta, forServerURL: serverURL)
+    }
+
+    public nonisolated func recordServerV3OTPResponse(forServerURL serverURL: String, latencySeconds: TimeInterval) {
+        OvernightAnisetteIdentityVault.shared.recordServerV3OTPResponse(forServerURL: serverURL, latencySeconds: latencySeconds)
+    }
+
+    public nonisolated func recordServerTransientNetworkFailure(forServerURL serverURL: String) {
+        OvernightAnisetteIdentityVault.shared.recordServerTransientNetworkFailure(forServerURL: serverURL)
+    }
+
+    public nonisolated func markServerCurrentlyLegacyV1(forServerURL serverURL: String) {
+        OvernightAnisetteIdentityVault.shared.markServerCurrentlyLegacyV1(forServerURL: serverURL)
+    }
+
+    public nonisolated func serverScoreSnapshot() -> [String: PersistentServerScoreRecord] {
+        return OvernightAnisetteIdentityVault.shared.serverScoreSnapshot()
+    }
+
+    public nonisolated func rankServersForHedgedV3Stream(_ rawURLs: [String], preferredCurrentURL: String? = nil) -> [String] {
+        return OvernightAnisetteIdentityVault.shared.rankServersForHedgedV3Stream(rawURLs, preferredCurrentURL: preferredCurrentURL)
     }
 
     public nonisolated static func normalizeServerKey(_ rawURL: String?) -> String? {
@@ -1077,7 +1793,6 @@ public actor AnisetteConfigManager {
     public func importFromFile(url: URL) throws -> AnisetteConfig {
         let data = try Data(contentsOf: url)
         
-        // Flexible decoding supporting both camelCase and snake_case
         let config: AnisetteConfig
         if let direct = try? Foundation.JSONDecoder().decode(AnisetteConfig.self, from: data) {
             config = direct

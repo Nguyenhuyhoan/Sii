@@ -789,6 +789,7 @@ fileprivate extension DatabaseManager {
             if let team = self.activeTeam(in: bgContext) {
                 team.isActiveTeam = false
             }
+
             do {
                 try bgContext.save()
             } catch {

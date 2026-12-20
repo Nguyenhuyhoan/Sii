@@ -220,7 +220,7 @@ private actor ActiveHedgedRaceSession {
         let slotCopy = self.slot
         let forceFreshCopy = self.forceFreshIdentity
 
-        producerTask = Task<Void, Never> { [weak self] in
+        producerTask = Task.detached(priority: .userInitiated) { [weak self] in
             guard let self else { return }
             guard !rankedURLs.isEmpty else {
                 await self.finishProducer()
@@ -257,9 +257,8 @@ private actor ActiveHedgedRaceSession {
                             }
                         }
 
-                        if Task.isCancelled || (await self.checkCancelled()) {
-                            return
-                        }
+                        if Task.isCancelled { return }
+                        if await self.checkCancelled() { return }
                         if !OvernightRefreshBudgetClock.shared.hasAtLeast(3.4) {
                             return
                         }
@@ -523,7 +522,7 @@ private actor RollingBackupScout {
             }
             guard !Task.isCancelled else { return nil }
             let found = await Self.sweepRollingWaves(candidates: candidates, waveSize: 3, waveTimeout: 0.95)
-            await self.storeWinner(found)
+            self.storeWinner(found)
             return found
         }
     }
@@ -1109,7 +1108,8 @@ enum AnisetteProvider {
 
         for slot in slotsNeeded {
             for rawURL in liveV3URLs {
-                if Task.isCancelled || (await isRunningUnattendedOrBackground()) { return }
+                if Task.isCancelled { return }
+                if await isRunningUnattendedOrBackground() { return }
                 guard let serverURL = URL(string: rawURL) else { continue }
                 let freshID = UUID()
                 do {
@@ -1990,7 +1990,8 @@ enum AnisetteProvider {
         // Bước 1: Kiểm tra thức tỉnh V3 song song không khóa (kèm chống hụt DNS 4G < 350ms + tự nhận diện nếu V1 đã lên V3)
         var detectedClientMeta: CachedV3ServerClientMeta?
         for bounceAttempt in 0..<2 {
-            if Task.isCancelled || (await raceSession.checkCancelled()) { return nil }
+            if Task.isCancelled { return nil }
+            if await raceSession.checkCancelled() { return nil }
             let attemptStart = CFAbsoluteTimeGetCurrent()
             let elapsed = attemptStart - overallStart
             let reqTimeout = max(1.2, timeout - elapsed)

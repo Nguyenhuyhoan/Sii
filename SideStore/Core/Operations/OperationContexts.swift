@@ -2,16 +2,12 @@
 //  OperationContexts.swift
 //  AltStore
 //
-//  Created by Riley Testut on 6/20/19.
-//  Copyright © 2019 Riley Testut. All rights reserved.
-//
 
 
 import Foundation
 import CoreData
 import Network
 import SideSign
-
 
 public enum AutomatedExecutionScope {
     @TaskLocal public static var isUnattendedShortcutTask: Bool = false
@@ -164,7 +160,6 @@ class OperationContext: WeightedOperationContext
             remainingReuses[index] = remaining - 1
             return item.weight
         } else {
-            // remaining is 1. Clear it completely from the map and advance currentIndex.
             remainingReuses[index] = nil
             currentIndex = index + 1
             purgeCompletedProgressSlots()
@@ -172,7 +167,6 @@ class OperationContext: WeightedOperationContext
         }
     }
 
-    /// Khôi phục lại lượt chạy cho bước vừa thất bại để retry an toàn mà không văng lỗi `Missing progress weight`
     func prepareForStepRetry(_ step: some OperationStep) {
         guard let target = (step as Any) as? AnyHashable else { return }
         if currentIndex < stepItems.count,
@@ -412,7 +406,6 @@ class InstallAppOperationContext: PipelineOperationContext
         }
     }
 
-    // Non-nil when installing from a source.
     @AsyncManaged
     var appVersion: AppVersion?
 

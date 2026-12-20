@@ -3,14 +3,12 @@
 //  InjectBatchProfilesOperation.swift
 //  SideStore
 //
-//  Created by Magesh K on 14/09/26.
-//  Copyright © 2026 SideStore. All rights reserved.
-//
 
 import Foundation
 import CoreData
 import SideSign
 import Minimuxer
+
 
 final class InjectBatchProfilesOperation: BaseStandaloneOperation<StandaloneOperationContext, Void>, @unchecked Sendable {
     static let failingBundleIDErrorKey = "SideStoreFailingBundleID"
@@ -50,7 +48,6 @@ final class InjectBatchProfilesOperation: BaseStandaloneOperation<StandaloneOper
             return
         }
 
-        // Sắp xếp để ứng dụng chính (lc+ss / SideStore) luôn được tiêm profile cuối cùng
         let sortedBatches = self.batches.sorted { b1, b2 in
             let isB1Self = (b1.bundleID == StoreApp.altstoreAppID) || b1.bundleID.isAltStoreAppID || (b1.bundleID == Bundle.main.bundleIdentifier)
             let isB2Self = (b2.bundleID == StoreApp.altstoreAppID) || b2.bundleID.isAltStoreAppID || (b2.bundleID == Bundle.main.bundleIdentifier)
@@ -62,8 +59,6 @@ final class InjectBatchProfilesOperation: BaseStandaloneOperation<StandaloneOper
 
         self.debugLog("[InjectBatchProfilesOperation] Running batch injection for \(sortedBatches.count) app(s)")
 
-        // Tắt 4G đúng 1 lần duy nhất (nếu chạy nội bộ trong App).
-        // Lưu ý: Nếu hàm này trả về true, nó ĐÃ tự gọi resetAndPrepareMinimuxer() bên trong.
         let didTurnOffAndReset = self.skipCellularToggle
             ? false
             : await CellularRefreshManager.shared.turnOffDataIfNeeded()
@@ -72,8 +67,6 @@ final class InjectBatchProfilesOperation: BaseStandaloneOperation<StandaloneOper
 
         do {
             if !didTurnOffAndReset {
-                // Trường hợp chạy qua Shortcut 2 giai đoạn (4G đã tắt sẵn từ bên ngoài) hoặc Wi-Fi:
-                // Mở khóa dò cổng rppairing mới ngay từ nhịp đầu để bắt kịp nếu iOS đổi cổng qua đêm.
                 resetRemotePairingPortResolveThrottle()
                 await minimuxer.network.refreshEndpoint()
                 let firstTimeout: TimeInterval = isAutomated
@@ -143,7 +136,6 @@ final class InjectBatchProfilesOperation: BaseStandaloneOperation<StandaloneOper
                                 break
                             }
 
-                            // Chỉ sleep và reset Minimuxer khi VẪN CÒN lượt thử tiếp theo
                             if attempt < maxAttempts {
                                 let backoffNanoseconds: UInt64 = (attempt == 1) ? 280_000_000 : 420_000_000
                                 try? await Task.sleep(nanoseconds: backoffNanoseconds)
@@ -173,8 +165,6 @@ final class InjectBatchProfilesOperation: BaseStandaloneOperation<StandaloneOper
                     }
                 }
 
-                // Cập nhật Database cho cả trường hợp chạy trong App (batch.app != nil)
-                // VÀ trường hợp chạy từ Shortcut Giai đoạn 2 đọc từ JSON (batch.app == nil)
                 let certStatus = batch.certStatus
                 let parsedExpirationDate = mainProfile?.expirationDate
                 let injectedDate = Date()
@@ -219,12 +209,10 @@ final class InjectBatchProfilesOperation: BaseStandaloneOperation<StandaloneOper
                 self.debugLog("[InjectBatchProfilesOperation] Successfully processed \(batch.bundleID)")
             }
 
-            // Bật lại 4G ngay sau khi tiêm xong tất cả (nếu tắt nội bộ từ trong App)
             if !self.skipCellularToggle {
                 await CellularRefreshManager.shared.turnOnDataIfNeeded()
             }
         } catch {
-            // Đảm bảo luôn bật lại 4G nếu có lỗi bất ngờ
             if !self.skipCellularToggle {
                 await CellularRefreshManager.shared.turnOnDataIfNeeded()
             }

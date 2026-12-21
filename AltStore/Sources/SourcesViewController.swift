@@ -1279,12 +1279,27 @@ private enum GuideParser {
         }
 
         let lower = cleaned.lowercased()
-        let isGitHubDomain = lower.contains("github.com") || lower.contains("githubusercontent.com")
-        guard isGitHubDomain else { return nil }
+        let isCloudSharePortal = lower.contains("drive.google.com")
+            || lower.contains("mega.nz")
+            || lower.contains("mediafire.com")
+            || lower.contains("icloud.com")
+            || lower.contains("1drv.ms")
+            || lower.contains("dropbox.com")
+        guard !isCloudSharePortal else { return nil }
 
         if hasVideoExtension(in: lower) {
             return convertToRawGitHubURL(cleaned)
         }
+
+        if (lower.contains("cloudflarestream.com/") || lower.contains("videodelivery.net/")),
+           let url = URL(string: cleaned) {
+            let comps = url.pathComponents.filter { $0 != "/" && !$0.isEmpty }
+            if let videoID = comps.first, videoID.count >= 16, !lower.contains(".m3u8") {
+                let host = url.host ?? "videodelivery.net"
+                return URL(string: "https://\(host)/\(videoID)/manifest/video.m3u8")
+            }
+        }
+
         return nil
     }
 
@@ -1296,8 +1311,13 @@ private enum GuideParser {
         }
 
         let lower = cleaned.lowercased()
-        let isGitHubDomain = lower.contains("github.com") || lower.contains("githubusercontent.com")
-        guard isGitHubDomain else { return nil }
+        let isCloudSharePortal = lower.contains("drive.google.com")
+            || lower.contains("mega.nz")
+            || lower.contains("mediafire.com")
+            || lower.contains("icloud.com")
+            || lower.contains("1drv.ms")
+            || lower.contains("dropbox.com")
+        guard !isCloudSharePortal else { return nil }
 
         if hasImageExtension(in: lower) {
             return convertToRawGitHubURL(cleaned)

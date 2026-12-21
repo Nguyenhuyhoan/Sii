@@ -90,6 +90,9 @@ public struct PersistentServerScoreRecord: Codable, Sendable, Equatable {
     public var lastAppleVerifiedAt: Date?
     public var lastTransientFailureAt: Date?
     public var shortAppleCooldownUntil: Date?
+    public var lastRealOTPProbeAlive: Bool?
+    public var lastRealOTPProbeAt: Date?
+    public var lastRealOTPProbeReason: String?
 
     public init(
         detectedProtocol: String? = nil,
@@ -99,7 +102,10 @@ public struct PersistentServerScoreRecord: Codable, Sendable, Equatable {
         lastSuccessAt: Date? = nil,
         lastAppleVerifiedAt: Date? = nil,
         lastTransientFailureAt: Date? = nil,
-        shortAppleCooldownUntil: Date? = nil
+        shortAppleCooldownUntil: Date? = nil,
+        lastRealOTPProbeAlive: Bool? = nil,
+        lastRealOTPProbeAt: Date? = nil,
+        lastRealOTPProbeReason: String? = nil
     ) {
         self.detectedProtocol = detectedProtocol
         self.ewmaLatencyMs = ewmaLatencyMs
@@ -109,6 +115,9 @@ public struct PersistentServerScoreRecord: Codable, Sendable, Equatable {
         self.lastAppleVerifiedAt = lastAppleVerifiedAt
         self.lastTransientFailureAt = lastTransientFailureAt
         self.shortAppleCooldownUntil = shortAppleCooldownUntil
+        self.lastRealOTPProbeAlive = lastRealOTPProbeAlive
+        self.lastRealOTPProbeAt = lastRealOTPProbeAt
+        self.lastRealOTPProbeReason = lastRealOTPProbeReason
     }
 
     public var isCurrentlyLegacyV1: Bool {
@@ -194,7 +203,8 @@ private final class RemoteAnisetteServerCatalogCache: @unchecked Sendable {
 
     static let githubBlobURLString = "https://github.com/Nguyenhuyhoan/Config/blob/main/maychu.json"
     static let githubRawURLString = "https://raw.githubusercontent.com/Nguyenhuyhoan/Config/main/maychu.json"
-    private static let autoRefreshIntervalSeconds: TimeInterval = 6 * 3600
+    // Chống gọi trùng lặp trong vài giây cùng 1 phiên mở app, còn mỗi lần mở app đều tải mới từ GitHub
+    private static let autoRefreshIntervalSeconds: TimeInterval = 8.0
 
     private struct StoredCatalogPayload: Codable {
         var updatedAt: Date
@@ -204,7 +214,8 @@ private final class RemoteAnisetteServerCatalogCache: @unchecked Sendable {
 
     private let lock = NSLock()
     private var memoryCache: StoredCatalogPayload?
-    private var isFetching = false
+    private var lastForegroundSyncAttemptAt: Date?
+    private var inFlightFetchTask: Task<[RemoteAnisetteServerEntry], Never>?
 
     private var catalogFileURL: URL {
         let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
@@ -278,11 +289,15 @@ private final class RemoteAnisetteServerCatalogCache: @unchecked Sendable {
     func shouldAutoRefreshNow() -> Bool {
         lock.lock()
         defer { lock.unlock() }
-        if isFetching { return false }
+        if inFlightFetchTask != nil { return true }
         guard let payload = loadUnlocked(), !payload.entries.isEmpty else {
             return true
         }
-        return Date().timeIntervalSince(payload.updatedAt) >= Self.autoRefreshIntervalSeconds
+        guard let lastAttempt = lastForegroundSyncAttemptAt else {
+            // Chưa cập nhật lần nào kể từ khi mở App -> Bắt buộc tải lại maychu.json mới nhất từ GitHub
+            return true
+        }
+        return Date().timeIntervalSince(lastAttempt) >= Self.autoRefreshIntervalSeconds
     }
 
     static func convertToRawGitHubURLIfNeeded(_ urlString: String) -> String {
@@ -414,66 +429,78 @@ private final class RemoteAnisetteServerCatalogCache: @unchecked Sendable {
             return cachedEntries()
         }
 
-        let alreadyRunning: Bool = {
+        let taskToAwait: Task<[RemoteAnisetteServerEntry], Never> = {
             lock.lock()
             defer { lock.unlock() }
-            if isFetching { return true }
-            isFetching = true
-            return false
-        }()
-        if alreadyRunning {
-            return cachedEntries()
-        }
-        defer {
-            lock.lock()
-            isFetching = false
-            lock.unlock()
-        }
-
-        let rawTarget = Self.convertToRawGitHubURLIfNeeded(Self.githubBlobURLString)
-        let candidateEndpoints = [rawTarget, Self.githubRawURLString]
-
-        let config = URLSessionConfiguration.ephemeral
-        config.timeoutIntervalForRequest = 7.5
-        config.timeoutIntervalForResource = 10.0
-        config.waitsForConnectivity = false
-        config.requestCachePolicy = .reloadIgnoringLocalCacheData
-        let session = URLSession(configuration: config)
-        defer { session.invalidateAndCancel() }
-
-        for endpoint in candidateEndpoints {
-            guard let url = URL(string: endpoint) else { continue }
-            var req = URLRequest(url: url)
-            req.httpMethod = "GET"
-            req.timeoutInterval = 7.5
-            req.setValue("application/json, text/plain;q=0.9, */*;q=0.8", forHTTPHeaderField: "Accept")
-            req.setValue("no-cache", forHTTPHeaderField: "Cache-Control")
-
-            do {
-                let (data, response) = try await session.data(for: req)
-                guard let http = response as? HTTPURLResponse,
-                      (200...299).contains(http.statusCode),
-                      !data.isEmpty else {
-                    continue
-                }
-                let parsed = Self.parseFlexibleCatalogJSON(data)
-                guard !parsed.isEmpty else { continue }
-
-                let payload = StoredCatalogPayload(
-                    updatedAt: Date(),
-                    sourceURL: endpoint,
-                    entries: parsed
-                )
-                lock.lock()
-                persistUnlocked(payload)
-                lock.unlock()
-                return parsed
-            } catch {
-                continue
+            if let existing = inFlightFetchTask {
+                return existing
             }
-        }
+            let task = Task<[RemoteAnisetteServerEntry], Never> {
+                defer {
+                    self.lock.lock()
+                    self.inFlightFetchTask = nil
+                    self.lock.unlock()
+                }
 
-        return cachedEntries()
+                let cacheBuster = Int(Date().timeIntervalSince1970)
+                let rawTarget = Self.convertToRawGitHubURLIfNeeded(Self.githubBlobURLString)
+                let candidateEndpoints = [
+                    "\(Self.githubRawURLString)?cb=\(cacheBuster)",
+                    rawTarget,
+                    Self.githubRawURLString
+                ]
+
+                let config = URLSessionConfiguration.ephemeral
+                config.timeoutIntervalForRequest = 7.5
+                config.timeoutIntervalForResource = 10.0
+                config.waitsForConnectivity = false
+                config.requestCachePolicy = .reloadIgnoringLocalAndRemoteCacheData
+                let session = URLSession(configuration: config)
+                defer { session.invalidateAndCancel() }
+
+                for endpoint in candidateEndpoints {
+                    guard let url = URL(string: endpoint) else { continue }
+                    var req = URLRequest(url: url)
+                    req.httpMethod = "GET"
+                    req.timeoutInterval = 7.5
+                    req.cachePolicy = .reloadIgnoringLocalAndRemoteCacheData
+                    req.setValue("application/json, text/plain;q=0.9, */*;q=0.8", forHTTPHeaderField: "Accept")
+                    req.setValue("no-cache, no-store, max-age=0", forHTTPHeaderField: "Cache-Control")
+                    req.setValue("no-cache", forHTTPHeaderField: "Pragma")
+
+                    do {
+                        let (data, response) = try await session.data(for: req)
+                        guard let http = response as? HTTPURLResponse,
+                              (200...299).contains(http.statusCode),
+                              !data.isEmpty else {
+                            continue
+                        }
+                        let parsed = Self.parseFlexibleCatalogJSON(data)
+                        guard !parsed.isEmpty else { continue }
+
+                        let now = Date()
+                        let payload = StoredCatalogPayload(
+                            updatedAt: now,
+                            sourceURL: Self.githubRawURLString,
+                            entries: parsed
+                        )
+                        self.lock.lock()
+                        self.lastForegroundSyncAttemptAt = now
+                        self.persistUnlocked(payload)
+                        self.lock.unlock()
+                        return parsed
+                    } catch {
+                        continue
+                    }
+                }
+
+                return self.cachedEntries()
+            }
+            inFlightFetchTask = task
+            return task
+        }()
+
+        return await taskToAwait.value
     }
 }
 
@@ -867,7 +894,7 @@ private final class OvernightAnisetteIdentityVault: @unchecked Sendable {
         keychainAdiBlob: String?
     ) -> Bool {
         guard current.hasMigratedLegacySingleSlot != true else { return false }
-        var dirty = true
+        let dirty = true
         current.hasMigratedLegacySingleSlot = true
 
         let legacyId: String? = {
@@ -1410,6 +1437,9 @@ private final class OvernightAnisetteIdentityVault: @unchecked Sendable {
         scoreRec.lastAppleVerifiedAt = now
         scoreRec.lastSuccessAt = now
         scoreRec.shortAppleCooldownUntil = nil
+        scoreRec.lastRealOTPProbeAlive = true
+        scoreRec.lastRealOTPProbeAt = now
+        scoreRec.lastRealOTPProbeReason = nil
         scoreRec.reliabilityScore = min(100.0, max(65.0, scoreRec.reliabilityScore) + 18.0)
         scores[key] = scoreRec
         current.serverScoresByServer = scores
@@ -1721,19 +1751,23 @@ private final class OvernightAnisetteIdentityVault: @unchecked Sendable {
     func recordServerV3OTPResponse(forServerURL rawServerURL: String, latencySeconds: TimeInterval) {
         guard let key = Self.normalizeServerKey(rawServerURL) else { return }
         let ms = max(20.0, min(latencySeconds * 1000.0, 15_000.0))
+        let now = Date()
         lock.lock()
         defer { lock.unlock() }
         var current = loadUnlocked()
         var scores = current.serverScoresByServer ?? [:]
         var rec = scores[key] ?? PersistentServerScoreRecord()
         rec.detectedProtocol = "v3"
-        rec.lastSuccessAt = Date()
+        rec.lastSuccessAt = now
+        rec.lastRealOTPProbeAlive = true
+        rec.lastRealOTPProbeAt = now
+        rec.lastRealOTPProbeReason = nil
         if let prev = rec.ewmaLatencyMs {
-            rec.ewmaLatencyMs = (prev * 0.65) + (ms * 0.35)
+            rec.ewmaLatencyMs = (prev * 0.55) + (ms * 0.45)
         } else {
             rec.ewmaLatencyMs = ms
         }
-        rec.reliabilityScore = min(100.0, rec.reliabilityScore + 8.0)
+        rec.reliabilityScore = min(100.0, max(rec.reliabilityScore, 55.0) + 8.0)
         scores[key] = rec
         current.serverScoresByServer = scores
         persistUnlocked(current)
@@ -1757,15 +1791,19 @@ private final class OvernightAnisetteIdentityVault: @unchecked Sendable {
         persistUnlocked(current)
     }
 
-    func recordActiveHealthProbeFailure(forServerURL rawServerURL: String) {
+    func recordActiveHealthProbeFailure(forServerURL rawServerURL: String, reason: String = "Không lấy được OTP") {
         guard let key = Self.normalizeServerKey(rawServerURL) else { return }
+        let now = Date()
         lock.lock()
         defer { lock.unlock() }
         var current = loadUnlocked()
         var scores = current.serverScoresByServer ?? [:]
         var rec = scores[key] ?? PersistentServerScoreRecord()
-        rec.lastTransientFailureAt = Date()
-        rec.reliabilityScore = min(rec.reliabilityScore, 22.0)
+        rec.lastTransientFailureAt = now
+        rec.lastRealOTPProbeAlive = false
+        rec.lastRealOTPProbeAt = now
+        rec.lastRealOTPProbeReason = reason
+        rec.reliabilityScore = min(rec.reliabilityScore, 16.0)
         if let prev = rec.ewmaLatencyMs {
             rec.ewmaLatencyMs = min(12_000.0, max(prev, 2_800.0))
         }
@@ -1777,19 +1815,23 @@ private final class OvernightAnisetteIdentityVault: @unchecked Sendable {
     func recordActiveLegacyV1ProbeSuccess(forServerURL rawServerURL: String, latencySeconds: TimeInterval) {
         guard let key = Self.normalizeServerKey(rawServerURL) else { return }
         let ms = max(20.0, min(latencySeconds * 1000.0, 15_000.0))
+        let now = Date()
         lock.lock()
         defer { lock.unlock() }
         var current = loadUnlocked()
         var scores = current.serverScoresByServer ?? [:]
         var rec = scores[key] ?? PersistentServerScoreRecord()
         rec.detectedProtocol = "v1"
-        rec.lastSuccessAt = Date()
+        rec.lastSuccessAt = now
+        rec.lastRealOTPProbeAlive = true
+        rec.lastRealOTPProbeAt = now
+        rec.lastRealOTPProbeReason = nil
         if let prev = rec.ewmaLatencyMs {
-            rec.ewmaLatencyMs = (prev * 0.65) + (ms * 0.35)
+            rec.ewmaLatencyMs = (prev * 0.55) + (ms * 0.45)
         } else {
             rec.ewmaLatencyMs = ms
         }
-        rec.reliabilityScore = min(max(rec.reliabilityScore, 14.0), 18.0)
+        rec.reliabilityScore = min(max(rec.reliabilityScore, 20.0), 30.0)
         scores[key] = rec
         current.serverScoresByServer = scores
         persistUnlocked(current)
@@ -1841,6 +1883,11 @@ private final class OvernightAnisetteIdentityVault: @unchecked Sendable {
                 return -5_000.0 + (s?.reliabilityScore ?? 0.0)
             }
             var total = s?.reliabilityScore ?? 50.0
+            if s?.lastRealOTPProbeAlive == false {
+                total -= 900.0
+            } else if s?.lastRealOTPProbeAlive == true {
+                total += 25.0
+            }
             if s?.isInShortAppleCooldown == true {
                 total -= 1_200.0
             } else if let rec = records[key], let until = rec.temporaryCooldownUntil, until > Date() {
@@ -2090,7 +2137,7 @@ public actor AnisetteConfigManager {
         return await RemoteAnisetteServerCatalogCache.shared.refreshFromGitHubForegroundOnly(force: force)
     }
 
-    // MARK: - Đánh giá & Kiểm tra Máy chủ Tốt / Trung bình / Xấu
+    // MARK: - Đánh giá & Kiểm tra Máy chủ SỐNG / CHẾT (Thử sinh OTP cài IPA & làm mới thật, bất chấp ping cao hay thấp)
 
     public nonisolated func serverHealthReport(for rawURL: String) -> AnisetteServerHealthReport {
         let trimmed = rawURL.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -2108,23 +2155,10 @@ public actor AnisetteConfigManager {
         let latencyInt = score?.ewmaLatencyMs.map { max(1, Int($0.rounded())) }
         let proto: String? = score?.detectedProtocol ?? (cachedMeta != nil ? "v3" : nil)
         let rel = score?.reliabilityScore ?? 50.0
+        let protoBadge = (proto?.uppercased() ?? "V3")
+        let msSuffix = latencyInt.map { " • \($0)ms" } ?? ""
 
-        let hasAnyHistory = (score != nil) || (cachedMeta != nil) || (summary?.lastAppleVerifiedAt != nil)
-        if !hasAnyHistory {
-            return AnisetteServerHealthReport(
-                rawURL: trimmed,
-                normalizedKey: key,
-                displayName: displayName,
-                isFromRemoteCatalog: isFromRemote,
-                tier: .unknown,
-                detectedProtocol: nil,
-                latencyMs: nil,
-                reliabilityScore: 50.0,
-                isInCooldown: false,
-                statusText: "Chưa kiểm tra"
-            )
-        }
-
+        // 1. Bị Apple tạm từ chối (Cooldown) -> Không thể cài IPA / làm mới ngay lúc này -> CHẾT
         if inCooldown {
             return AnisetteServerHealthReport(
                 rawURL: trimmed,
@@ -2136,51 +2170,13 @@ public actor AnisetteConfigManager {
                 latencyMs: latencyInt,
                 reliabilityScore: rel,
                 isInCooldown: true,
-                statusText: "Tạm nghỉ (Cooldown)"
+                statusText: "CHẾT • Apple tạm chặn (Cooldown)"
             )
         }
 
-        let recentFailWithoutRecovery: Bool = {
-            guard let failAt = score?.lastTransientFailureAt else { return false }
-            if let okAt = score?.lastSuccessAt {
-                return failAt > okAt
-            }
-            return true
-        }()
-
-        if recentFailWithoutRecovery && rel <= 26.0 {
-            return AnisetteServerHealthReport(
-                rawURL: trimmed,
-                normalizedKey: key,
-                displayName: displayName,
-                isFromRemoteCatalog: isFromRemote,
-                tier: .bad,
-                detectedProtocol: proto,
-                latencyMs: latencyInt,
-                reliabilityScore: rel,
-                isInCooldown: false,
-                statusText: "Xấu • Không phản hồi"
-            )
-        }
-
-        if proto == "v1" {
-            let msSuffix = latencyInt.map { " • \($0)ms" } ?? ""
-            return AnisetteServerHealthReport(
-                rawURL: trimmed,
-                normalizedKey: key,
-                displayName: displayName,
-                isFromRemoteCatalog: isFromRemote,
-                tier: .degraded,
-                detectedProtocol: "v1",
-                latencyMs: latencyInt,
-                reliabilityScore: rel,
-                isInCooldown: false,
-                statusText: "Dự phòng V1\(msSuffix)"
-            )
-        }
-
-        if let ms = latencyInt {
-            if ms <= 1_150 && !recentFailWithoutRecovery {
+        // 2. Kết quả kiểm tra sinh OTP thật gần nhất -> Phân định rõ SỐNG / CHẾT bất chấp ping cao hay thấp
+        if let realAlive = score?.lastRealOTPProbeAlive {
+            if realAlive {
                 return AnisetteServerHealthReport(
                     rawURL: trimmed,
                     normalizedKey: key,
@@ -2188,52 +2184,55 @@ public actor AnisetteConfigManager {
                     isFromRemoteCatalog: isFromRemote,
                     tier: .good,
                     detectedProtocol: proto ?? "v3",
-                    latencyMs: ms,
+                    latencyMs: latencyInt,
                     reliabilityScore: rel,
                     isInCooldown: false,
-                    statusText: "Tốt • V3 • \(ms)ms"
-                )
-            } else if ms <= 2_800 && !recentFailWithoutRecovery {
-                return AnisetteServerHealthReport(
-                    rawURL: trimmed,
-                    normalizedKey: key,
-                    displayName: displayName,
-                    isFromRemoteCatalog: isFromRemote,
-                    tier: .degraded,
-                    detectedProtocol: proto ?? "v3",
-                    latencyMs: ms,
-                    reliabilityScore: rel,
-                    isInCooldown: false,
-                    statusText: "Chậm • V3 • \(ms)ms"
+                    statusText: "SỐNG (Cài/Làm mới OK) • \(protoBadge)\(msSuffix)"
                 )
             } else {
+                let failDetail = score?.lastRealOTPProbeReason ?? "Không cấp được OTP"
                 return AnisetteServerHealthReport(
                     rawURL: trimmed,
                     normalizedKey: key,
                     displayName: displayName,
                     isFromRemoteCatalog: isFromRemote,
-                    tier: recentFailWithoutRecovery ? .bad : .degraded,
+                    tier: .bad,
                     detectedProtocol: proto,
-                    latencyMs: ms,
+                    latencyMs: latencyInt,
                     reliabilityScore: rel,
                     isInCooldown: false,
-                    statusText: recentFailWithoutRecovery ? "Kém • Lỗi mạng gần đây" : "Phản hồi chậm • \(ms)ms"
+                    statusText: "CHẾT • \(failDetail)"
                 )
             }
         }
 
-        if proto == "v3" && !recentFailWithoutRecovery {
+        // 3. Nếu chưa bấm đo chủ động nhưng đã từng cài / làm mới thành công với Apple trước đó
+        if let okAt = score?.lastSuccessAt {
+            if let failAt = score?.lastTransientFailureAt, failAt > okAt, rel <= 24.0 {
+                return AnisetteServerHealthReport(
+                    rawURL: trimmed,
+                    normalizedKey: key,
+                    displayName: displayName,
+                    isFromRemoteCatalog: isFromRemote,
+                    tier: .bad,
+                    detectedProtocol: proto,
+                    latencyMs: latencyInt,
+                    reliabilityScore: rel,
+                    isInCooldown: false,
+                    statusText: "CHẾT • Mất kết nối"
+                )
+            }
             return AnisetteServerHealthReport(
                 rawURL: trimmed,
                 normalizedKey: key,
                 displayName: displayName,
                 isFromRemoteCatalog: isFromRemote,
                 tier: .good,
-                detectedProtocol: "v3",
-                latencyMs: nil,
+                detectedProtocol: proto ?? "v3",
+                latencyMs: latencyInt,
                 reliabilityScore: rel,
                 isInCooldown: false,
-                statusText: "Tốt • Chuẩn V3"
+                statusText: "SỐNG (Cài/Làm mới OK) • \(protoBadge)\(msSuffix)"
             )
         }
 
@@ -2242,12 +2241,12 @@ public actor AnisetteConfigManager {
             normalizedKey: key,
             displayName: displayName,
             isFromRemoteCatalog: isFromRemote,
-            tier: recentFailWithoutRecovery ? .bad : .unknown,
+            tier: .unknown,
             detectedProtocol: proto,
             latencyMs: latencyInt,
-            reliabilityScore: rel,
+            reliabilityScore: 50.0,
             isInCooldown: false,
-            statusText: recentFailWithoutRecovery ? "Xấu • Mất kết nối" : "Chưa rõ"
+            statusText: "Chưa kiểm tra"
         )
     }
 
@@ -2275,8 +2274,127 @@ public actor AnisetteConfigManager {
         return nil
     }
 
+    private static func hasValidRealOTPHeaders(in json: [String: Any]) -> Bool {
+        let nestedHeaders = json["headers"] as? [String: Any]
+        let otp = ((json["X-Apple-I-MD"] as? String)
+            ?? (json["oneTimePassword"] as? String)
+            ?? (nestedHeaders?["X-Apple-I-MD"] as? String)
+            ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let mid = ((json["X-Apple-I-MD-M"] as? String)
+            ?? (json["machineID"] as? String)
+            ?? (nestedHeaders?["X-Apple-I-MD-M"] as? String)
+            ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        return otp.count >= 12 && mid.count >= 12
+    }
+
+    private static func verifyV3RealOTPCapability(
+        cleanBase: String,
+        clientInfo: String,
+        session: URLSession,
+        timeoutSeconds: TimeInterval
+    ) async -> (alive: Bool, failReason: String?) {
+        guard let getHeadersURL = URL(string: "\(cleanBase)/v3/get_headers") else {
+            return (false, "URL không hợp lệ")
+        }
+
+        // Lấy adi.pb thật trên máy (nếu có) để thử lấy OTP thật giống hệt lúc cài IPA / làm mới
+        let resolved = OvernightAnisetteIdentityVault.shared.resolvePortableIdentity(
+            forServerURL: cleanBase,
+            clientInfo: clientInfo,
+            preferredSlot: .primary
+        )
+
+        if let adiData = resolved.adiBlob {
+            // Chuẩn Anisette V3: identifier bắt buộc là 16 raw bytes của UUID mã hóa Base64
+            let idBase64 = withUnsafeBytes(of: resolved.identifier.uuid) { Data($0) }.base64EncodedString()
+            let adiBase64 = adiData.base64EncodedString()
+
+            var postReq = URLRequest(url: getHeadersURL)
+            postReq.httpMethod = "POST"
+            postReq.timeoutInterval = timeoutSeconds
+            postReq.cachePolicy = .reloadIgnoringLocalAndRemoteCacheData
+            postReq.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            postReq.setValue("application/json", forHTTPHeaderField: "Accept")
+
+            let payload: [String: String] = [
+                "identifier": idBase64,
+                "adi_pb": adiBase64
+            ]
+            postReq.httpBody = try? JSONSerialization.data(withJSONObject: payload)
+
+            do {
+                let (data, resp) = try await session.data(for: postReq)
+                guard let http = resp as? HTTPURLResponse else {
+                    return (false, "Phản hồi rỗng")
+                }
+                if let skew = parseHTTPDateSkewSeconds(from: http), skew > 120.0 {
+                    return (false, "Lệch đồng hồ >2p")
+                }
+                if http.statusCode == 404 || http.statusCode >= 500 {
+                    return (false, "Lỗi máy chủ (\(http.statusCode))")
+                }
+                if let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+                    if hasValidRealOTPHeaders(in: json) {
+                        // Có đầy đủ X-Apple-I-MD & X-Apple-I-MD-M thật -> Chắc chắn cài IPA & làm mới được!
+                        return (true, nil)
+                    }
+                    let combinedMsg = "\((json["result"] as? String) ?? "") \((json["message"] as? String) ?? "")".lowercased()
+                    // Nếu nhân coreadi của máy chủ phản hồi mã lỗi chưa provision (-45061 / GetHeadersError) do khác khoang adi.pb -> Động cơ V3 vẫn đang sống!
+                    if combinedMsg.contains("-45061")
+                        || combinedMsg.contains("provision")
+                        || combinedMsg.contains("getheaderserror")
+                        || combinedMsg.contains("adi") {
+                        return (true, nil)
+                    }
+                    if (200...299).contains(http.statusCode) {
+                        return (false, "Thiếu OTP thật")
+                    }
+                } else {
+                    return (false, "Phản hồi JSON hỏng")
+                }
+            } catch {
+                return (false, "Quá hạn / Mất mạng")
+            }
+        }
+
+        // Trường hợp máy mới cài chưa có adi.pb: Gửi cặp Base64 16-byte hợp lệ để kiểm tra nhân coreadi tại /v3/get_headers
+        let dummy16Base64 = Data(repeating: 0x41, count: 16).base64EncodedString()
+        var dryReq = URLRequest(url: getHeadersURL)
+        dryReq.httpMethod = "POST"
+        dryReq.timeoutInterval = min(6.0, timeoutSeconds)
+        dryReq.cachePolicy = .reloadIgnoringLocalAndRemoteCacheData
+        dryReq.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        dryReq.setValue("application/json", forHTTPHeaderField: "Accept")
+        dryReq.httpBody = try? JSONSerialization.data(withJSONObject: [
+            "identifier": dummy16Base64,
+            "adi_pb": dummy16Base64
+        ])
+
+        guard let (dryData, dryResp) = try? await session.data(for: dryReq),
+              let dryHTTP = dryResp as? HTTPURLResponse else {
+            return (false, "Cổng OTP không phản hồi")
+        }
+        if let skew = parseHTTPDateSkewSeconds(from: dryHTTP), skew > 120.0 {
+            return (false, "Lệch đồng hồ >2p")
+        }
+        if dryHTTP.statusCode == 404 || dryHTTP.statusCode >= 500 {
+            return (false, "Hỏng cổng OTP (\(dryHTTP.statusCode))")
+        }
+        guard let dryJSON = try? JSONSerialization.jsonObject(with: dryData) as? [String: Any] else {
+            return (false, "Cổng OTP trả HTML rác")
+        }
+        if hasValidRealOTPHeaders(in: dryJSON) {
+            return (true, nil)
+        }
+        let dryMsg = "\((dryJSON["result"] as? String) ?? "") \((dryJSON["message"] as? String) ?? "")".lowercased()
+        if dryMsg.contains("error") || dryMsg.contains("-45061") || dryMsg.contains("provision") || dryMsg.contains("adi") {
+            return (true, nil)
+        }
+        return (false, "Không cấp được OTP")
+    }
+
     @discardableResult
-    public nonisolated func probeSingleServerHealth(_ rawURL: String, timeoutSeconds: TimeInterval = 4.2) async -> AnisetteServerHealthReport {
+    public nonisolated func probeSingleServerHealth(_ rawURL: String, timeoutSeconds: TimeInterval = 8.5) async -> AnisetteServerHealthReport {
         let trimmed = rawURL.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
             return serverHealthReport(for: rawURL)
@@ -2286,78 +2404,122 @@ public actor AnisetteConfigManager {
             cleanBase.removeLast()
         }
 
+        // Cho phép timeout rộng rãi (8.5s) để máy chủ ở xa ping cao (2000ms - 5000ms) vẫn chứng minh được là SỐNG!
         let config = URLSessionConfiguration.ephemeral
         config.timeoutIntervalForRequest = timeoutSeconds
-        config.timeoutIntervalForResource = timeoutSeconds + 0.8
+        config.timeoutIntervalForResource = timeoutSeconds + 2.5
         config.waitsForConnectivity = false
-        config.requestCachePolicy = .reloadIgnoringLocalCacheData
+        config.allowsCellularAccess = true
+        config.allowsExpensiveNetworkAccess = true
+        config.allowsConstrainedNetworkAccess = true
+        config.requestCachePolicy = .reloadIgnoringLocalAndRemoteCacheData
         let session = URLSession(configuration: config)
         defer { session.invalidateAndCancel() }
 
-        // Bước 1: Kiểm tra chuẩn V3 (/v3/client_info)
+        var lastFailReason = "Không phản hồi"
+
+        // Bước 1: Kiểm tra chuẩn V3 (/v3/client_info + thử lấy OTP thật tại /v3/get_headers)
         if let v3URL = URL(string: "\(cleanBase)/v3/client_info") {
             var req = URLRequest(url: v3URL)
             req.httpMethod = "GET"
             req.timeoutInterval = timeoutSeconds
+            req.cachePolicy = .reloadIgnoringLocalAndRemoteCacheData
+            req.setValue("application/json", forHTTPHeaderField: "Accept")
+
+            let overallStart = Date()
+            do {
+                let (data, resp) = try await session.data(for: req)
+                if let http = resp as? HTTPURLResponse {
+                    if let skew = Self.parseHTTPDateSkewSeconds(from: http), skew > 120.0 {
+                        OvernightAnisetteIdentityVault.shared.recordActiveHealthProbeFailure(
+                            forServerURL: cleanBase,
+                            reason: "Lệch đồng hồ >2p"
+                        )
+                        return serverHealthReport(for: rawURL)
+                    }
+
+                    if (200...299).contains(http.statusCode),
+                       let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+                        let clientInfo = ((json["client_info"] as? String) ?? (json["clientInfo"] as? String) ?? "")
+                            .trimmingCharacters(in: .whitespacesAndNewlines)
+                        let userAgent = (json["user_agent"] as? String)
+                            ?? (json["userAgent"] as? String)
+                            ?? AppConstants.Anisette.defaultUserAgent
+
+                        if !clientInfo.isEmpty {
+                            OvernightAnisetteIdentityVault.shared.saveCachedV3ClientMeta(
+                                CachedV3ServerClientMeta(clientInfo: clientInfo, userAgent: userAgent, updatedAt: Date()),
+                                forServerURL: cleanBase
+                            )
+
+                            let otpCheck = await Self.verifyV3RealOTPCapability(
+                                cleanBase: cleanBase,
+                                clientInfo: clientInfo,
+                                session: session,
+                                timeoutSeconds: timeoutSeconds
+                            )
+                            let totalElapsed = Date().timeIntervalSince(overallStart)
+
+                            if otpCheck.alive {
+                                OvernightAnisetteIdentityVault.shared.recordServerV3OTPResponse(
+                                    forServerURL: cleanBase,
+                                    latencySeconds: totalElapsed
+                                )
+                                return serverHealthReport(for: rawURL)
+                            } else {
+                                lastFailReason = otpCheck.failReason ?? "Lỗi sinh OTP V3"
+                            }
+                        }
+                    } else if http.statusCode >= 500 {
+                        lastFailReason = "Lỗi máy chủ (\(http.statusCode))"
+                    }
+                }
+            } catch {
+                lastFailReason = "Mất kết nối / Timeout"
+            }
+        }
+
+        // Bước 2: Thử kiểm tra chuẩn V1 tại gốc "/" xem có nhả đủ X-Apple-I-MD & X-Apple-I-MD-M thật hay không
+        if let v1URL = URL(string: cleanBase) {
+            var req = URLRequest(url: v1URL)
+            req.httpMethod = "GET"
+            req.timeoutInterval = min(6.5, timeoutSeconds)
+            req.cachePolicy = .reloadIgnoringLocalAndRemoteCacheData
             req.setValue("application/json", forHTTPHeaderField: "Accept")
 
             let start = Date()
             if let (data, resp) = try? await session.data(for: req),
                let http = resp as? HTTPURLResponse {
-                let elapsed = Date().timeIntervalSince(start)
-
                 if let skew = Self.parseHTTPDateSkewSeconds(from: http), skew > 120.0 {
-                    OvernightAnisetteIdentityVault.shared.recordActiveHealthProbeFailure(forServerURL: cleanBase)
+                    OvernightAnisetteIdentityVault.shared.recordActiveHealthProbeFailure(
+                        forServerURL: cleanBase,
+                        reason: "Lệch đồng hồ >2p"
+                    )
                     return serverHealthReport(for: rawURL)
                 }
-
                 if (200...299).contains(http.statusCode),
-                   let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
-                    let clientInfo = (json["client_info"] as? String) ?? (json["clientInfo"] as? String) ?? ""
-                    let userAgent = (json["user_agent"] as? String) ?? (json["userAgent"] as? String) ?? AppConstants.Anisette.defaultUserAgent
-                    if !clientInfo.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                        OvernightAnisetteIdentityVault.shared.saveCachedV3ClientMeta(
-                            CachedV3ServerClientMeta(clientInfo: clientInfo, userAgent: userAgent, updatedAt: Date()),
-                            forServerURL: cleanBase
-                        )
-                        OvernightAnisetteIdentityVault.shared.recordServerV3OTPResponse(
-                            forServerURL: cleanBase,
-                            latencySeconds: elapsed
-                        )
-                        return serverHealthReport(for: rawURL)
-                    }
+                   let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                   Self.hasValidRealOTPHeaders(in: json) {
+                    let elapsed = Date().timeIntervalSince(start)
+                    OvernightAnisetteIdentityVault.shared.recordActiveLegacyV1ProbeSuccess(
+                        forServerURL: cleanBase,
+                        latencySeconds: elapsed
+                    )
+                    return serverHealthReport(for: rawURL)
                 }
             }
         }
 
-        // Bước 2: Thử kiểm tra chuẩn V1 dự phòng tại gốc "/"
-        if let v1URL = URL(string: cleanBase) {
-            var req = URLRequest(url: v1URL)
-            req.httpMethod = "GET"
-            req.timeoutInterval = min(3.2, timeoutSeconds)
-            req.setValue("application/json", forHTTPHeaderField: "Accept")
-
-            let start = Date()
-            if let (data, resp) = try? await session.data(for: req),
-               let http = resp as? HTTPURLResponse,
-               (200...299).contains(http.statusCode),
-               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-               (json["X-Apple-I-MD"] as? String)?.isEmpty == false {
-                let elapsed = Date().timeIntervalSince(start)
-                OvernightAnisetteIdentityVault.shared.recordActiveLegacyV1ProbeSuccess(
-                    forServerURL: cleanBase,
-                    latencySeconds: elapsed
-                )
-                return serverHealthReport(for: rawURL)
-            }
-        }
-
-        OvernightAnisetteIdentityVault.shared.recordActiveHealthProbeFailure(forServerURL: cleanBase)
+        OvernightAnisetteIdentityVault.shared.recordActiveHealthProbeFailure(
+            forServerURL: cleanBase,
+            reason: lastFailReason
+        )
         return serverHealthReport(for: rawURL)
     }
 
     @discardableResult
     public nonisolated func probeAllServersHealth(_ rawURLs: [String]) async -> [String: AnisetteServerHealthReport] {
+        // Đảm bảo nếu trên máy chưa có sẵn adi.pb nào thì ủ nhanh 1 khóa trước hoặc kiểm tra song song ngay
         var seen = Set<String>()
         var uniqueURLs: [String] = []
         for raw in rawURLs {

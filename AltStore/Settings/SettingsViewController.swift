@@ -715,23 +715,43 @@ private final class SettingsAnisetteViewModel: ObservableObject {
         selectedAnisetteServerURL = selectedURL
         let serverHost = URL(string: selectedURL)?.host ?? selectedURL
 
-        let selectedHealth = AnisetteConfigManager.shared.serverHealthReport(for: selectedURL)
-        if selectedHealth.tier == .bad && !isAnisetteAutoRotationEnabled {
+        let selectedHealth = healthSnapshots[Self.normalizedKey(for: selectedURL)]
+            ?? AnisetteConfigManager.shared.serverHealthReport(for: selectedURL)
+
+        var aliveCount = 0
+        var deadCount = 0
+        for item in servers {
+            let tier = (healthSnapshots[Self.normalizedKey(for: item.address)]
+                ?? AnisetteConfigManager.shared.serverHealthReport(for: item.address)).tier
+            switch tier {
+            case .good:
+                aliveCount += 1
+            case .bad, .degraded:
+                deadCount += 1
+            case .unknown:
+                break
+            }
+        }
+
+        if (selectedHealth.tier == .bad || selectedHealth.tier == .degraded) && !isAnisetteAutoRotationEnabled {
+            isAnisetteOK = false
+        } else if aliveCount == 0 && deadCount > 0 {
             isAnisetteOK = false
         } else {
             isAnisetteOK = true
         }
 
-        if !servers.isEmpty {
-            let aliveCount = servers.filter { item in
-                let tier = (healthSnapshots[Self.normalizedKey(for: item.address)]
-                    ?? AnisetteConfigManager.shared.serverHealthReport(for: item.address)).tier
-                return tier == .good || tier == .degraded
-            }.count
-            if aliveCount > 0 {
-                anisetteDetail = "Đang chọn: \(serverHost) • \(aliveCount)/\(servers.count) máy chủ sẵn sàng"
-                return
-            }
+        if isLoading {
+            anisetteDetail = "Đang tải maychu.json mới nhất từ GitHub..."
+            return
+        }
+        if isProbingHealth {
+            anisetteDetail = "Đang thử cấp OTP thật (\(servers.count) máy chủ)..."
+            return
+        }
+        if aliveCount > 0 || deadCount > 0 {
+            anisetteDetail = "Đang chọn: \(serverHost) • 🟢 SỐNG: \(aliveCount) • 🔴 CHẾT: \(deadCount)"
+            return
         }
         anisetteDetail = "Đang chọn: \(serverHost)"
     }
@@ -757,9 +777,11 @@ private final class SettingsAnisetteViewModel: ObservableObject {
         let local = await AnisetteServersManager.shared.loadLocalServers().filter { !$0.isHidden }
         self.servers = mergeWithCatalogAndCurrent(local, customPrefix: customPrefix)
         hydrateCachedHealthSnapshots()
+        sortServersByLiveStatus()
         updateInstantStatus()
 
-        await refreshFromRemote(customPrefix: customPrefix, forceCatalogReload: false)
+        // Luôn ép tải maychu.json mới nhất từ GitHub mỗi lần mở danh sách máy chủ
+        await refreshFromRemote(customPrefix: customPrefix, forceCatalogReload: true)
     }
 
     func refreshFromRemote(customPrefix: String, forceCatalogReload: Bool = true) async {
@@ -791,6 +813,7 @@ private final class SettingsAnisetteViewModel: ObservableObject {
         let local = await AnisetteServersManager.shared.loadLocalServers().filter { !$0.isHidden }
         self.servers = mergeWithCatalogAndCurrent(local, customPrefix: customPrefix)
         hydrateCachedHealthSnapshots()
+        sortServersByLiveStatus()
         updateInstantStatus()
 
         if let probeURL, !probeURL.isEmpty {
@@ -799,6 +822,7 @@ private final class SettingsAnisetteViewModel: ObservableObject {
                 let report = await AnisetteConfigManager.shared.probeSingleServerHealth(cleaned)
                 healthSnapshots[report.normalizedKey] = report
                 healthSnapshots[Self.normalizedKey(for: cleaned)] = report
+                sortServersByLiveStatus()
                 updateInstantStatus()
             }
         }
@@ -810,19 +834,51 @@ private final class SettingsAnisetteViewModel: ObservableObject {
         guard !urls.isEmpty else { return }
 
         isProbingHealth = true
-        defer { isProbingHealth = false }
+        updateInstantStatus()
+        defer {
+            isProbingHealth = false
+            updateInstantStatus()
+        }
+
+        if !AnisetteConfigManager.shared.hasReadyGoldenIdentity(slot: .primary) {
+            await AnisetteProvider.prebakeIdentitiesForAllAliveServersInForeground(force: false)
+        }
 
         let fresh = await AnisetteConfigManager.shared.probeAllServersHealth(urls)
         for (k, v) in fresh {
             healthSnapshots[k] = v
             healthSnapshots[v.normalizedKey] = v
         }
+        sortServersByLiveStatus()
         updateInstantStatus()
 
         // Ủ sẵn khóa định danh V3 (adi.pb) trong nền cho các máy chủ sống vừa quét được
         Task.detached(priority: .utility) {
             await AnisetteProvider.prebakeIdentitiesForAllAliveServersInForeground(force: false)
         }
+    }
+
+    private func sortServersByLiveStatus() {
+        servers = servers.enumerated().sorted { lhs, rhs in
+            let lTier = (healthSnapshots[Self.normalizedKey(for: lhs.element.address)]
+                ?? AnisetteConfigManager.shared.serverHealthReport(for: lhs.element.address)).tier
+            let rTier = (healthSnapshots[Self.normalizedKey(for: rhs.element.address)]
+                ?? AnisetteConfigManager.shared.serverHealthReport(for: rhs.element.address)).tier
+
+            let rank: (AnisetteServerHealthTier) -> Int = { tier in
+                switch tier {
+                case .good: return 0      // SỐNG luôn xếp lên trên đầu
+                case .unknown: return 1   // Chưa đo ở giữa
+                case .degraded, .bad: return 2 // CHẾT đẩy xuống đáy
+                }
+            }
+            let lRank = rank(lTier)
+            let rRank = rank(rTier)
+            if lRank != rRank {
+                return lRank < rRank
+            }
+            return lhs.offset < rhs.offset
+        }.map { $0.element }
     }
 
     private func hydrateCachedHealthSnapshots() {
@@ -846,14 +902,7 @@ private final class SettingsAnisetteViewModel: ObservableObject {
         var seenKeys = Set<String>()
         var result: [AnisetteServerItem] = []
 
-        for entry in baseEntries {
-            let cleaned = Self.cleanServerURL(entry.url)
-            guard !cleaned.isEmpty else { continue }
-            let key = Self.normalizedKey(for: cleaned)
-            guard !key.isEmpty, seenKeys.insert(key).inserted else { continue }
-            result.append(AnisetteServerItem(name: entry.name, address: cleaned, isHidden: false))
-        }
-
+        // Ưu tiên danh sách maychu.json từ GitHub lên đầu tiên (cập nhật đúng tên & URL mới nhất)
         for remote in remoteEntries {
             let cleaned = Self.cleanServerURL(remote.url)
             guard !cleaned.isEmpty else { continue }
@@ -861,8 +910,17 @@ private final class SettingsAnisetteViewModel: ObservableObject {
             guard !key.isEmpty, seenKeys.insert(key).inserted else { continue }
             let fallbackHost = URL(string: cleaned)?.host ?? cleaned
             let trimmedName = remote.name?.trimmingCharacters(in: CharacterSet.whitespacesAndNewlines)
-            let resolvedName = (trimmedName?.isEmpty == false) ? trimmedName! : "Máy chủ dự phòng (\(fallbackHost))"
+            let resolvedName = (trimmedName?.isEmpty == false) ? trimmedName! : "Máy chủ GitHub (\(fallbackHost))"
             result.append(AnisetteServerItem(name: resolvedName, address: cleaned, isHidden: false))
+        }
+
+        // Bổ sung các máy chủ gốc chưa trùng lặp
+        for entry in baseEntries {
+            let cleaned = Self.cleanServerURL(entry.url)
+            guard !cleaned.isEmpty else { continue }
+            let key = Self.normalizedKey(for: cleaned)
+            guard !key.isEmpty, seenKeys.insert(key).inserted else { continue }
+            result.append(AnisetteServerItem(name: entry.name, address: cleaned, isHidden: false))
         }
 
         let currentRaw = Self.cleanServerURL(SettingsAnisetteDefaultsHelper.currentServerURL)
@@ -903,40 +961,54 @@ private struct SettingsAnisetteSheetView: SwiftUI.View {
 
     @ViewBuilder
     private func serverHealthBadgeView(for server: AnisetteServerItem) -> some SwiftUI.View {
-        if let snap = vm.healthSnapshot(for: server.address) {
+        if vm.isProbingHealth || vm.isLoading {
+            HStack(spacing: 5) {
+                ProgressView()
+                    .scaleEffect(0.65)
+                    .frame(width: 10, height: 10)
+                SwiftUI.Text("Đang thử OTP...")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundColor(CSSTheme.suiPrimary)
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 3)
+            .background(CSSTheme.suiPrimary.opacity(0.12))
+            .clipShape(Capsule())
+        } else if let snap = vm.healthSnapshot(for: server.address) {
             let badgeColor: SwiftUI.Color = {
                 switch snap.tier {
                 case .good: return CSSTheme.suiGreen
-                case .degraded: return suiOrange
-                case .bad: return CSSTheme.suiRed
+                case .degraded, .bad: return CSSTheme.suiRed
                 case .unknown: return CSSTheme.suiMutedText
                 }
             }()
 
+            let badgeLabel: String = {
+                switch snap.tier {
+                case .good:
+                    return snap.statusText.uppercased().hasPrefix("SỐNG")
+                        ? snap.statusText
+                        : "SỐNG • \(snap.statusText)"
+                case .degraded, .bad:
+                    return snap.statusText.uppercased().hasPrefix("CHẾT")
+                        ? snap.statusText
+                        : "CHẾT • \(snap.statusText)"
+                case .unknown:
+                    return "Chưa kiểm tra"
+                }
+            }()
+
             HStack(spacing: 5) {
-                Circle()
-                    .fill(badgeColor)
-                    .frame(width: 7, height: 7)
-                SwiftUI.Text(snap.statusText)
+                SwiftUI.Image(systemName: snap.tier == .good ? "checkmark.circle.fill" : (snap.tier == .unknown ? "questionmark.circle" : "xmark.octagon.fill"))
+                    .font(.system(size: 10.5, weight: .bold))
+                    .foregroundColor(badgeColor)
+                SwiftUI.Text(badgeLabel)
                     .font(.system(size: 11, weight: .bold))
                     .foregroundColor(badgeColor)
             }
             .padding(.horizontal, 8)
             .padding(.vertical, 3)
             .background(badgeColor.opacity(0.14))
-            .clipShape(Capsule())
-        } else if vm.isProbingHealth || vm.isLoading {
-            HStack(spacing: 5) {
-                ProgressView()
-                    .scaleEffect(0.65)
-                    .frame(width: 10, height: 10)
-                SwiftUI.Text("Đang kiểm tra...")
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundColor(CSSTheme.suiMutedText)
-            }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 3)
-            .background(CSSTheme.suiMutedText.opacity(0.10))
             .clipShape(Capsule())
         }
     }
@@ -955,10 +1027,10 @@ private struct SettingsAnisetteSheetView: SwiftUI.View {
                             .tint(.white)
                             .frame(width: 12, height: 12)
                     } else {
-                        SwiftUI.Image(systemName: "bolt.horizontal.circle.fill")
+                        SwiftUI.Image(systemName: "bolt.heart.fill")
                             .font(.system(size: 12, weight: .bold))
                     }
-                    SwiftUI.Text((vm.isLoading || vm.isProbingHealth) ? "Đang đo..." : "Kiểm tra")
+                    SwiftUI.Text((vm.isLoading || vm.isProbingHealth) ? "Đang thử OTP..." : "Kiểm tra SỐNG/CHẾT")
                         .font(.system(size: 11.5, weight: .bold))
                 }
                 .foregroundColor(.white)
@@ -1929,6 +2001,27 @@ final class SettingsViewController: UITableViewController
         super.init(coder: aDecoder)
         NotificationCenter.default.addObserver(self, selector: #selector(SettingsViewController.openPatreonSettings(_:)), name: AppDelegate.openPatreonSettingsDeepLinkNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(SettingsViewController.openErrorLog(_:)), name: ToastView.openErrorLogNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(SettingsViewController.syncMayChuCatalogOnAppOpen), name: UIApplication.willEnterForegroundNotification, object: nil)
+    }
+
+    @objc private func syncMayChuCatalogOnAppOpen() {
+        Task(priority: .utility) {
+            _ = await AnisetteConfigManager.shared.preloadRemoteServerCatalogIfPossible(force: true)
+            let remoteEntries = AnisetteConfigManager.shared.cachedRemoteServerEntries()
+            let synced = try? await AnisetteServersManager.shared.syncWithRemote()
+
+            var urls: [String] = remoteEntries.map { $0.url }
+            if let synced {
+                urls.append(contentsOf: synced.filter { !$0.isHidden }.map { $0.address })
+            }
+            if !urls.isEmpty {
+                if !AnisetteConfigManager.shared.hasReadyGoldenIdentity(slot: .primary) {
+                    await AnisetteProvider.prebakeIdentitiesForAllAliveServersInForeground(force: false)
+                }
+                _ = await AnisetteConfigManager.shared.probeAllServersHealth(urls)
+                await AnisetteProvider.prebakeIdentitiesForAllAliveServersInForeground(force: false)
+            }
+        }
     }
 
     deinit
@@ -1990,10 +2083,8 @@ final class SettingsViewController: UITableViewController
 
         self.applySmartWebCSSTheme()
 
-        // Nạp sẵn kho máy chủ mở rộng maychu.json vào bộ nhớ máy để lúc chạy 4G + Phím tắt luôn có sẵn
-        Task.detached(priority: .utility) {
-            _ = await AnisetteConfigManager.shared.preloadRemoteServerCatalogIfPossible(force: false)
-        }
+        // Luôn cập nhật maychu.json mới nhất từ GitHub & đo SỐNG/CHẾT ngay khi mở ứng dụng
+        self.syncMayChuCatalogOnAppOpen()
 
         self.update()
     }

@@ -9,6 +9,7 @@ import CoreData
 import Darwin
 import Network
 import Minimuxer
+import AnisetteKit
 import SideSign
 
 extension Notification.Name {

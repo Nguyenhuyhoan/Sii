@@ -855,7 +855,7 @@ final class SystemDiagnosticEngine
     private struct PreparedAppleAuthContext {
         let adsid: String
         let xcodeToken: String
-        let team: ALTTeam
+        let teamIdentifier: String
         let xcodeVersion: String
         let candidates: [InstalledAppCandidate]
     }
@@ -1192,7 +1192,7 @@ final class SystemDiagnosticEngine
             let authContext = PreparedAppleAuthContext(
                 adsid: freshAdsid,
                 xcodeToken: freshToken,
-                team: team,
+                teamIdentifier: team.identifier,
                 xcodeVersion: xcodeVersion,
                 candidates: cands
             )
@@ -1746,7 +1746,151 @@ final class SystemDiagnosticEngine
         }
     }
 
-    private func resolveCurrentAnisetteServer(cachedItems: [AnisetteServerItem]) -> (name: String, url: URL)?
+    private struct DiscoveredAnisetteServerEntry: Sendable {
+        let name: String
+        let address: String
+        let isHidden: Bool
+    }
+
+    private nonisolated static func deduplicateServerEntries(_ entries: [DiscoveredAnisetteServerEntry]) -> [DiscoveredAnisetteServerEntry]
+    {
+        var seen: Set<String> = []
+        var output: [DiscoveredAnisetteServerEntry] = []
+        for entry in entries {
+            let trimmedAddr = entry.address.trimmingCharacters(in: .whitespacesAndNewlines)
+            let key = trimmedAddr.trimmingCharacters(in: CharacterSet(charactersIn: "/")).lowercased()
+            guard !key.isEmpty, !seen.contains(key) else { continue }
+            seen.insert(key)
+            let cleanName = entry.name.trimmingCharacters(in: .whitespacesAndNewlines)
+            output.append(
+                DiscoveredAnisetteServerEntry(
+                    name: cleanName.isEmpty ? (URL(string: trimmedAddr)?.host ?? trimmedAddr) : cleanName,
+                    address: trimmedAddr,
+                    isHidden: entry.isHidden
+                )
+            )
+        }
+        return output
+    }
+
+    private nonisolated static func parseAnisetteServerJSONData(_ data: Data) -> [DiscoveredAnisetteServerEntry]
+    {
+        guard let jsonObj = try? JSONSerialization.jsonObject(with: data, options: []) else {
+            return []
+        }
+
+        let rawArray: [[String: Any]]
+        if let dict = jsonObj as? [String: Any], let arr = dict["servers"] as? [[String: Any]] {
+            rawArray = arr
+        } else if let arr = jsonObj as? [[String: Any]] {
+            rawArray = arr
+        } else {
+            return []
+        }
+
+        var parsed: [DiscoveredAnisetteServerEntry] = []
+        for item in rawArray {
+            let addr = ((item["address"] as? String) ?? (item["url"] as? String) ?? "")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !addr.isEmpty else { continue }
+            let name = ((item["name"] as? String) ?? (URL(string: addr)?.host ?? addr))
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            let hidden = (item["isHidden"] as? Bool) ?? false
+            parsed.append(DiscoveredAnisetteServerEntry(name: name, address: addr, isHidden: hidden))
+        }
+        return parsed
+    }
+
+    private func extractServersFromManagerMirror() -> [DiscoveredAnisetteServerEntry]
+    {
+        var results: [DiscoveredAnisetteServerEntry] = []
+        var mirror: Mirror? = Mirror(reflecting: AnisetteServersManager.shared)
+
+        while let currentMirror = mirror {
+            for child in currentMirror.children {
+                let unwrappedValue: Any = {
+                    let valMirror = Mirror(reflecting: child.value)
+                    if valMirror.displayStyle == .optional, let first = valMirror.children.first {
+                        return first.value
+                    }
+                    return child.value
+                }()
+
+                if let items = unwrappedValue as? [AnisetteServerItem] {
+                    for item in items {
+                        results.append(
+                            DiscoveredAnisetteServerEntry(
+                                name: item.name,
+                                address: item.address,
+                                isHidden: item.isHidden
+                            )
+                        )
+                    }
+                } else if let dict = unwrappedValue as? [String: AnisetteServerItem] {
+                    for item in dict.values {
+                        results.append(
+                            DiscoveredAnisetteServerEntry(
+                                name: item.name,
+                                address: item.address,
+                                isHidden: item.isHidden
+                            )
+                        )
+                    }
+                }
+            }
+            mirror = currentMirror.superclassMirror
+        }
+
+        if let jsonURLs = Bundle.main.urls(forResourcesWithExtension: "json", subdirectory: nil) {
+            for fileURL in jsonURLs where fileURL.lastPathComponent.lowercased().contains("server") || fileURL.lastPathComponent.lowercased().contains("anisette") {
+                if let data = try? Data(contentsOf: fileURL) {
+                    results.append(contentsOf: Self.parseAnisetteServerJSONData(data))
+                }
+            }
+        }
+
+        return Self.deduplicateServerEntries(results)
+    }
+
+    private nonisolated static func fetchRemoteAnisetteServerEntries() async -> [DiscoveredAnisetteServerEntry]
+    {
+        let sourceURLStrings = [
+            "https://servers.sidestore.io/servers.json",
+            "https://raw.githubusercontent.com/SideStore/anisette-servers/main/servers.json"
+        ]
+
+        var collected: [DiscoveredAnisetteServerEntry] = []
+        for rawURL in sourceURLStrings {
+            guard !Task.isCancelled, let url = URL(string: rawURL) else { continue }
+            var request = URLRequest(url: url)
+            request.httpMethod = "GET"
+            request.timeoutInterval = 2.5
+            request.cachePolicy = .reloadIgnoringLocalAndRemoteCacheData
+
+            if let (data, response) = try? await DiagnosticNetworkProbe.session.data(for: request),
+               let http = response as? HTTPURLResponse,
+               (200...299).contains(http.statusCode) {
+                let items = parseAnisetteServerJSONData(data)
+                if !items.isEmpty {
+                    collected.append(contentsOf: items)
+                    break
+                }
+            }
+        }
+        return deduplicateServerEntries(collected)
+    }
+
+    private func loadAvailableAnisetteServers(refreshRemoteIfNeeded: Bool) async -> [DiscoveredAnisetteServerEntry]
+    {
+        var combined = extractServersFromManagerMirror()
+        if refreshRemoteIfNeeded {
+            let remoteItems = await Self.fetchRemoteAnisetteServerEntries()
+            combined.append(contentsOf: remoteItems)
+        }
+        return Self.deduplicateServerEntries(combined)
+    }
+
+    private func resolveCurrentAnisetteServer(cachedItems: [DiscoveredAnisetteServerEntry]) -> (name: String, url: URL)?
     {
         let defaults = UserDefaults.standard
 
@@ -2465,7 +2609,7 @@ final class SystemDiagnosticEngine
             let listPlist = try await Self.sendAppleDeveloperQH65B2Request(
                 action: "listAppIds.action",
                 extraParams: [:],
-                teamIdentifier: auth.team.identifier,
+                teamIdentifier: auth.teamIdentifier,
                 adsid: auth.adsid,
                 xcodeToken: auth.xcodeToken,
                 xcodeVersion: auth.xcodeVersion,
@@ -2477,7 +2621,7 @@ final class SystemDiagnosticEngine
             var hasPortalAppIDs = false
             if let rawAppIds = listPlist["appIds"] as? [[String: Any]], !rawAppIds.isEmpty {
                 hasPortalAppIDs = true
-                let teamSuffix = ".\(auth.team.identifier)"
+                let teamSuffix = ".\(auth.teamIdentifier)"
                 var usedIds: Set<String> = []
 
                 for cand in auth.candidates {
@@ -2517,7 +2661,7 @@ final class SystemDiagnosticEngine
             return try await Self.verifyRealProvisioningProfileFromApple(
                 initialTargets: initialTargets,
                 hasPortalAppIDsFromSDK: hasPortalAppIDs,
-                teamIdentifier: auth.team.identifier,
+                teamIdentifier: auth.teamIdentifier,
                 candidates: auth.candidates,
                 adsid: auth.adsid,
                 xcodeToken: auth.xcodeToken,
@@ -2641,7 +2785,7 @@ final class SystemDiagnosticEngine
             detectedV3 = info.isLikelyV3
         }
 
-        let anisetteData = try await SideSign.AnisetteDataManager.shared.fetchAnisetteData(forceRefresh: true)
+        let anisetteData = try await SideSign.AnisetteDataManager.shared.fetchAnisetteData(identifier: UUID().uuidString)
         let afterBlob = AnisetteConfigManager.shared.anisetteAdiBlob
         let didProvision = (initialBlob == nil && afterBlob != nil) || (afterBlob != nil && afterBlob != initialBlob)
         if afterBlob != nil {
@@ -2667,22 +2811,25 @@ final class SystemDiagnosticEngine
         }
 
         let context = DatabaseManager.shared.viewContext
-        var activeTeamObj: ALTTeam?
+        var activeTeamID: String?
         context.performAndWait {
             if let dbTeam = DatabaseManager.shared.activeTeam(in: context) {
-                activeTeamObj = ALTTeam(team: dbTeam)
+                let trimmed = dbTeam.identifier.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !trimmed.isEmpty {
+                    activeTeamID = trimmed
+                }
             }
         }
 
-        guard let team = activeTeamObj else {
+        guard let teamIdentifier = activeTeamID else {
             return nil
         }
 
-        let candidates = self.loadInstalledAppCandidates(preferredTeamID: team.identifier)
+        let candidates = self.loadInstalledAppCandidates(preferredTeamID: teamIdentifier)
         return PreparedAppleAuthContext(
             adsid: adsid,
             xcodeToken: xcodeToken,
-            team: team,
+            teamIdentifier: teamIdentifier,
             xcodeVersion: xcodeVersion,
             candidates: candidates
         )
@@ -2714,7 +2861,7 @@ final class SystemDiagnosticEngine
             )
         }
 
-        let cachedItems = AnisetteServersManager.shared.cachedServers
+        let cachedItems = await self.loadAvailableAnisetteServers(refreshRemoteIfNeeded: false)
         guard let currentServer = resolveCurrentAnisetteServer(cachedItems: cachedItems) else {
             return (
                 .failure("Chưa cấu hình địa chỉ Máy chủ Anisette hợp lệ!"),
@@ -2834,10 +2981,10 @@ final class SystemDiagnosticEngine
         }
 
         // 3. Làm mới danh sách máy chủ từ nguồn nếu danh sách lưu sẵn quá ít, sau đó lọc các ứng viên thay thế
-        var candidatePool = AnisetteServersManager.shared.cachedServers.filter { !$0.isHidden }
+        var candidatePool = cachedItems.filter { !$0.isHidden }
         if candidatePool.count <= 1 {
-            await AnisetteServersManager.shared.refreshServersIfNeeded()
-            candidatePool = AnisetteServersManager.shared.cachedServers.filter { !$0.isHidden }
+            let refreshedItems = await self.loadAvailableAnisetteServers(refreshRemoteIfNeeded: true)
+            candidatePool = refreshedItems.filter { !$0.isHidden }
         }
 
         let currentNormalized = currentServer.url.absoluteString.trimmingCharacters(in: CharacterSet(charactersIn: "/ ")).lowercased()

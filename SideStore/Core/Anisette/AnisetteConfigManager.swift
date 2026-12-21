@@ -135,6 +135,348 @@ public struct ServerAnisetteIdentitySummary: Sendable, Equatable {
     }
 }
 
+public enum AnisetteServerHealthTier: String, Codable, Sendable, Equatable {
+    case good
+    case degraded
+    case bad
+    case unknown
+}
+
+public struct RemoteAnisetteServerEntry: Codable, Sendable, Equatable {
+    public var name: String?
+    public var url: String
+
+    public init(name: String? = nil, url: String) {
+        self.name = name
+        self.url = url
+    }
+}
+
+public struct AnisetteServerHealthReport: Sendable, Equatable {
+    public let rawURL: String
+    public let normalizedKey: String
+    public let displayName: String?
+    public let isFromRemoteCatalog: Bool
+    public let tier: AnisetteServerHealthTier
+    public let detectedProtocol: String?
+    public let latencyMs: Int?
+    public let reliabilityScore: Double
+    public let isInCooldown: Bool
+    public let statusText: String
+
+    public init(
+        rawURL: String,
+        normalizedKey: String,
+        displayName: String?,
+        isFromRemoteCatalog: Bool,
+        tier: AnisetteServerHealthTier,
+        detectedProtocol: String?,
+        latencyMs: Int?,
+        reliabilityScore: Double,
+        isInCooldown: Bool,
+        statusText: String
+    ) {
+        self.rawURL = rawURL
+        self.normalizedKey = normalizedKey
+        self.displayName = displayName
+        self.isFromRemoteCatalog = isFromRemoteCatalog
+        self.tier = tier
+        self.detectedProtocol = detectedProtocol
+        self.latencyMs = latencyMs
+        self.reliabilityScore = reliabilityScore
+        self.isInCooldown = isInCooldown
+        self.statusText = statusText
+    }
+}
+
+private final class RemoteAnisetteServerCatalogCache: @unchecked Sendable {
+    static let shared = RemoteAnisetteServerCatalogCache()
+
+    static let githubBlobURLString = "https://github.com/Nguyenhuyhoan/Config/blob/main/maychu.json"
+    static let githubRawURLString = "https://raw.githubusercontent.com/Nguyenhuyhoan/Config/main/maychu.json"
+    private static let autoRefreshIntervalSeconds: TimeInterval = 6 * 3600
+
+    private struct StoredCatalogPayload: Codable {
+        var updatedAt: Date
+        var sourceURL: String
+        var entries: [RemoteAnisetteServerEntry]
+    }
+
+    private let lock = NSLock()
+    private var memoryCache: StoredCatalogPayload?
+    private var isFetching = false
+
+    private var catalogFileURL: URL {
+        let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
+        let dir = appSupport.appendingPathComponent("SideStore", isDirectory: true)
+        AnisetteBackgroundFileProtection.ensureUnlockedAccessibleDirectory(dir)
+        return dir.appendingPathComponent("anisette-remote-maychu-cache.json")
+    }
+
+    private func loadUnlocked() -> StoredCatalogPayload? {
+        if let cached = memoryCache {
+            return cached
+        }
+        let url = catalogFileURL
+        guard let data = try? Data(contentsOf: url),
+              let decoded = try? Foundation.JSONDecoder().decode(StoredCatalogPayload.self, from: data) else {
+            return nil
+        }
+        memoryCache = decoded
+        return decoded
+    }
+
+    private func persistUnlocked(_ payload: StoredCatalogPayload) {
+        memoryCache = payload
+        guard let data = try? Foundation.JSONEncoder().encode(payload) else { return }
+        let url = catalogFileURL
+        try? data.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+        try? FileManager.default.setAttributes(
+            [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication],
+            ofItemAtPath: url.path
+        )
+    }
+
+    func cachedEntries() -> [RemoteAnisetteServerEntry] {
+        lock.lock()
+        defer { lock.unlock() }
+        return loadUnlocked()?.entries ?? []
+    }
+
+    func cachedURLs() -> [String] {
+        return cachedEntries().map(\.url)
+    }
+
+    func lastUpdatedAt() -> Date? {
+        lock.lock()
+        defer { lock.unlock() }
+        return loadUnlocked()?.updatedAt
+    }
+
+    func displayNameMapByNormalizedKey() -> [String: String] {
+        let entries = cachedEntries()
+        var result: [String: String] = [:]
+        for item in entries {
+            guard let key = OvernightAnisetteIdentityVault.normalizeServerKey(item.url),
+                  let name = item.name?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !name.isEmpty else { continue }
+            result[key] = name
+        }
+        return result
+    }
+
+    func remoteNormalizedKeySet() -> Set<String> {
+        var set = Set<String>()
+        for item in cachedEntries() {
+            if let key = OvernightAnisetteIdentityVault.normalizeServerKey(item.url) {
+                set.insert(key)
+            }
+        }
+        return set
+    }
+
+    func shouldAutoRefreshNow() -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        if isFetching { return false }
+        guard let payload = loadUnlocked(), !payload.entries.isEmpty else {
+            return true
+        }
+        return Date().timeIntervalSince(payload.updatedAt) >= Self.autoRefreshIntervalSeconds
+    }
+
+    static func convertToRawGitHubURLIfNeeded(_ urlString: String) -> String {
+        let trimmed = urlString.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.contains("github.com/"), trimmed.contains("/blob/") {
+            return trimmed
+                .replacingOccurrences(of: "https://github.com/", with: "https://raw.githubusercontent.com/")
+                .replacingOccurrences(of: "/blob/", with: "/")
+        }
+        return trimmed
+    }
+
+    private static func sanitizeCandidateEntry(rawURL: String, rawName: String?) -> RemoteAnisetteServerEntry? {
+        var cleaned = rawURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleaned.isEmpty else { return nil }
+        while cleaned.hasSuffix("/") && cleaned.count > "https://a".count {
+            cleaned.removeLast()
+        }
+        guard let comps = URLComponents(string: cleaned),
+              let scheme = comps.scheme?.lowercased(),
+              (scheme == "https" || scheme == "http"),
+              let host = comps.host, !host.isEmpty else {
+            return nil
+        }
+        let cleanedName = rawName?.trimmingCharacters(in: .whitespacesAndNewlines)
+        return RemoteAnisetteServerEntry(
+            name: (cleanedName?.isEmpty == false) ? cleanedName : nil,
+            url: cleaned
+        )
+    }
+
+    static func parseFlexibleCatalogJSON(_ data: Data) -> [RemoteAnisetteServerEntry] {
+        guard let root = try? JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed]) else {
+            if let text = String(data: data, encoding: .utf8) {
+                var lineEntries: [RemoteAnisetteServerEntry] = []
+                var seen = Set<String>()
+                for line in text.components(separatedBy: .newlines) {
+                    if let entry = sanitizeCandidateEntry(rawURL: line, rawName: nil),
+                       let key = OvernightAnisetteIdentityVault.normalizeServerKey(entry.url),
+                       !seen.contains(key) {
+                        seen.insert(key)
+                        lineEntries.append(entry)
+                    }
+                }
+                return lineEntries
+            }
+            return []
+        }
+
+        var collected: [RemoteAnisetteServerEntry] = []
+        var seenKeys = Set<String>()
+
+        func appendIfValid(url: String, name: String?) {
+            guard let entry = sanitizeCandidateEntry(rawURL: url, rawName: name),
+                  let key = OvernightAnisetteIdentityVault.normalizeServerKey(entry.url),
+                  !seenKeys.contains(key) else { return }
+            seenKeys.insert(key)
+            collected.append(entry)
+        }
+
+        func walk(_ node: Any) {
+            if let str = node as? String {
+                appendIfValid(url: str, name: nil)
+                return
+            }
+            if let arr = node as? [Any] {
+                for element in arr {
+                    walk(element)
+                }
+                return
+            }
+            if let dict = node as? [String: Any] {
+                let directURLKeys = ["url", "address", "server", "endpoint", "link", "host", "uri", "anisette", "anisetteURL"]
+                let directNameKeys = ["name", "title", "label", "ten", "note", "description"]
+                var matchedDirectURL: String?
+                for k in directURLKeys {
+                    if let val = dict[k] as? String, !val.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        matchedDirectURL = val
+                        break
+                    }
+                }
+                if let urlVal = matchedDirectURL {
+                    var matchedName: String?
+                    for nk in directNameKeys {
+                        if let nv = dict[nk] as? String, !nv.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                            matchedName = nv
+                            break
+                        }
+                    }
+                    appendIfValid(url: urlVal, name: matchedName)
+                    return
+                }
+
+                let containerKeys = ["servers", "maychu", "data", "list", "items", "urls", "anisetteServers", "endpoints"]
+                var walkedKnownContainer = false
+                for ck in containerKeys {
+                    if let child = dict[ck] {
+                        walkedKnownContainer = true
+                        walk(child)
+                    }
+                }
+                if !walkedKnownContainer {
+                    for (k, v) in dict {
+                        if let vStr = v as? String {
+                            if vStr.lowercased().hasPrefix("http://") || vStr.lowercased().hasPrefix("https://") {
+                                appendIfValid(url: vStr, name: k)
+                            } else if k.lowercased().hasPrefix("http://") || k.lowercased().hasPrefix("https://") {
+                                appendIfValid(url: k, name: vStr)
+                            }
+                        } else {
+                            walk(v)
+                        }
+                    }
+                }
+            }
+        }
+
+        walk(root)
+        return collected
+    }
+
+    @discardableResult
+    func refreshFromGitHubForegroundOnly(force: Bool) async -> [RemoteAnisetteServerEntry] {
+        // Tuyệt đối KHÔNG tải mạng khi đang trong phiên làm mới ngầm ban đêm / Phím tắt
+        if OvernightRefreshBudgetClock.shared.isActive {
+            return cachedEntries()
+        }
+        if !force && !shouldAutoRefreshNow() {
+            return cachedEntries()
+        }
+
+        let alreadyRunning: Bool = {
+            lock.lock()
+            defer { lock.unlock() }
+            if isFetching { return true }
+            isFetching = true
+            return false
+        }()
+        if alreadyRunning {
+            return cachedEntries()
+        }
+        defer {
+            lock.lock()
+            isFetching = false
+            lock.unlock()
+        }
+
+        let rawTarget = Self.convertToRawGitHubURLIfNeeded(Self.githubBlobURLString)
+        let candidateEndpoints = [rawTarget, Self.githubRawURLString]
+
+        let config = URLSessionConfiguration.ephemeral
+        config.timeoutIntervalForRequest = 7.5
+        config.timeoutIntervalForResource = 10.0
+        config.waitsForConnectivity = false
+        config.requestCachePolicy = .reloadIgnoringLocalCacheData
+        let session = URLSession(configuration: config)
+        defer { session.invalidateAndCancel() }
+
+        for endpoint in candidateEndpoints {
+            guard let url = URL(string: endpoint) else { continue }
+            var req = URLRequest(url: url)
+            req.httpMethod = "GET"
+            req.timeoutInterval = 7.5
+            req.setValue("application/json, text/plain;q=0.9, */*;q=0.8", forHTTPHeaderField: "Accept")
+            req.setValue("no-cache", forHTTPHeaderField: "Cache-Control")
+
+            do {
+                let (data, response) = try await session.data(for: req)
+                guard let http = response as? HTTPURLResponse,
+                      (200...299).contains(http.statusCode),
+                      !data.isEmpty else {
+                    continue
+                }
+                let parsed = Self.parseFlexibleCatalogJSON(data)
+                guard !parsed.isEmpty else { continue }
+
+                let payload = StoredCatalogPayload(
+                    updatedAt: Date(),
+                    sourceURL: endpoint,
+                    entries: parsed
+                )
+                lock.lock()
+                persistUnlocked(payload)
+                lock.unlock()
+                return parsed
+            } catch {
+                continue
+            }
+        }
+
+        return cachedEntries()
+    }
+}
+
 public final class OvernightRefreshBudgetClock: @unchecked Sendable {
     public static let shared = OvernightRefreshBudgetClock()
 
@@ -1415,6 +1757,44 @@ private final class OvernightAnisetteIdentityVault: @unchecked Sendable {
         persistUnlocked(current)
     }
 
+    func recordActiveHealthProbeFailure(forServerURL rawServerURL: String) {
+        guard let key = Self.normalizeServerKey(rawServerURL) else { return }
+        lock.lock()
+        defer { lock.unlock() }
+        var current = loadUnlocked()
+        var scores = current.serverScoresByServer ?? [:]
+        var rec = scores[key] ?? PersistentServerScoreRecord()
+        rec.lastTransientFailureAt = Date()
+        rec.reliabilityScore = min(rec.reliabilityScore, 22.0)
+        if let prev = rec.ewmaLatencyMs {
+            rec.ewmaLatencyMs = min(12_000.0, max(prev, 2_800.0))
+        }
+        scores[key] = rec
+        current.serverScoresByServer = scores
+        persistUnlocked(current)
+    }
+
+    func recordActiveLegacyV1ProbeSuccess(forServerURL rawServerURL: String, latencySeconds: TimeInterval) {
+        guard let key = Self.normalizeServerKey(rawServerURL) else { return }
+        let ms = max(20.0, min(latencySeconds * 1000.0, 15_000.0))
+        lock.lock()
+        defer { lock.unlock() }
+        var current = loadUnlocked()
+        var scores = current.serverScoresByServer ?? [:]
+        var rec = scores[key] ?? PersistentServerScoreRecord()
+        rec.detectedProtocol = "v1"
+        rec.lastSuccessAt = Date()
+        if let prev = rec.ewmaLatencyMs {
+            rec.ewmaLatencyMs = (prev * 0.65) + (ms * 0.35)
+        } else {
+            rec.ewmaLatencyMs = ms
+        }
+        rec.reliabilityScore = min(max(rec.reliabilityScore, 14.0), 18.0)
+        scores[key] = rec
+        current.serverScoresByServer = scores
+        persistUnlocked(current)
+    }
+
     func markServerCurrentlyLegacyV1(forServerURL rawServerURL: String) {
         guard let key = Self.normalizeServerKey(rawServerURL) else { return }
         lock.lock()
@@ -1670,6 +2050,333 @@ public actor AnisetteConfigManager {
 
     public nonisolated static func normalizeServerKey(_ rawURL: String?) -> String? {
         return OvernightAnisetteIdentityVault.normalizeServerKey(rawURL)
+    }
+
+    // MARK: - Kho máy chủ phụ từ GitHub (maychu.json) - Lưu sẵn dùng ngay cho 4G + Phím tắt
+
+    public nonisolated func cachedRemoteServerEntries() -> [RemoteAnisetteServerEntry] {
+        return RemoteAnisetteServerCatalogCache.shared.cachedEntries()
+    }
+
+    public nonisolated func cachedRemoteServerURLs() -> [String] {
+        return RemoteAnisetteServerCatalogCache.shared.cachedURLs()
+    }
+
+    public nonisolated func remoteCatalogLastUpdatedAt() -> Date? {
+        return RemoteAnisetteServerCatalogCache.shared.lastUpdatedAt()
+    }
+
+    public nonisolated func mergedServerURLs(baseURLs: [String], extraURLs: [String] = []) -> [String] {
+        let remoteCached = RemoteAnisetteServerCatalogCache.shared.cachedURLs()
+        var seenKeys = Set<String>()
+        var merged: [String] = []
+        merged.reserveCapacity(baseURLs.count + extraURLs.count + remoteCached.count)
+
+        for raw in (baseURLs + extraURLs + remoteCached) {
+            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty,
+                  let key = Self.normalizeServerKey(trimmed),
+                  !seenKeys.contains(key) else {
+                continue
+            }
+            seenKeys.insert(key)
+            merged.append(trimmed)
+        }
+        return merged
+    }
+
+    @discardableResult
+    public nonisolated func preloadRemoteServerCatalogIfPossible(force: Bool = false) async -> [RemoteAnisetteServerEntry] {
+        return await RemoteAnisetteServerCatalogCache.shared.refreshFromGitHubForegroundOnly(force: force)
+    }
+
+    // MARK: - Đánh giá & Kiểm tra Máy chủ Tốt / Trung bình / Xấu
+
+    public nonisolated func serverHealthReport(for rawURL: String) -> AnisetteServerHealthReport {
+        let trimmed = rawURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        let key = Self.normalizeServerKey(trimmed) ?? trimmed.lowercased()
+        let scores = OvernightAnisetteIdentityVault.shared.serverScoreSnapshot()
+        let score = scores[key]
+        let summary = OvernightAnisetteIdentityVault.shared.summary(forServerURL: trimmed)
+        let cachedMeta = OvernightAnisetteIdentityVault.shared.cachedV3ClientMeta(forServerURL: trimmed)
+        let remoteNames = RemoteAnisetteServerCatalogCache.shared.displayNameMapByNormalizedKey()
+        let remoteSet = RemoteAnisetteServerCatalogCache.shared.remoteNormalizedKeySet()
+
+        let isFromRemote = remoteSet.contains(key)
+        let displayName = remoteNames[key]
+        let inCooldown = (score?.isInShortAppleCooldown == true) || (summary?.isInAppleCooldown == true)
+        let latencyInt = score?.ewmaLatencyMs.map { max(1, Int($0.rounded())) }
+        let proto: String? = score?.detectedProtocol ?? (cachedMeta != nil ? "v3" : nil)
+        let rel = score?.reliabilityScore ?? 50.0
+
+        let hasAnyHistory = (score != nil) || (cachedMeta != nil) || (summary?.lastAppleVerifiedAt != nil)
+        if !hasAnyHistory {
+            return AnisetteServerHealthReport(
+                rawURL: trimmed,
+                normalizedKey: key,
+                displayName: displayName,
+                isFromRemoteCatalog: isFromRemote,
+                tier: .unknown,
+                detectedProtocol: nil,
+                latencyMs: nil,
+                reliabilityScore: 50.0,
+                isInCooldown: false,
+                statusText: "Chưa kiểm tra"
+            )
+        }
+
+        if inCooldown {
+            return AnisetteServerHealthReport(
+                rawURL: trimmed,
+                normalizedKey: key,
+                displayName: displayName,
+                isFromRemoteCatalog: isFromRemote,
+                tier: .bad,
+                detectedProtocol: proto,
+                latencyMs: latencyInt,
+                reliabilityScore: rel,
+                isInCooldown: true,
+                statusText: "Tạm nghỉ (Cooldown)"
+            )
+        }
+
+        let recentFailWithoutRecovery: Bool = {
+            guard let failAt = score?.lastTransientFailureAt else { return false }
+            if let okAt = score?.lastSuccessAt {
+                return failAt > okAt
+            }
+            return true
+        }()
+
+        if recentFailWithoutRecovery && rel <= 26.0 {
+            return AnisetteServerHealthReport(
+                rawURL: trimmed,
+                normalizedKey: key,
+                displayName: displayName,
+                isFromRemoteCatalog: isFromRemote,
+                tier: .bad,
+                detectedProtocol: proto,
+                latencyMs: latencyInt,
+                reliabilityScore: rel,
+                isInCooldown: false,
+                statusText: "Xấu • Không phản hồi"
+            )
+        }
+
+        if proto == "v1" {
+            let msSuffix = latencyInt.map { " • \($0)ms" } ?? ""
+            return AnisetteServerHealthReport(
+                rawURL: trimmed,
+                normalizedKey: key,
+                displayName: displayName,
+                isFromRemoteCatalog: isFromRemote,
+                tier: .degraded,
+                detectedProtocol: "v1",
+                latencyMs: latencyInt,
+                reliabilityScore: rel,
+                isInCooldown: false,
+                statusText: "Dự phòng V1\(msSuffix)"
+            )
+        }
+
+        if let ms = latencyInt {
+            if ms <= 1_150 && !recentFailWithoutRecovery {
+                return AnisetteServerHealthReport(
+                    rawURL: trimmed,
+                    normalizedKey: key,
+                    displayName: displayName,
+                    isFromRemoteCatalog: isFromRemote,
+                    tier: .good,
+                    detectedProtocol: proto ?? "v3",
+                    latencyMs: ms,
+                    reliabilityScore: rel,
+                    isInCooldown: false,
+                    statusText: "Tốt • V3 • \(ms)ms"
+                )
+            } else if ms <= 2_800 && !recentFailWithoutRecovery {
+                return AnisetteServerHealthReport(
+                    rawURL: trimmed,
+                    normalizedKey: key,
+                    displayName: displayName,
+                    isFromRemoteCatalog: isFromRemote,
+                    tier: .degraded,
+                    detectedProtocol: proto ?? "v3",
+                    latencyMs: ms,
+                    reliabilityScore: rel,
+                    isInCooldown: false,
+                    statusText: "Chậm • V3 • \(ms)ms"
+                )
+            } else {
+                return AnisetteServerHealthReport(
+                    rawURL: trimmed,
+                    normalizedKey: key,
+                    displayName: displayName,
+                    isFromRemoteCatalog: isFromRemote,
+                    tier: recentFailWithoutRecovery ? .bad : .degraded,
+                    detectedProtocol: proto,
+                    latencyMs: ms,
+                    reliabilityScore: rel,
+                    isInCooldown: false,
+                    statusText: recentFailWithoutRecovery ? "Kém • Lỗi mạng gần đây" : "Phản hồi chậm • \(ms)ms"
+                )
+            }
+        }
+
+        if proto == "v3" && !recentFailWithoutRecovery {
+            return AnisetteServerHealthReport(
+                rawURL: trimmed,
+                normalizedKey: key,
+                displayName: displayName,
+                isFromRemoteCatalog: isFromRemote,
+                tier: .good,
+                detectedProtocol: "v3",
+                latencyMs: nil,
+                reliabilityScore: rel,
+                isInCooldown: false,
+                statusText: "Tốt • Chuẩn V3"
+            )
+        }
+
+        return AnisetteServerHealthReport(
+            rawURL: trimmed,
+            normalizedKey: key,
+            displayName: displayName,
+            isFromRemoteCatalog: isFromRemote,
+            tier: recentFailWithoutRecovery ? .bad : .unknown,
+            detectedProtocol: proto,
+            latencyMs: latencyInt,
+            reliabilityScore: rel,
+            isInCooldown: false,
+            statusText: recentFailWithoutRecovery ? "Xấu • Mất kết nối" : "Chưa rõ"
+        )
+    }
+
+    public nonisolated func allServerHealthReports(for rawURLs: [String]) -> [String: AnisetteServerHealthReport] {
+        var map: [String: AnisetteServerHealthReport] = [:]
+        for raw in rawURLs {
+            let report = serverHealthReport(for: raw)
+            map[report.normalizedKey] = report
+            map[raw] = report
+        }
+        return map
+    }
+
+    private static func parseHTTPDateSkewSeconds(from httpResponse: HTTPURLResponse) -> TimeInterval? {
+        guard let rawDate = httpResponse.value(forHTTPHeaderField: "Date"), !rawDate.isEmpty else {
+            return nil
+        }
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(secondsFromGMT: 0)
+        formatter.dateFormat = "EEE, dd MMM yyyy HH:mm:ss zzz"
+        if let serverDate = formatter.date(from: rawDate) {
+            return abs(Date().timeIntervalSince(serverDate))
+        }
+        return nil
+    }
+
+    @discardableResult
+    public nonisolated func probeSingleServerHealth(_ rawURL: String, timeoutSeconds: TimeInterval = 4.2) async -> AnisetteServerHealthReport {
+        let trimmed = rawURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            return serverHealthReport(for: rawURL)
+        }
+        var cleanBase = trimmed
+        while cleanBase.hasSuffix("/") && cleanBase.count > "https://a".count {
+            cleanBase.removeLast()
+        }
+
+        let config = URLSessionConfiguration.ephemeral
+        config.timeoutIntervalForRequest = timeoutSeconds
+        config.timeoutIntervalForResource = timeoutSeconds + 0.8
+        config.waitsForConnectivity = false
+        config.requestCachePolicy = .reloadIgnoringLocalCacheData
+        let session = URLSession(configuration: config)
+        defer { session.invalidateAndCancel() }
+
+        // Bước 1: Kiểm tra chuẩn V3 (/v3/client_info)
+        if let v3URL = URL(string: "\(cleanBase)/v3/client_info") {
+            var req = URLRequest(url: v3URL)
+            req.httpMethod = "GET"
+            req.timeoutInterval = timeoutSeconds
+            req.setValue("application/json", forHTTPHeaderField: "Accept")
+
+            let start = Date()
+            if let (data, resp) = try? await session.data(for: req),
+               let http = resp as? HTTPURLResponse {
+                let elapsed = Date().timeIntervalSince(start)
+
+                if let skew = Self.parseHTTPDateSkewSeconds(from: http), skew > 120.0 {
+                    OvernightAnisetteIdentityVault.shared.recordActiveHealthProbeFailure(forServerURL: cleanBase)
+                    return serverHealthReport(for: rawURL)
+                }
+
+                if (200...299).contains(http.statusCode),
+                   let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+                    let clientInfo = (json["client_info"] as? String) ?? (json["clientInfo"] as? String) ?? ""
+                    let userAgent = (json["user_agent"] as? String) ?? (json["userAgent"] as? String) ?? AppConstants.Anisette.defaultUserAgent
+                    if !clientInfo.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        OvernightAnisetteIdentityVault.shared.saveCachedV3ClientMeta(
+                            CachedV3ServerClientMeta(clientInfo: clientInfo, userAgent: userAgent, updatedAt: Date()),
+                            forServerURL: cleanBase
+                        )
+                        OvernightAnisetteIdentityVault.shared.recordServerV3OTPResponse(
+                            forServerURL: cleanBase,
+                            latencySeconds: elapsed
+                        )
+                        return serverHealthReport(for: rawURL)
+                    }
+                }
+            }
+        }
+
+        // Bước 2: Thử kiểm tra chuẩn V1 dự phòng tại gốc "/"
+        if let v1URL = URL(string: cleanBase) {
+            var req = URLRequest(url: v1URL)
+            req.httpMethod = "GET"
+            req.timeoutInterval = min(3.2, timeoutSeconds)
+            req.setValue("application/json", forHTTPHeaderField: "Accept")
+
+            let start = Date()
+            if let (data, resp) = try? await session.data(for: req),
+               let http = resp as? HTTPURLResponse,
+               (200...299).contains(http.statusCode),
+               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+               (json["X-Apple-I-MD"] as? String)?.isEmpty == false {
+                let elapsed = Date().timeIntervalSince(start)
+                OvernightAnisetteIdentityVault.shared.recordActiveLegacyV1ProbeSuccess(
+                    forServerURL: cleanBase,
+                    latencySeconds: elapsed
+                )
+                return serverHealthReport(for: rawURL)
+            }
+        }
+
+        OvernightAnisetteIdentityVault.shared.recordActiveHealthProbeFailure(forServerURL: cleanBase)
+        return serverHealthReport(for: rawURL)
+    }
+
+    @discardableResult
+    public nonisolated func probeAllServersHealth(_ rawURLs: [String]) async -> [String: AnisetteServerHealthReport] {
+        var seen = Set<String>()
+        var uniqueURLs: [String] = []
+        for raw in rawURLs {
+            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty,
+                  let key = Self.normalizeServerKey(trimmed),
+                  !seen.contains(key) else { continue }
+            seen.insert(key)
+            uniqueURLs.append(trimmed)
+        }
+
+        await withTaskGroup(of: Void.self) { group in
+            for urlStr in uniqueURLs {
+                group.addTask {
+                    _ = await self.probeSingleServerHealth(urlStr)
+                }
+            }
+        }
+        return allServerHealthReports(for: rawURLs)
     }
     
     public func resolveDeviceIdentifier() -> UUID {

@@ -22,7 +22,6 @@ import MinimuxerCommon
 import Combine
 import Security
 
-// MARK: - Quản lý Chế độ Giao diện (Tự động / Sáng / Tối)
 private enum SettingsAppearanceMode: Int, CaseIterable {
     case system = 0
     case light = 1
@@ -108,7 +107,6 @@ private enum SettingsAppearanceMode: Int, CaseIterable {
     }
 }
 
-// MARK: - Bảng màu Động thông minh (Light Sky Pastel & Dark Midnight Slate)
 private struct CSSTheme {
     private static func dynamicColor(light: UIColor, dark: UIColor) -> UIColor {
         return UIColor { traits in
@@ -116,34 +114,28 @@ private struct CSSTheme {
         }
     }
 
-    // Màu chữ luôn trắng tinh (dùng trên nền Hero hoặc nút màu đậm)
     static let alwaysWhite = UIColor.white
 
-    // Nền thẻ chính (Sáng: Trắng tinh | Tối: Xám xanh đêm nổi khối)
     static let white = dynamicColor(
         light: .white,
         dark: UIColor(red: 27/255, green: 31/255, blue: 48/255, alpha: 1.0)
     )
 
-    // Chữ chính (Sáng: Đen sắc nét | Tối: Trắng ngà dịu mắt)
     static let pureBlack = dynamicColor(
         light: UIColor(red: 15/255, green: 20/255, blue: 32/255, alpha: 1.0),
         dark: UIColor(red: 243/255, green: 246/255, blue: 252/255, alpha: 1.0)
     )
 
-    // Chữ phụ
     static let mutedText = dynamicColor(
         light: UIColor(red: 82/255, green: 92/255, blue: 112/255, alpha: 1.0),
         dark: UIColor(red: 175/255, green: 186/255, blue: 210/255, alpha: 1.0)
     )
 
-    // Nền hàng con bên trong
     static let light = dynamicColor(
         light: UIColor(red: 245/255, green: 248/255, blue: 255/255, alpha: 1.0),
         dark: UIColor(red: 36/255, green: 42/255, blue: 62/255, alpha: 1.0)
     )
 
-    // Viền thẻ ngoài & trong
     static let border = dynamicColor(
         light: UIColor(red: 220/255, green: 226/255, blue: 236/255, alpha: 1.0),
         dark: UIColor(white: 1.0, alpha: 0.11)
@@ -154,7 +146,6 @@ private struct CSSTheme {
         dark: UIColor(white: 1.0, alpha: 0.09)
     )
 
-    // Các màu nhấn được tinh chỉnh độ tươi cho cả nền Sáng và Tối
     static let blue = dynamicColor(
         light: UIColor(red: 0/255, green: 122/255, blue: 255/255, alpha: 1.0),
         dark: UIColor(red: 64/255, green: 156/255, blue: 255/255, alpha: 1.0)
@@ -189,7 +180,6 @@ private struct CSSTheme {
     )
     static let dark = pureBlack
 
-    // Nền chuyển sắc toàn trang
     static let bgGradientStartColor = dynamicColor(
         light: UIColor(red: 243/255, green: 226/255, blue: 255/255, alpha: 1.0),
         dark: UIColor(red: 17/255, green: 19/255, blue: 31/255, alpha: 1.0)
@@ -220,7 +210,6 @@ private struct CSSTheme {
     static let cornerRadius: CGFloat = 18.0
     static let innerCornerRadius: CGFloat = 14.0
 
-    // SwiftUI Dynamic Colors
     static let suiPrimary = SwiftUI.Color(uiColor: blue)
     static let suiSecondary = SwiftUI.Color(uiColor: purple)
     static let suiGreen = SwiftUI.Color(uiColor: green)
@@ -282,7 +271,6 @@ private final class CSSGradientBackgroundView: UIView {
     }
 }
 
-// MARK: - Cell Chọn Giao Diện Nằm Gọn Trong Trung Tâm Cài Đặt (Có Hiện / Ẩn 3 nút)
 private final class AppearanceSelectorTableViewCell: UITableViewCell {
     static let reuseIdentifier = "AppearanceSelectorTableViewCell"
 
@@ -712,6 +700,22 @@ private enum SettingsAnisetteBatchChecker {
         case dead(reason: String)
     }
 
+    struct CheckerFailure: Error, Sendable {
+        let reason: String
+        init(_ reason: String) {
+            self.reason = reason
+        }
+    }
+
+    private struct ProbeAttemptError: Error, Sendable {
+        let retryable: Bool
+        let reason: String
+        init(_ retryable: Bool, _ reason: String) {
+            self.retryable = retryable
+            self.reason = reason
+        }
+    }
+
     private static let v3BlobDefaultsKey = "com.sidestore.settings.checker.v3blob"
     private static let deviceUUIDDefaultsKey = "com.sidestore.settings.checker.deviceUUID"
     private static let localUserHexDefaultsKey = "com.sidestore.settings.checker.localUserHex"
@@ -802,7 +806,6 @@ private enum SettingsAnisetteBatchChecker {
         return formatter.string(from: Date())
     }
 
-    // MARK: - Trích xuất ngữ cảnh tài khoản Apple ID hiện tại để xin thử ID
     @MainActor
     static func resolveAppleSessionContext() async -> AppleSessionContext {
         let isAuth = AuthManager.shared.isAuthenticated
@@ -922,7 +925,6 @@ private enum SettingsAnisetteBatchChecker {
             }
         }
 
-        // 1) Quét trên AuthManager.shared đang chạy trong bộ nhớ
         var visited = Set<ObjectIdentifier>()
         func inspectMirror(_ value: Any, depth: Int) {
             guard depth <= 4, (foundDSID == nil || foundToken == nil) else { return }
@@ -950,7 +952,6 @@ private enum SettingsAnisetteBatchChecker {
         }
         inspectMirror(AuthManager.shared, depth: 0)
 
-        // 2) Quét trong Keychain của ứng dụng (SideSignHeaders / Session)
         if foundDSID == nil || foundToken == nil {
             let query: [String: Any] = [
                 kSecClass as String: kSecClassGenericPassword,
@@ -971,7 +972,6 @@ private enum SettingsAnisetteBatchChecker {
             }
         }
 
-        // 3) Quét UserDefaults & tệp cấu hình nhỏ trong thư mục ứng dụng nếu cần
         if foundDSID == nil || foundToken == nil {
             inspectDictionary(UserDefaults.standard.dictionaryRepresentation(), depth: 0)
         }
@@ -1004,9 +1004,8 @@ private enum SettingsAnisetteBatchChecker {
         return (foundDSID, foundToken)
     }
 
-    // MARK: - Bước 1: Ping & Dò chuẩn Anisette (v3 & v1)
-    static func probeAnisetteServer(baseURL: URL, timeout: TimeInterval) async -> Result<(pingMs: Int, kind: ProbeSuccessKind), String> {
-        let singleAttempt: (TimeInterval) async -> Result<(pingMs: Int, kind: ProbeSuccessKind), (retryable: Bool, reason: String)> = { attemptTimeout in
+    static func probeAnisetteServer(baseURL: URL, timeout: TimeInterval) async -> Result<(pingMs: Int, kind: ProbeSuccessKind), CheckerFailure> {
+        let singleAttempt: (TimeInterval) async -> Result<(pingMs: Int, kind: ProbeSuccessKind), ProbeAttemptError> = { attemptTimeout in
             let session = makeEphemeralSession(timeout: attemptTimeout)
             defer { session.finishTasksAndInvalidate() }
 
@@ -1021,7 +1020,7 @@ private enum SettingsAnisetteBatchChecker {
                 let statusCode = (resp as? HTTPURLResponse)?.statusCode ?? 0
 
                 if (502...599).contains(statusCode) {
-                    return .failure((true, "Sập cổng máy chủ (HTTP \(statusCode))"))
+                    return .failure(ProbeAttemptError(true, "Sập cổng máy chủ (HTTP \(statusCode))"))
                 }
 
                 if statusCode == 200,
@@ -1034,12 +1033,10 @@ private enum SettingsAnisetteBatchChecker {
             } catch {
                 let nsErr = error as NSError
                 if error is CancellationError || (nsErr.domain == NSURLErrorDomain && nsErr.code == NSURLErrorCancelled) {
-                    return .failure((false, "Đã dừng kiểm tra"))
+                    return .failure(ProbeAttemptError(false, "Đã dừng kiểm tra"))
                 }
-                // Thử tiếp sang endpoint gốc (v1) trước khi kết luận lỗi
             }
 
-            // Fallback kiểm tra chuẩn Anisette v1 (GET /)
             var v1Req = URLRequest(url: baseURL, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData, timeoutInterval: attemptTimeout)
             v1Req.httpMethod = "GET"
 
@@ -1050,11 +1047,11 @@ private enum SettingsAnisetteBatchChecker {
                 let statusCode = (resp as? HTTPURLResponse)?.statusCode ?? 0
 
                 if (502...599).contains(statusCode) {
-                    return .failure((true, "Sập cổng máy chủ (HTTP \(statusCode))"))
+                    return .failure(ProbeAttemptError(true, "Sập cổng máy chủ (HTTP \(statusCode))"))
                 }
 
                 guard statusCode == 200 else {
-                    return .failure((false, "Không phản hồi Anisette (HTTP \(statusCode))"))
+                    return .failure(ProbeAttemptError(false, "Không phản hồi Anisette (HTTP \(statusCode))"))
                 }
 
                 guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
@@ -1062,7 +1059,7 @@ private enum SettingsAnisetteBatchChecker {
                       let mid = json["X-Apple-I-MD-M"] as? String,
                       isValidAnisetteBase64(otp),
                       isValidAnisetteBase64(mid) else {
-                    return .failure((false, "Dữ liệu Anisette không hợp lệ"))
+                    return .failure(ProbeAttemptError(false, "Dữ liệu Anisette không hợp lệ"))
                 }
 
                 let rinfo: String = {
@@ -1087,9 +1084,9 @@ private enum SettingsAnisetteBatchChecker {
             } catch {
                 let nsErr = error as NSError
                 if error is CancellationError || (nsErr.domain == NSURLErrorDomain && nsErr.code == NSURLErrorCancelled) {
-                    return .failure((false, "Đã dừng kiểm tra"))
+                    return .failure(ProbeAttemptError(false, "Đã dừng kiểm tra"))
                 }
-                return .failure((true, "Không phản hồi (\(conciseErrorText(error)))"))
+                return .failure(ProbeAttemptError(true, "Không phản hồi (\(conciseErrorText(error)))"))
             }
         }
 
@@ -1099,29 +1096,28 @@ private enum SettingsAnisetteBatchChecker {
             return .success(val)
         case .failure(let errInfo):
             guard errInfo.retryable, !Task.isCancelled else {
-                return .failure(errInfo.reason)
+                return .failure(CheckerFailure(errInfo.reason))
             }
             try? await Task.sleep(nanoseconds: 350_000_000)
             guard !Task.isCancelled else {
-                return .failure("Đã dừng kiểm tra")
+                return .failure(CheckerFailure("Đã dừng kiểm tra"))
             }
             let secondTry = await singleAttempt(timeout + 0.5)
             switch secondTry {
             case .success(let val):
                 return .success(val)
             case .failure(let errInfo2):
-                return .failure(errInfo2.reason)
+                return .failure(CheckerFailure(errInfo2.reason))
             }
         }
     }
 
-    // MARK: - Bước 2: Lấy Header Anisette v3 thực tế (kèm Provisioning nếu cần)
     private static func requestV3Headers(
         baseURL: URL,
         blob: V3ProvisionedBlob,
         clientInfo: String,
         timeout: TimeInterval
-    ) async -> Result<FetchedAnisettePayload, String> {
+    ) async -> Result<FetchedAnisettePayload, CheckerFailure> {
         let session = makeEphemeralSession(timeout: timeout)
         defer { session.finishTasksAndInvalidate() }
 
@@ -1140,7 +1136,7 @@ private enum SettingsAnisetteBatchChecker {
             let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
             guard code == 200,
                   let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-                return .failure("Lỗi get_headers (HTTP \(code))")
+                return .failure(CheckerFailure("Lỗi get_headers (HTTP \(code))"))
             }
 
             if let otp = json["X-Apple-I-MD"] as? String,
@@ -1163,9 +1159,9 @@ private enum SettingsAnisetteBatchChecker {
             }
 
             let errResult = (json["result"] as? String) ?? "Dữ liệu rỗng"
-            return .failure(errResult)
+            return .failure(CheckerFailure(errResult))
         } catch {
-            return .failure(conciseErrorText(error))
+            return .failure(CheckerFailure(conciseErrorText(error)))
         }
     }
 
@@ -1174,13 +1170,12 @@ private enum SettingsAnisetteBatchChecker {
         clientInfo: String,
         userAgent: String,
         timeout: TimeInterval
-    ) async -> Result<V3ProvisionedBlob, String> {
+    ) async -> Result<V3ProvisionedBlob, CheckerFailure> {
         let session = makeEphemeralSession(timeout: timeout)
         defer { session.finishTasksAndInvalidate() }
 
-        // 1) Tải URL bag từ Apple GSA
         guard let lookupURL = URL(string: "https://gsa.apple.com/grandslam/GsService2/lookup") else {
-            return .failure("URL GSA không hợp lệ")
+            return .failure(CheckerFailure("URL GSA không hợp lệ"))
         }
         var lookupReq = URLRequest(url: lookupURL, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData, timeoutInterval: timeout)
         lookupReq.httpMethod = "GET"
@@ -1197,21 +1192,20 @@ private enum SettingsAnisetteBatchChecker {
                   let finishStr = urlsDict["midFinishProvisioning"] as? String,
                   let sURL = URL(string: startStr),
                   let fURL = URL(string: finishStr) else {
-                return .failure("Không đọc được cấu hình Apple GSA")
+                return .failure(CheckerFailure("Không đọc được cấu hình Apple GSA"))
             }
             startProvURL = sURL
             finishProvURL = fURL
         } catch {
-            return .failure("Lỗi kết nối Apple GSA (\(conciseErrorText(error)))")
+            return .failure(CheckerFailure("Lỗi kết nối Apple GSA (\(conciseErrorText(error)))"))
         }
 
-        // 2) Mở WebSocket /v3/provisioning_session tới máy chủ Anisette
         guard var comps = URLComponents(url: baseURL.appendingPathComponent("v3").appendingPathComponent("provisioning_session"), resolvingAgainstBaseURL: false) else {
-            return .failure("URL WebSocket lỗi")
+            return .failure(CheckerFailure("URL WebSocket lỗi"))
         }
         comps.scheme = (comps.scheme?.lowercased() == "http") ? "ws" : "wss"
         guard let wsURL = comps.url else {
-            return .failure("URL WebSocket lỗi")
+            return .failure(CheckerFailure("URL WebSocket lỗi"))
         }
 
         var idBytes = [UInt8](repeating: 0, count: 16)
@@ -1248,11 +1242,11 @@ private enum SettingsAnisetteBatchChecker {
             wsTask.cancel(with: .normalClosure, reason: nil)
         }
 
-        return await withTaskGroup(of: Result<V3ProvisionedBlob, String>.self) { group in
+        return await withTaskGroup(of: Result<V3ProvisionedBlob, CheckerFailure>.self) { group in
             group.addTask {
                 do {
                     for _ in 0..<8 {
-                        if Task.isCancelled { return .failure("Đã dừng kiểm tra") }
+                        if Task.isCancelled { return .failure(CheckerFailure("Đã dừng kiểm tra")) }
                         let msg = try await wsTask.receive()
                         let msgData: Data
                         switch msg {
@@ -1261,12 +1255,12 @@ private enum SettingsAnisetteBatchChecker {
                         case .data(let d):
                             msgData = d
                         @unknown default:
-                            return .failure("Phản hồi WebSocket không hỗ trợ")
+                            return .failure(CheckerFailure("Phản hồi WebSocket không hỗ trợ"))
                         }
 
                         guard let json = try JSONSerialization.jsonObject(with: msgData) as? [String: Any],
                               let step = json["result"] as? String else {
-                            return .failure("Phản hồi Provisioning lỗi")
+                            return .failure(CheckerFailure("Phản hồi Provisioning lỗi"))
                         }
 
                         switch step {
@@ -1280,14 +1274,14 @@ private enum SettingsAnisetteBatchChecker {
                             guard let aPlist = try PropertyListSerialization.propertyList(from: aData, options: [], format: nil) as? [String: Any],
                                   let respDict = aPlist["Response"] as? [String: Any],
                                   let spim = respDict["spim"] as? String else {
-                                return .failure("Apple từ chối khởi tạo Anisette")
+                                return .failure(CheckerFailure("Apple từ chối khởi tạo Anisette"))
                             }
                             let reply = try JSONSerialization.data(withJSONObject: ["spim": spim])
                             try await wsTask.send(.string(String(decoding: reply, as: UTF8.self)))
 
                         case "GiveEndProvisioningData":
                             guard let cpim = json["cpim"] as? String else {
-                                return .failure("Máy chủ thiếu dữ liệu cpim")
+                                return .failure(CheckerFailure("Máy chủ thiếu dữ liệu cpim"))
                             }
                             let appleReq = try makeAppleProvRequest(url: finishProvURL, requestDict: ["cpim": cpim])
                             let (aData, _) = try await session.data(for: appleReq)
@@ -1295,7 +1289,7 @@ private enum SettingsAnisetteBatchChecker {
                                   let respDict = aPlist["Response"] as? [String: Any],
                                   let ptm = respDict["ptm"] as? String,
                                   let tk = respDict["tk"] as? String else {
-                                return .failure("Apple từ chối xác nhận Anisette")
+                                return .failure(CheckerFailure("Apple từ chối xác nhận Anisette"))
                             }
                             let rinfo: String = {
                                 if let s = respDict["X-Apple-I-MD-RINFO"] as? String, !s.isEmpty { return s }
@@ -1312,33 +1306,32 @@ private enum SettingsAnisetteBatchChecker {
 
                         case "ProvisioningSuccess":
                             guard let adiPb = json["adi_pb"] as? String, !adiPb.isEmpty else {
-                                return .failure("Máy chủ không trả về adi_pb")
+                                return .failure(CheckerFailure("Máy chủ không trả về adi_pb"))
                             }
                             return .success(V3ProvisionedBlob(identifierBase64: identifierB64, adiPbBase64: adiPb))
 
                         default:
                             let msgDetail = (json["message"] as? String) ?? step
-                            return .failure("Lỗi tạo phiên Anisette (\(msgDetail))")
+                            return .failure(CheckerFailure("Lỗi tạo phiên Anisette (\(msgDetail))"))
                         }
                     }
-                    return .failure("Quá số bước Provisioning")
+                    return .failure(CheckerFailure("Quá số bước Provisioning"))
                 } catch {
-                    return .failure("Lỗi WebSocket Anisette (\(conciseErrorText(error)))")
+                    return .failure(CheckerFailure("Lỗi WebSocket Anisette (\(conciseErrorText(error)))"))
                 }
             }
 
             group.addTask {
                 try? await Task.sleep(nanoseconds: UInt64(timeout * 1_000_000_000))
-                return .failure("Quá thời gian tạo mã Anisette")
+                return .failure(CheckerFailure("Quá thời gian tạo mã Anisette"))
             }
 
-            let first = await group.next() ?? .failure("Lỗi kiểm tra Anisette")
+            let first = await group.next() ?? .failure(CheckerFailure("Lỗi kiểm tra Anisette"))
             group.cancelAll()
             return first
         }
     }
 
-    // MARK: - Bước 3: Xin thử danh sách App ID từ Apple Developer Portal
     static func evaluateServerWithApple(
         baseURL: URL,
         pingMs: Int,
@@ -1379,8 +1372,8 @@ private enum SettingsAnisetteBatchChecker {
                     userAgent: userAgent,
                     timeout: anisetteTimeout
                 ) {
-                case .failure(let errReason):
-                    return (.dead(reason: errReason), nil)
+                case .failure(let err):
+                    return (.dead(reason: err.reason), nil)
                 case .success(let newBlob):
                     freshBlob = newBlob
                     switch await requestV3Headers(
@@ -1391,8 +1384,8 @@ private enum SettingsAnisetteBatchChecker {
                     ) {
                     case .success(let p):
                         fetched = p
-                    case .failure(let errReason):
-                        return (.dead(reason: "Lỗi lấy mã Anisette (\(errReason))"), nil)
+                    case .failure(let err):
+                        return (.dead(reason: "Lỗi lấy mã Anisette (\(err.reason))"), nil)
                     }
                 }
             }
@@ -1407,7 +1400,6 @@ private enum SettingsAnisetteBatchChecker {
             return (.dead(reason: "Đã dừng kiểm tra"), freshBlob)
         }
 
-        // Kiểm tra trạng thái đăng nhập Apple ID
         if !appleContext.isAuthenticated {
             return (
                 .tentativeAppleRelogin(pingMs: pingMs, detail: "Chưa đăng nhập Apple ID"),
@@ -1433,7 +1425,6 @@ private enum SettingsAnisetteBatchChecker {
             )
         }
 
-        // Gửi yêu cầu xin thử danh sách App ID thực tế từ Apple
         guard let appleURL = URL(string: "https://developerservices2.apple.com/services/QH65B2/listAppIds.action?clientId=XABBG36SBA") else {
             return (.dead(reason: "URL Apple Developer lỗi"), freshBlob)
         }
@@ -1691,10 +1682,9 @@ private final class SettingsAnisetteViewModel: ObservableObject {
         let appleContext = await SettingsAnisetteBatchChecker.resolveAppleSessionContext()
         guard !Task.isCancelled else { return }
 
-        // Giai đoạn 1: Ping song song toàn bộ máy chủ
         var reachableList: [(item: AnisetteServerItem, key: String, url: URL, pingMs: Int, kind: SettingsAnisetteBatchChecker.ProbeSuccessKind)] = []
 
-        await withTaskGroup(of: (AnisetteServerItem, String, URL?, Result<(pingMs: Int, kind: SettingsAnisetteBatchChecker.ProbeSuccessKind), String>).self) { group in
+        await withTaskGroup(of: (AnisetteServerItem, String, URL?, Result<(pingMs: Int, kind: SettingsAnisetteBatchChecker.ProbeSuccessKind), SettingsAnisetteBatchChecker.CheckerFailure>).self) { group in
             for item in targetServers {
                 let key = SettingsAnisetteBatchChecker.normalizedServerKey(item.address)
                 group.addTask {
@@ -1703,7 +1693,7 @@ private final class SettingsAnisetteViewModel: ObservableObject {
                           let scheme = url.scheme?.lowercased(),
                           (scheme == "http" || scheme == "https"),
                           url.host != nil else {
-                        return (item, key, nil, .failure("URL không hợp lệ"))
+                        return (item, key, nil, .failure(SettingsAnisetteBatchChecker.CheckerFailure("URL không hợp lệ")))
                     }
                     let res = await SettingsAnisetteBatchChecker.probeAnisetteServer(baseURL: url, timeout: 5.5)
                     return (item, key, url, res)
@@ -1718,8 +1708,8 @@ private final class SettingsAnisetteViewModel: ObservableObject {
                 }
                 pingDone += 1
                 switch result {
-                case .failure(let deadReason):
-                    serverCheckStates[key] = .dead(reason: deadReason)
+                case .failure(let deadErr):
+                    serverCheckStates[key] = .dead(reason: deadErr.reason)
                 case .success(let probeVal):
                     if let validURL {
                         reachableList.append((item: item, key: key, url: validURL, pingMs: probeVal.pingMs, kind: probeVal.kind))
@@ -1741,11 +1731,9 @@ private final class SettingsAnisetteViewModel: ObservableObject {
             return
         }
 
-        // Sắp xếp ưu tiên xin thử ID từ máy chủ ping thấp nhất trước
         reachableList.sort { $0.pingMs < $1.pingMs }
         var sharedV3Blob = SettingsAnisetteBatchChecker.loadCachedV3Blob()
 
-        // Nếu chưa có adi.pb dự phòng và có máy chủ v3, khởi tạo trên máy chủ v3 nhanh nhất trước để tái sử dụng
         if sharedV3Blob == nil, let firstV3Index = reachableList.firstIndex(where: {
             if case .v3 = $0.kind { return true }
             return false
@@ -1891,8 +1879,6 @@ private final class SettingsAnisetteViewModel: ObservableObject {
         anyConfirmedHealthy: Bool,
         tentativeRelogins: [(key: String, pingMs: Int, detail: String)]
     ) {
-        // Nếu có ít nhất 1 máy chủ xin được ID thành công với cùng phiên Apple ID,
-        // thì những máy chủ bị Apple báo lỗi xác thực thực chất là trả về Anisette giả/lỗi.
         guard anyConfirmedHealthy else { return }
         for item in tentativeRelogins {
             serverCheckStates[item.key] = .dead(reason: "Apple từ chối mã Anisette của máy chủ này")

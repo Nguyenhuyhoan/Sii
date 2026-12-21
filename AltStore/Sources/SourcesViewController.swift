@@ -3085,15 +3085,12 @@ private final class GuideArticleDetailViewController: UIViewController {
         let btn = UIButton(type: .system)
         btn.translatesAutoresizingMaskIntoConstraints = false
 
-        let config = UIImage.SymbolConfiguration(pointSize: 14, weight: .bold)
+        let config = UIImage.SymbolConfiguration(pointSize: 15, weight: .bold)
         btn.setImage(UIImage(systemName: "chevron.left", withConfiguration: config), for: .normal)
-        btn.setTitle("  ", for: .normal)
-        btn.titleLabel?.font = UIFont.systemFont(ofSize: 14, weight: .bold)
         btn.tintColor = SourcesCSSTheme.blue
-        btn.setTitleColor(SourcesCSSTheme.blue, for: .normal)
         btn.backgroundColor = SourcesCSSTheme.cardBackground.withAlphaComponent(0.95)
 
-        btn.layer.cornerRadius = 17
+        btn.layer.cornerRadius = 18
         btn.layer.borderWidth = 1.0
         btn.layer.borderColor = SourcesCSSTheme.border.resolvedColor(with: traitCollection).cgColor
         btn.layer.shadowColor = UIColor.black.cgColor
@@ -3107,8 +3104,8 @@ private final class GuideArticleDetailViewController: UIViewController {
         NSLayoutConstraint.activate([
             btn.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 16),
             btn.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 6),
-            btn.heightAnchor.constraint(equalToConstant: 34),
-            btn.widthAnchor.constraint(greaterThanOrEqualToConstant: 102)
+            btn.widthAnchor.constraint(equalToConstant: 36),
+            btn.heightAnchor.constraint(equalToConstant: 36)
         ])
 
         self.floatingBackButton = btn

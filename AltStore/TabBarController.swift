@@ -1737,7 +1737,7 @@ final class SystemDiagnosticEngine
     /// Gõ thẳng /v3/client_info kiểm tra chuẩn V3 sống thật + Bounce Guard chống rớt mạng tức thời (<0.35s nghỉ 0.45s thử lại)
     private nonisolated static func probeAnisetteV3ClientInfo(
         baseURL: URL,
-        headers: [String: String],
+        headers: AnisetteRequestHeaders,
         timeout: TimeInterval = 5.0
     ) async -> Result<(pingMs: Int, isOutdatedV1: Bool), Error>
     {
@@ -1748,8 +1748,9 @@ final class SystemDiagnosticEngine
             request.httpMethod = "GET"
             request.timeoutInterval = timeout
             request.cachePolicy = .reloadIgnoringLocalAndRemoteCacheData
-            for (k, v) in headers {
-                request.setValue(v, forHTTPHeaderField: k)
+            request.setValue("application/json", forHTTPHeaderField: "Accept")
+            if !headers.userAgent.isEmpty {
+                request.setValue(headers.userAgent, forHTTPHeaderField: "User-Agent")
             }
             let start = Date()
             do {
@@ -1828,9 +1829,29 @@ final class SystemDiagnosticEngine
             return "Máy chủ trả thiếu mã OTP hoặc MachineID rỗng"
         }
 
-        let clockSkewSeconds = abs(data.date.timeIntervalSinceNow)
-        if clockSkewSeconds > 120.0 {
-            return "Đồng hồ máy chủ bị lệch \(Int(clockSkewSeconds))s (>120s)"
+        var extractedDate: Date?
+        if let nsObj = (data as Any) as? NSObject {
+            let dateSel = NSSelectorFromString("date")
+            if nsObj.responds(to: dateSel),
+               let rawDate = nsObj.perform(dateSel)?.takeUnretainedValue() as? Date {
+                extractedDate = rawDate
+            }
+        }
+        if extractedDate == nil {
+            let mirror = Mirror(reflecting: data)
+            for child in mirror.children where child.label == "date" {
+                if let rawDate = child.value as? Date {
+                    extractedDate = rawDate
+                    break
+                }
+            }
+        }
+
+        if let serverDate = extractedDate {
+            let clockSkewSeconds = abs(serverDate.timeIntervalSinceNow)
+            if clockSkewSeconds > 120.0 {
+                return "Đồng hồ máy chủ bị lệch \(Int(clockSkewSeconds))s (>120s)"
+            }
         }
         return nil
     }
@@ -1948,7 +1969,7 @@ final class SystemDiagnosticEngine
 
     private func evaluateReachableRemoteServer(
         url: URL,
-        headers: [String: String],
+        headers: AnisetteRequestHeaders,
         sessionContext: ScanSessionContext,
         persistAdiBlobIfFetched: Bool = false,
         probeElapsedMs: Int? = nil,
@@ -2177,7 +2198,7 @@ final class SystemDiagnosticEngine
                 }
                 SideSign.AnisetteDataManager.shared.clearCache()
 
-                let chosenIdentifier: String
+                let chosenIdentifier: UUID
                 let chosenBlob: Data?
                 switch strategy {
                 case .primaryExisting:
@@ -2188,7 +2209,7 @@ final class SystemDiagnosticEngine
                     chosenBlob = cachedBackupBlob
                 case .freshCleanIdentity:
                     // Cấp định danh tạm thời sạch sẽ mới tinh để kiểm tra xem máy chủ có thực sự sống tốt hay không (không ghi đè chìa khóa cũ khi chỉ đang dò)
-                    chosenIdentifier = UUID().uuidString.lowercased()
+                    chosenIdentifier = UUID()
                     chosenBlob = nil
                 }
 

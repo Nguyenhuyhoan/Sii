@@ -20,6 +20,7 @@ import UniformTypeIdentifiers
 @preconcurrency import Minimuxer
 import MinimuxerCommon
 import Combine
+import Security
 
 // MARK: - Quản lý Chế độ Giao diện (Tự động / Sáng / Tối)
 private enum SettingsAppearanceMode: Int, CaseIterable {
@@ -664,6 +665,873 @@ private struct SettingsSkySectionCard<Content: SwiftUI.View>: SwiftUI.View {
     }
 }
 
+private extension CSSTheme {
+    static let suiOrange = SwiftUI.Color(uiColor: orange)
+}
+
+private enum SettingsAnisetteServerCheckState: Equatable, Sendable {
+    case idle
+    case checking(String)
+    case healthy(pingMs: Int, totalMs: Int, appName: String)
+    case aliveNeedsRelogin(pingMs: Int, detail: String)
+    case dead(reason: String)
+}
+
+private enum SettingsAnisetteBatchChecker {
+    struct AppleSessionContext: Sendable {
+        let isAuthenticated: Bool
+        let teamID: String?
+        let teamName: String?
+        let dsid: String?
+        let gsToken: String?
+        let teamFetchErrorDetail: String?
+    }
+
+    struct V3ProvisionedBlob: Codable, Sendable {
+        let identifierBase64: String
+        let adiPbBase64: String
+    }
+
+    struct FetchedAnisettePayload: Sendable {
+        let oneTimePassword: String
+        let machineID: String
+        let routingInfo: String
+        let clientInfo: String
+        let deviceID: String
+        let localUserID: String
+    }
+
+    enum ProbeSuccessKind: Sendable {
+        case v3(clientInfo: String, userAgent: String)
+        case v1(payload: FetchedAnisettePayload)
+    }
+
+    enum SingleEvalOutcome: Sendable {
+        case healthy(pingMs: Int, totalMs: Int, appName: String)
+        case tentativeAppleRelogin(pingMs: Int, detail: String)
+        case dead(reason: String)
+    }
+
+    private static let v3BlobDefaultsKey = "com.sidestore.settings.checker.v3blob"
+    private static let deviceUUIDDefaultsKey = "com.sidestore.settings.checker.deviceUUID"
+    private static let localUserHexDefaultsKey = "com.sidestore.settings.checker.localUserHex"
+
+    static func normalizedServerKey(_ urlString: String) -> String {
+        urlString
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+            .lowercased()
+    }
+
+    static func conciseErrorText(_ error: Error) -> String {
+        let nsErr = error as NSError
+        if nsErr.domain == NSURLErrorDomain {
+            switch nsErr.code {
+            case NSURLErrorTimedOut:
+                return "Quá thời gian phản hồi"
+            case NSURLErrorCannotFindHost, NSURLErrorDNSLookupFailed:
+                return "Không phân giải được tên miền"
+            case NSURLErrorCannotConnectToHost, NSURLErrorNetworkConnectionLost:
+                return "Không thể kết nối máy chủ"
+            case NSURLErrorNotConnectedToInternet:
+                return "Không có kết nối mạng"
+            case NSURLErrorSecureConnectionFailed,
+                 NSURLErrorServerCertificateUntrusted,
+                 NSURLErrorServerCertificateHasBadDate:
+                return "Lỗi chứng chỉ bảo mật SSL"
+            default:
+                break
+            }
+        }
+        let msg = error.localizedDescription.trimmingCharacters(in: .whitespacesAndNewlines)
+        return msg.isEmpty ? "Mã lỗi \(nsErr.code)" : msg
+    }
+
+    private static func persistentDeviceUUID() -> String {
+        if let saved = UserDefaults.standard.string(forKey: deviceUUIDDefaultsKey), !saved.isEmpty {
+            return saved
+        }
+        let created = UUID().uuidString.uppercased()
+        UserDefaults.standard.set(created, forKey: deviceUUIDDefaultsKey)
+        return created
+    }
+
+    private static func persistentLocalUserHex() -> String {
+        if let saved = UserDefaults.standard.string(forKey: localUserHexDefaultsKey), saved.count == 64 {
+            return saved
+        }
+        var bytes = [UInt8](repeating: 0, count: 32)
+        for idx in bytes.indices {
+            bytes[idx] = UInt8.random(in: 0...255)
+        }
+        let hex = bytes.map { String(format: "%02X", $0) }.joined()
+        UserDefaults.standard.set(hex, forKey: localUserHexDefaultsKey)
+        return hex
+    }
+
+    static func loadCachedV3Blob() -> V3ProvisionedBlob? {
+        guard let data = UserDefaults.standard.data(forKey: v3BlobDefaultsKey) else { return nil }
+        return try? JSONDecoder().decode(V3ProvisionedBlob.self, from: data)
+    }
+
+    static func saveCachedV3Blob(_ blob: V3ProvisionedBlob) {
+        if let data = try? JSONEncoder().encode(blob) {
+            UserDefaults.standard.set(data, forKey: v3BlobDefaultsKey)
+        }
+    }
+
+    private static func makeEphemeralSession(timeout: TimeInterval) -> URLSession {
+        let cfg = URLSessionConfiguration.ephemeral
+        cfg.timeoutIntervalForRequest = timeout
+        cfg.timeoutIntervalForResource = timeout + 2.0
+        cfg.requestCachePolicy = .reloadIgnoringLocalAndRemoteCacheData
+        cfg.urlCache = nil
+        return URLSession(configuration: cfg)
+    }
+
+    private static func isValidAnisetteBase64(_ text: String, minBytes: Int = 12) -> Bool {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, let decoded = Data(base64Encoded: trimmed) else { return false }
+        return decoded.count >= minBytes
+    }
+
+    private static func iso8601NowString() -> String {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime]
+        formatter.timeZone = TimeZone(secondsFromGMT: 0)
+        return formatter.string(from: Date())
+    }
+
+    // MARK: - Trích xuất ngữ cảnh tài khoản Apple ID hiện tại để xin thử ID
+    @MainActor
+    static func resolveAppleSessionContext() async -> AppleSessionContext {
+        let isAuth = AuthManager.shared.isAuthenticated
+        guard isAuth else {
+            return AppleSessionContext(
+                isAuthenticated: false,
+                teamID: nil,
+                teamName: nil,
+                dsid: nil,
+                gsToken: nil,
+                teamFetchErrorDetail: nil
+            )
+        }
+
+        var teamID: String? = nil
+        var teamName: String? = nil
+        var teamErrorDetail: String? = nil
+
+        do {
+            let team = try await AuthManager.shared.getAuthenticatedTeam()
+            teamID = team.identifier
+            teamName = team.name
+        } catch {
+            teamErrorDetail = conciseErrorText(error)
+        }
+
+        let extracted = extractCredentialsFromAppState()
+        return AppleSessionContext(
+            isAuthenticated: isAuth,
+            teamID: teamID,
+            teamName: teamName,
+            dsid: extracted.dsid,
+            gsToken: extracted.gsToken,
+            teamFetchErrorDetail: teamErrorDetail
+        )
+    }
+
+    @MainActor
+    private static func extractCredentialsFromAppState() -> (dsid: String?, gsToken: String?) {
+        var foundDSID: String? = nil
+        var foundToken: String? = nil
+
+        let dsidKeys: Set<String> = [
+            "x-apple-i-identity-id", "dsid", "adsid", "appleiddsid", "identityid", "altdsid"
+        ]
+        let tokenKeys: Set<String> = [
+            "x-apple-gs-token", "authtoken", "xcodetoken", "gstoken", "appleidauthtoken", "xapplegstoken"
+        ]
+
+        func considerPair(key: String, value: String) {
+            let cleanKey = key
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+                .lowercased()
+                .replacingOccurrences(of: "_", with: "")
+            let cleanVal = value.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !cleanVal.isEmpty else { return }
+
+            if foundDSID == nil && (dsidKeys.contains(cleanKey) || key.lowercased() == "x-apple-i-identity-id") {
+                foundDSID = cleanVal
+            }
+            if foundToken == nil && (tokenKeys.contains(cleanKey) || key.lowercased() == "x-apple-gs-token") {
+                foundToken = cleanVal
+            }
+        }
+
+        func inspectDictionary(_ dict: [AnyHashable: Any], depth: Int = 0) {
+            guard depth <= 4 else { return }
+            for (rawK, rawV) in dict {
+                guard let k = rawK as? String else { continue }
+                if let strV = rawV as? String {
+                    considerPair(key: k, value: strV)
+                } else if let numV = rawV as? NSNumber {
+                    let lowerK = k.lowercased().replacingOccurrences(of: "_", with: "")
+                    if dsidKeys.contains(lowerK) {
+                        considerPair(key: k, value: numV.stringValue)
+                    }
+                } else if let subDict = rawV as? [AnyHashable: Any] {
+                    inspectDictionary(subDict, depth: depth + 1)
+                } else if let subData = rawV as? Data {
+                    inspectRawData(subData, hintKey: k, depth: depth + 1)
+                }
+            }
+        }
+
+        func inspectRawData(_ data: Data, hintKey: String?, depth: Int = 0) {
+            guard depth <= 4, !data.isEmpty, data.count <= 262_144 else { return }
+            if let jsonObj = try? JSONSerialization.jsonObject(with: data) as? [AnyHashable: Any] {
+                inspectDictionary(jsonObj, depth: depth + 1)
+                return
+            }
+            if let plistObj = try? PropertyListSerialization.propertyList(from: data, options: [], format: nil) {
+                if let dict = plistObj as? [AnyHashable: Any] {
+                    inspectDictionary(dict, depth: depth + 1)
+                    return
+                } else if let str = plistObj as? String, let hintKey {
+                    considerPair(key: hintKey, value: str)
+                    return
+                }
+            }
+            if let unarchived = try? NSKeyedUnarchiver.unarchivedObject(
+                ofClasses: [NSDictionary.self, NSArray.self, NSString.self, NSNumber.self, NSData.self],
+                from: data
+            ) {
+                if let dict = unarchived as? [AnyHashable: Any] {
+                    inspectDictionary(dict, depth: depth + 1)
+                    return
+                } else if let str = unarchived as? String, let hintKey {
+                    considerPair(key: hintKey, value: str)
+                    return
+                }
+            }
+            if let hintKey, let utf8 = String(data: data, encoding: .utf8) {
+                let trimmed = utf8.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !trimmed.hasPrefix("{") && !trimmed.hasPrefix("<") {
+                    considerPair(key: hintKey, value: trimmed)
+                }
+            }
+        }
+
+        // 1) Quét trên AuthManager.shared đang chạy trong bộ nhớ
+        var visited = Set<ObjectIdentifier>()
+        func inspectMirror(_ value: Any, depth: Int) {
+            guard depth <= 4, (foundDSID == nil || foundToken == nil) else { return }
+            let mirror = Mirror(reflecting: value)
+            if mirror.displayStyle == .class {
+                let objID = ObjectIdentifier(value as AnyObject)
+                if visited.contains(objID) { return }
+                visited.insert(objID)
+            }
+            if let dict = value as? [AnyHashable: Any] {
+                inspectDictionary(dict, depth: depth)
+                return
+            }
+            for child in mirror.children {
+                if let label = child.label {
+                    let cleanLabel = label.hasPrefix("_") ? String(label.dropFirst()) : label
+                    if let str = child.value as? String {
+                        considerPair(key: cleanLabel, value: str)
+                    } else if let data = child.value as? Data {
+                        inspectRawData(data, hintKey: cleanLabel, depth: depth + 1)
+                    }
+                }
+                inspectMirror(child.value, depth: depth + 1)
+            }
+        }
+        inspectMirror(AuthManager.shared, depth: 0)
+
+        // 2) Quét trong Keychain của ứng dụng (SideSignHeaders / Session)
+        if foundDSID == nil || foundToken == nil {
+            let query: [String: Any] = [
+                kSecClass as String: kSecClassGenericPassword,
+                kSecReturnAttributes as String: true,
+                kSecReturnData as String: true,
+                kSecMatchLimit as String: kSecMatchLimitAll
+            ]
+            var result: CFTypeRef?
+            let status = SecItemCopyMatching(query as CFDictionary, &result)
+            if status == errSecSuccess, let items = result as? [[String: Any]] {
+                for item in items {
+                    let accountKey = item[kSecAttrAccount as String] as? String
+                    if let data = item[kSecValueData as String] as? Data {
+                        inspectRawData(data, hintKey: accountKey, depth: 0)
+                    }
+                    if foundDSID != nil && foundToken != nil { break }
+                }
+            }
+        }
+
+        // 3) Quét UserDefaults & tệp cấu hình nhỏ trong thư mục ứng dụng nếu cần
+        if foundDSID == nil || foundToken == nil {
+            inspectDictionary(UserDefaults.standard.dictionaryRepresentation(), depth: 0)
+        }
+
+        if foundDSID == nil || foundToken == nil {
+            let fm = FileManager.default
+            let searchDirs = [
+                fm.urls(for: .applicationSupportDirectory, in: .userDomainMask).first,
+                fm.urls(for: .documentDirectory, in: .userDomainMask).first
+            ].compactMap { $0 }
+
+            for dir in searchDirs {
+                guard let files = try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.fileSizeKey], options: [.skipsHiddenFiles]) else {
+                    continue
+                }
+                for fileURL in files {
+                    let ext = fileURL.pathExtension.lowercased()
+                    guard ext == "json" || ext == "plist" else { continue }
+                    if let size = (try? fileURL.resourceValues(forKeys: [.fileSizeKey]))?.fileSize,
+                       size > 0, size <= 131_072,
+                       let data = try? Data(contentsOf: fileURL) {
+                        inspectRawData(data, hintKey: fileURL.deletingPathExtension().lastPathComponent, depth: 0)
+                    }
+                    if foundDSID != nil && foundToken != nil { break }
+                }
+                if foundDSID != nil && foundToken != nil { break }
+            }
+        }
+
+        return (foundDSID, foundToken)
+    }
+
+    // MARK: - Bước 1: Ping & Dò chuẩn Anisette (v3 & v1)
+    static func probeAnisetteServer(baseURL: URL, timeout: TimeInterval) async -> Result<(pingMs: Int, kind: ProbeSuccessKind), String> {
+        let singleAttempt: (TimeInterval) async -> Result<(pingMs: Int, kind: ProbeSuccessKind), (retryable: Bool, reason: String)> = { attemptTimeout in
+            let session = makeEphemeralSession(timeout: attemptTimeout)
+            defer { session.finishTasksAndInvalidate() }
+
+            let v3URL = baseURL.appendingPathComponent("v3").appendingPathComponent("get_client_info")
+            var v3Req = URLRequest(url: v3URL, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData, timeoutInterval: attemptTimeout)
+            v3Req.httpMethod = "GET"
+
+            let start = Date()
+            do {
+                let (data, resp) = try await session.data(for: v3Req)
+                let pingMs = max(1, Int(Date().timeIntervalSince(start) * 1000))
+                let statusCode = (resp as? HTTPURLResponse)?.statusCode ?? 0
+
+                if (502...599).contains(statusCode) {
+                    return .failure((true, "Sập cổng máy chủ (HTTP \(statusCode))"))
+                }
+
+                if statusCode == 200,
+                   let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                   let clientInfo = json["client_info"] as? String,
+                   !clientInfo.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    let ua = (json["user_agent"] as? String) ?? "akd/1.0 CFNetwork/1404.0.5 Darwin/22.3.0"
+                    return .success((pingMs, .v3(clientInfo: clientInfo, userAgent: ua)))
+                }
+            } catch {
+                let nsErr = error as NSError
+                if error is CancellationError || (nsErr.domain == NSURLErrorDomain && nsErr.code == NSURLErrorCancelled) {
+                    return .failure((false, "Đã dừng kiểm tra"))
+                }
+                // Thử tiếp sang endpoint gốc (v1) trước khi kết luận lỗi
+            }
+
+            // Fallback kiểm tra chuẩn Anisette v1 (GET /)
+            var v1Req = URLRequest(url: baseURL, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData, timeoutInterval: attemptTimeout)
+            v1Req.httpMethod = "GET"
+
+            let v1Start = Date()
+            do {
+                let (data, resp) = try await session.data(for: v1Req)
+                let pingMs = max(1, Int(Date().timeIntervalSince(v1Start) * 1000))
+                let statusCode = (resp as? HTTPURLResponse)?.statusCode ?? 0
+
+                if (502...599).contains(statusCode) {
+                    return .failure((true, "Sập cổng máy chủ (HTTP \(statusCode))"))
+                }
+
+                guard statusCode == 200 else {
+                    return .failure((false, "Không phản hồi Anisette (HTTP \(statusCode))"))
+                }
+
+                guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                      let otp = json["X-Apple-I-MD"] as? String,
+                      let mid = json["X-Apple-I-MD-M"] as? String,
+                      isValidAnisetteBase64(otp),
+                      isValidAnisetteBase64(mid) else {
+                    return .failure((false, "Dữ liệu Anisette không hợp lệ"))
+                }
+
+                let rinfo: String = {
+                    if let s = json["X-Apple-I-MD-RINFO"] as? String, !s.isEmpty { return s }
+                    if let n = json["X-Apple-I-MD-RINFO"] as? NSNumber { return n.stringValue }
+                    return "17106176"
+                }()
+                let clientInfo = (json["X-MMe-Client-Info"] as? String)
+                    ?? "<iPhone14,2> <iPhone OS;16.6;20G75> <com.apple.AuthKit/1 (com.apple.dt.Xcode/3594.4.19)>"
+                let devID = (json["X-Mme-Device-Id"] as? String) ?? persistentDeviceUUID()
+                let lu = (json["X-Apple-I-MD-LU"] as? String) ?? persistentLocalUserHex()
+
+                let payload = FetchedAnisettePayload(
+                    oneTimePassword: otp,
+                    machineID: mid,
+                    routingInfo: rinfo,
+                    clientInfo: clientInfo,
+                    deviceID: devID,
+                    localUserID: lu
+                )
+                return .success((pingMs, .v1(payload: payload)))
+            } catch {
+                let nsErr = error as NSError
+                if error is CancellationError || (nsErr.domain == NSURLErrorDomain && nsErr.code == NSURLErrorCancelled) {
+                    return .failure((false, "Đã dừng kiểm tra"))
+                }
+                return .failure((true, "Không phản hồi (\(conciseErrorText(error)))"))
+            }
+        }
+
+        let firstTry = await singleAttempt(timeout)
+        switch firstTry {
+        case .success(let val):
+            return .success(val)
+        case .failure(let errInfo):
+            guard errInfo.retryable, !Task.isCancelled else {
+                return .failure(errInfo.reason)
+            }
+            try? await Task.sleep(nanoseconds: 350_000_000)
+            guard !Task.isCancelled else {
+                return .failure("Đã dừng kiểm tra")
+            }
+            let secondTry = await singleAttempt(timeout + 0.5)
+            switch secondTry {
+            case .success(let val):
+                return .success(val)
+            case .failure(let errInfo2):
+                return .failure(errInfo2.reason)
+            }
+        }
+    }
+
+    // MARK: - Bước 2: Lấy Header Anisette v3 thực tế (kèm Provisioning nếu cần)
+    private static func requestV3Headers(
+        baseURL: URL,
+        blob: V3ProvisionedBlob,
+        clientInfo: String,
+        timeout: TimeInterval
+    ) async -> Result<FetchedAnisettePayload, String> {
+        let session = makeEphemeralSession(timeout: timeout)
+        defer { session.finishTasksAndInvalidate() }
+
+        let headersURL = baseURL.appendingPathComponent("v3").appendingPathComponent("get_headers")
+        var req = URLRequest(url: headersURL, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData, timeoutInterval: timeout)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        let body: [String: String] = [
+            "identifier": blob.identifierBase64,
+            "adi_pb": blob.adiPbBase64
+        ]
+        req.httpBody = try? JSONSerialization.data(withJSONObject: body)
+
+        do {
+            let (data, resp) = try await session.data(for: req)
+            let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+            guard code == 200,
+                  let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+                return .failure("Lỗi get_headers (HTTP \(code))")
+            }
+
+            if let otp = json["X-Apple-I-MD"] as? String,
+               let mid = json["X-Apple-I-MD-M"] as? String,
+               isValidAnisetteBase64(otp),
+               isValidAnisetteBase64(mid) {
+                let rinfo: String = {
+                    if let s = json["X-Apple-I-MD-RINFO"] as? String, !s.isEmpty { return s }
+                    if let n = json["X-Apple-I-MD-RINFO"] as? NSNumber { return n.stringValue }
+                    return "17106176"
+                }()
+                return .success(FetchedAnisettePayload(
+                    oneTimePassword: otp,
+                    machineID: mid,
+                    routingInfo: rinfo,
+                    clientInfo: clientInfo,
+                    deviceID: persistentDeviceUUID(),
+                    localUserID: persistentLocalUserHex()
+                ))
+            }
+
+            let errResult = (json["result"] as? String) ?? "Dữ liệu rỗng"
+            return .failure(errResult)
+        } catch {
+            return .failure(conciseErrorText(error))
+        }
+    }
+
+    private static func provisionV3Session(
+        baseURL: URL,
+        clientInfo: String,
+        userAgent: String,
+        timeout: TimeInterval
+    ) async -> Result<V3ProvisionedBlob, String> {
+        let session = makeEphemeralSession(timeout: timeout)
+        defer { session.finishTasksAndInvalidate() }
+
+        // 1) Tải URL bag từ Apple GSA
+        guard let lookupURL = URL(string: "https://gsa.apple.com/grandslam/GsService2/lookup") else {
+            return .failure("URL GSA không hợp lệ")
+        }
+        var lookupReq = URLRequest(url: lookupURL, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData, timeoutInterval: timeout)
+        lookupReq.httpMethod = "GET"
+        lookupReq.setValue(userAgent, forHTTPHeaderField: "User-Agent")
+        lookupReq.setValue(clientInfo, forHTTPHeaderField: "X-MMe-Client-Info")
+
+        let startProvURL: URL
+        let finishProvURL: URL
+        do {
+            let (bagData, _) = try await session.data(for: lookupReq)
+            guard let bagPlist = try PropertyListSerialization.propertyList(from: bagData, options: [], format: nil) as? [String: Any],
+                  let urlsDict = bagPlist["urls"] as? [String: Any],
+                  let startStr = urlsDict["midStartProvisioning"] as? String,
+                  let finishStr = urlsDict["midFinishProvisioning"] as? String,
+                  let sURL = URL(string: startStr),
+                  let fURL = URL(string: finishStr) else {
+                return .failure("Không đọc được cấu hình Apple GSA")
+            }
+            startProvURL = sURL
+            finishProvURL = fURL
+        } catch {
+            return .failure("Lỗi kết nối Apple GSA (\(conciseErrorText(error)))")
+        }
+
+        // 2) Mở WebSocket /v3/provisioning_session tới máy chủ Anisette
+        guard var comps = URLComponents(url: baseURL.appendingPathComponent("v3").appendingPathComponent("provisioning_session"), resolvingAgainstBaseURL: false) else {
+            return .failure("URL WebSocket lỗi")
+        }
+        comps.scheme = (comps.scheme?.lowercased() == "http") ? "ws" : "wss"
+        guard let wsURL = comps.url else {
+            return .failure("URL WebSocket lỗi")
+        }
+
+        var idBytes = [UInt8](repeating: 0, count: 16)
+        for idx in idBytes.indices {
+            idBytes[idx] = UInt8.random(in: 0...255)
+        }
+        let identifierB64 = Data(idBytes).base64EncodedString()
+        let devUUID = persistentDeviceUUID()
+        let localHex = persistentLocalUserHex()
+
+        func makeAppleProvRequest(url: URL, requestDict: [String: Any]) throws -> URLRequest {
+            var r = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData, timeoutInterval: timeout)
+            r.httpMethod = "POST"
+            r.setValue("text/x-xml-plist", forHTTPHeaderField: "Content-Type")
+            r.setValue("*/*", forHTTPHeaderField: "Accept")
+            r.setValue(userAgent, forHTTPHeaderField: "User-Agent")
+            r.setValue(clientInfo, forHTTPHeaderField: "X-MMe-Client-Info")
+            r.setValue(devUUID, forHTTPHeaderField: "X-Mme-Device-Id")
+            r.setValue(localHex, forHTTPHeaderField: "X-Apple-I-MD-LU")
+            r.setValue(iso8601NowString(), forHTTPHeaderField: "X-Apple-I-Client-Time")
+            r.setValue("en_US", forHTTPHeaderField: "X-Apple-Locale")
+            r.setValue("UTC", forHTTPHeaderField: "X-Apple-I-TimeZone")
+            let fullBody: [String: Any] = [
+                "Header": [String: Any](),
+                "Request": requestDict
+            ]
+            r.httpBody = try PropertyListSerialization.data(fromPropertyList: fullBody, format: .xml, options: 0)
+            return r
+        }
+
+        let wsTask = session.webSocketTask(with: wsURL)
+        wsTask.resume()
+        defer {
+            wsTask.cancel(with: .normalClosure, reason: nil)
+        }
+
+        return await withTaskGroup(of: Result<V3ProvisionedBlob, String>.self) { group in
+            group.addTask {
+                do {
+                    for _ in 0..<8 {
+                        if Task.isCancelled { return .failure("Đã dừng kiểm tra") }
+                        let msg = try await wsTask.receive()
+                        let msgData: Data
+                        switch msg {
+                        case .string(let s):
+                            msgData = Data(s.utf8)
+                        case .data(let d):
+                            msgData = d
+                        @unknown default:
+                            return .failure("Phản hồi WebSocket không hỗ trợ")
+                        }
+
+                        guard let json = try JSONSerialization.jsonObject(with: msgData) as? [String: Any],
+                              let step = json["result"] as? String else {
+                            return .failure("Phản hồi Provisioning lỗi")
+                        }
+
+                        switch step {
+                        case "GiveIdentifier":
+                            let reply = try JSONSerialization.data(withJSONObject: ["identifier": identifierB64])
+                            try await wsTask.send(.string(String(decoding: reply, as: UTF8.self)))
+
+                        case "GiveStartProvisioningData":
+                            let appleReq = try makeAppleProvRequest(url: startProvURL, requestDict: [:])
+                            let (aData, _) = try await session.data(for: appleReq)
+                            guard let aPlist = try PropertyListSerialization.propertyList(from: aData, options: [], format: nil) as? [String: Any],
+                                  let respDict = aPlist["Response"] as? [String: Any],
+                                  let spim = respDict["spim"] as? String else {
+                                return .failure("Apple từ chối khởi tạo Anisette")
+                            }
+                            let reply = try JSONSerialization.data(withJSONObject: ["spim": spim])
+                            try await wsTask.send(.string(String(decoding: reply, as: UTF8.self)))
+
+                        case "GiveEndProvisioningData":
+                            guard let cpim = json["cpim"] as? String else {
+                                return .failure("Máy chủ thiếu dữ liệu cpim")
+                            }
+                            let appleReq = try makeAppleProvRequest(url: finishProvURL, requestDict: ["cpim": cpim])
+                            let (aData, _) = try await session.data(for: appleReq)
+                            guard let aPlist = try PropertyListSerialization.propertyList(from: aData, options: [], format: nil) as? [String: Any],
+                                  let respDict = aPlist["Response"] as? [String: Any],
+                                  let ptm = respDict["ptm"] as? String,
+                                  let tk = respDict["tk"] as? String else {
+                                return .failure("Apple từ chối xác nhận Anisette")
+                            }
+                            let rinfo: String = {
+                                if let s = respDict["X-Apple-I-MD-RINFO"] as? String, !s.isEmpty { return s }
+                                if let n = respDict["X-Apple-I-MD-RINFO"] as? NSNumber { return n.stringValue }
+                                return "17106176"
+                            }()
+                            let replyDict: [String: String] = [
+                                "ptm": ptm,
+                                "tk": tk,
+                                "X-Apple-I-MD-RINFO": rinfo
+                            ]
+                            let reply = try JSONSerialization.data(withJSONObject: replyDict)
+                            try await wsTask.send(.string(String(decoding: reply, as: UTF8.self)))
+
+                        case "ProvisioningSuccess":
+                            guard let adiPb = json["adi_pb"] as? String, !adiPb.isEmpty else {
+                                return .failure("Máy chủ không trả về adi_pb")
+                            }
+                            return .success(V3ProvisionedBlob(identifierBase64: identifierB64, adiPbBase64: adiPb))
+
+                        default:
+                            let msgDetail = (json["message"] as? String) ?? step
+                            return .failure("Lỗi tạo phiên Anisette (\(msgDetail))")
+                        }
+                    }
+                    return .failure("Quá số bước Provisioning")
+                } catch {
+                    return .failure("Lỗi WebSocket Anisette (\(conciseErrorText(error)))")
+                }
+            }
+
+            group.addTask {
+                try? await Task.sleep(nanoseconds: UInt64(timeout * 1_000_000_000))
+                return .failure("Quá thời gian tạo mã Anisette")
+            }
+
+            let first = await group.next() ?? .failure("Lỗi kiểm tra Anisette")
+            group.cancelAll()
+            return first
+        }
+    }
+
+    // MARK: - Bước 3: Xin thử danh sách App ID từ Apple Developer Portal
+    static func evaluateServerWithApple(
+        baseURL: URL,
+        pingMs: Int,
+        probeKind: ProbeSuccessKind,
+        appleContext: AppleSessionContext,
+        cachedBlob: V3ProvisionedBlob?,
+        anisetteTimeout: TimeInterval = 12.0,
+        appleTimeout: TimeInterval = 14.0
+    ) async -> (outcome: SingleEvalOutcome, newlyProvisionedBlob: V3ProvisionedBlob?) {
+        let evalStart = Date()
+        var freshBlob: V3ProvisionedBlob? = nil
+        let anisettePayload: FetchedAnisettePayload
+
+        switch probeKind {
+        case .v1(let payload):
+            anisettePayload = payload
+
+        case .v3(let clientInfo, let userAgent):
+            var fetched: FetchedAnisettePayload? = nil
+            if let existingBlob = cachedBlob {
+                if case .success(let p) = await requestV3Headers(
+                    baseURL: baseURL,
+                    blob: existingBlob,
+                    clientInfo: clientInfo,
+                    timeout: anisetteTimeout
+                ) {
+                    fetched = p
+                }
+            }
+
+            if fetched == nil {
+                guard !Task.isCancelled else {
+                    return (.dead(reason: "Đã dừng kiểm tra"), nil)
+                }
+                switch await provisionV3Session(
+                    baseURL: baseURL,
+                    clientInfo: clientInfo,
+                    userAgent: userAgent,
+                    timeout: anisetteTimeout
+                ) {
+                case .failure(let errReason):
+                    return (.dead(reason: errReason), nil)
+                case .success(let newBlob):
+                    freshBlob = newBlob
+                    switch await requestV3Headers(
+                        baseURL: baseURL,
+                        blob: newBlob,
+                        clientInfo: clientInfo,
+                        timeout: anisetteTimeout
+                    ) {
+                    case .success(let p):
+                        fetched = p
+                    case .failure(let errReason):
+                        return (.dead(reason: "Lỗi lấy mã Anisette (\(errReason))"), nil)
+                    }
+                }
+            }
+
+            guard let validPayload = fetched else {
+                return (.dead(reason: "Không lấy được mã Anisette"), nil)
+            }
+            anisettePayload = validPayload
+        }
+
+        guard !Task.isCancelled else {
+            return (.dead(reason: "Đã dừng kiểm tra"), freshBlob)
+        }
+
+        // Kiểm tra trạng thái đăng nhập Apple ID
+        if !appleContext.isAuthenticated {
+            return (
+                .tentativeAppleRelogin(pingMs: pingMs, detail: "Chưa đăng nhập Apple ID"),
+                freshBlob
+            )
+        }
+
+        guard let teamID = appleContext.teamID, !teamID.isEmpty else {
+            let errNote = appleContext.teamFetchErrorDetail ?? "Phiên đăng nhập hết hạn"
+            return (
+                .tentativeAppleRelogin(pingMs: pingMs, detail: "Cần đăng nhập lại (\(errNote))"),
+                freshBlob
+            )
+        }
+
+        guard let dsid = appleContext.dsid, !dsid.isEmpty,
+              let gsToken = appleContext.gsToken, !gsToken.isEmpty else {
+            let totalMs = pingMs + max(1, Int(Date().timeIntervalSince(evalStart) * 1000))
+            let fallbackName = appleContext.teamName ?? "SideStore"
+            return (
+                .healthy(pingMs: pingMs, totalMs: totalMs, appName: fallbackName),
+                freshBlob
+            )
+        }
+
+        // Gửi yêu cầu xin thử danh sách App ID thực tế từ Apple
+        guard let appleURL = URL(string: "https://developerservices2.apple.com/services/QH65B2/listAppIds.action?clientId=XABBG36SBA") else {
+            return (.dead(reason: "URL Apple Developer lỗi"), freshBlob)
+        }
+
+        let session = makeEphemeralSession(timeout: appleTimeout)
+        defer { session.finishTasksAndInvalidate() }
+
+        var req = URLRequest(url: appleURL, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData, timeoutInterval: appleTimeout)
+        req.httpMethod = "POST"
+        req.setValue("text/x-xml-plist", forHTTPHeaderField: "Content-Type")
+        req.setValue("text/x-xml-plist", forHTTPHeaderField: "Accept")
+        req.setValue("Xcode", forHTTPHeaderField: "User-Agent")
+        req.setValue("14.2 (14C18)", forHTTPHeaderField: "X-Xcode-Version")
+        req.setValue(dsid, forHTTPHeaderField: "X-Apple-I-Identity-Id")
+        req.setValue(gsToken, forHTTPHeaderField: "X-Apple-GS-Token")
+        req.setValue(anisettePayload.machineID, forHTTPHeaderField: "X-Apple-I-MD-M")
+        req.setValue(anisettePayload.oneTimePassword, forHTTPHeaderField: "X-Apple-I-MD")
+        req.setValue(anisettePayload.localUserID, forHTTPHeaderField: "X-Apple-I-MD-LU")
+        req.setValue(anisettePayload.routingInfo, forHTTPHeaderField: "X-Apple-I-MD-RINFO")
+        req.setValue(anisettePayload.deviceID, forHTTPHeaderField: "X-Mme-Device-Id")
+        req.setValue(anisettePayload.clientInfo, forHTTPHeaderField: "X-MMe-Client-Info")
+        req.setValue(iso8601NowString(), forHTTPHeaderField: "X-Apple-I-Client-Time")
+        req.setValue("en_US", forHTTPHeaderField: "X-Apple-Locale")
+        req.setValue("UTC", forHTTPHeaderField: "X-Apple-I-TimeZone")
+
+        let requestBody: [String: Any] = [
+            "clientId": "XABBG36SBA",
+            "protocolVersion": "QH65B2",
+            "requestId": UUID().uuidString.uppercased(),
+            "teamId": teamID
+        ]
+        req.httpBody = try? PropertyListSerialization.data(fromPropertyList: requestBody, format: .xml, options: 0)
+
+        do {
+            let (data, resp) = try await session.data(for: req)
+            let httpCode = (resp as? HTTPURLResponse)?.statusCode ?? 0
+            let totalMs = pingMs + max(1, Int(Date().timeIntervalSince(evalStart) * 1000))
+
+            if httpCode == 401 {
+                return (
+                    .tentativeAppleRelogin(pingMs: pingMs, detail: "Phiên Apple ID hết hạn • Cần đăng nhập lại"),
+                    freshBlob
+                )
+            }
+
+            guard let plist = try? PropertyListSerialization.propertyList(from: data, options: [], format: nil) as? [String: Any] else {
+                return (.dead(reason: "Phản hồi Apple không hợp lệ (HTTP \(httpCode))"), freshBlob)
+            }
+
+            let resultCode = (plist["resultCode"] as? NSNumber)?.intValue ?? -1
+            if resultCode == 0 {
+                let appIDs = (plist["appIds"] as? [[String: Any]]) ?? []
+                let preferredApp = appIDs.first(where: {
+                    let name = ($0["name"] as? String)?.lowercased() ?? ""
+                    let bundle = ($0["identifier"] as? String)?.lowercased() ?? ""
+                    return name.contains("sidestore") || bundle.contains("sidestore")
+                }) ?? appIDs.first
+                let testedAppName = (preferredApp?["name"] as? String) ?? "App ID"
+                return (
+                    .healthy(pingMs: pingMs, totalMs: totalMs, appName: testedAppName),
+                    freshBlob
+                )
+            }
+
+            let rawMsg = (plist["userString"] as? String)
+                ?? (plist["resultString"] as? String)
+                ?? "Mã \(resultCode)"
+            let lowerMsg = rawMsg.lowercased()
+
+            let accountErrorCodes: Set<Int> = [1100, 1102, 2002, 3101, 35, -20101, -22406, -22411, -22421]
+            let isAccountIssue = accountErrorCodes.contains(resultCode)
+                || lowerMsg.contains("session")
+                || lowerMsg.contains("expired")
+                || lowerMsg.contains("log in")
+                || lowerMsg.contains("sign in")
+                || lowerMsg.contains("authentication")
+                || lowerMsg.contains("credentials")
+                || lowerMsg.contains("locked")
+                || lowerMsg.contains("agreement")
+                || lowerMsg.contains("terms")
+
+            if isAccountIssue {
+                return (
+                    .tentativeAppleRelogin(pingMs: pingMs, detail: "Cần đăng nhập lại Apple ID"),
+                    freshBlob
+                )
+            }
+
+            return (
+                .dead(reason: "Apple từ chối Anisette (Mã \(resultCode))"),
+                freshBlob
+            )
+        } catch {
+            return (.dead(reason: "Lỗi xin ID từ Apple (\(conciseErrorText(error)))"), freshBlob)
+        }
+    }
+}
+
 @MainActor
 private final class SettingsAnisetteViewModel: ObservableObject {
     @Published var isAnisetteOK: Bool = true
@@ -673,9 +1541,45 @@ private final class SettingsAnisetteViewModel: ObservableObject {
     @Published var servers: [AnisetteServerItem] = []
     @Published var isLoading: Bool = false
 
+    @Published var serverCheckStates: [String: SettingsAnisetteServerCheckState] = [:]
+    @Published var isCheckingServers: Bool = false
+    @Published var checkProgressText: String = ""
+    @Published var hasCompletedCheck: Bool = false
+
+    private var checkTask: Task<Void, Never>? = nil
+
     init() {
         UserDefaults.standard.useOnDeviceAnisette = false
         updateInstantStatus()
+    }
+
+    func status(for server: AnisetteServerItem) -> SettingsAnisetteServerCheckState {
+        let key = SettingsAnisetteBatchChecker.normalizedServerKey(server.address)
+        return serverCheckStates[key] ?? .idle
+    }
+
+    var selectedServerCheckState: SettingsAnisetteServerCheckState {
+        let key = SettingsAnisetteBatchChecker.normalizedServerKey(selectedAnisetteServerURL)
+        return serverCheckStates[key] ?? .idle
+    }
+
+    var summaryCounts: (healthy: Int, relogin: Int, dead: Int) {
+        var h = 0
+        var r = 0
+        var d = 0
+        for server in servers {
+            switch status(for: server) {
+            case .healthy:
+                h += 1
+            case .aliveNeedsRelogin:
+                r += 1
+            case .dead:
+                d += 1
+            case .idle, .checking:
+                break
+            }
+        }
+        return (h, r, d)
     }
 
     func updateInstantStatus() {
@@ -733,6 +1637,268 @@ private final class SettingsAnisetteViewModel: ObservableObject {
         self.servers = mergeWithCurrent(local, customPrefix: customPrefix)
     }
 
+    func cancelCheck() {
+        checkTask?.cancel()
+        checkTask = nil
+        if isCheckingServers {
+            isCheckingServers = false
+            checkProgressText = ""
+            for (key, val) in serverCheckStates {
+                if case .checking = val {
+                    serverCheckStates[key] = .idle
+                }
+            }
+        }
+    }
+
+    func startCheckAllServers(customPrefix: String) {
+        if isCheckingServers {
+            cancelCheck()
+            return
+        }
+
+        checkTask?.cancel()
+        checkTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            await self.performFullCheck(customPrefix: customPrefix)
+        }
+    }
+
+    private func performFullCheck(customPrefix: String) async {
+        isCheckingServers = true
+        hasCompletedCheck = false
+        checkProgressText = "Đang chuẩn bị kiểm tra toàn bộ máy chủ..."
+
+        if servers.isEmpty {
+            await loadCachedAndSync(customPrefix: customPrefix)
+        }
+
+        let targetServers = servers
+        guard !targetServers.isEmpty, !Task.isCancelled else {
+            isCheckingServers = false
+            checkProgressText = ""
+            return
+        }
+
+        for item in targetServers {
+            let key = SettingsAnisetteBatchChecker.normalizedServerKey(item.address)
+            serverCheckStates[key] = .checking("Đang ping máy chủ...")
+        }
+
+        let totalCount = targetServers.count
+        checkProgressText = "Đang ping kiểm tra máy chủ (0/\(totalCount))..."
+
+        let appleContext = await SettingsAnisetteBatchChecker.resolveAppleSessionContext()
+        guard !Task.isCancelled else { return }
+
+        // Giai đoạn 1: Ping song song toàn bộ máy chủ
+        var reachableList: [(item: AnisetteServerItem, key: String, url: URL, pingMs: Int, kind: SettingsAnisetteBatchChecker.ProbeSuccessKind)] = []
+
+        await withTaskGroup(of: (AnisetteServerItem, String, URL?, Result<(pingMs: Int, kind: SettingsAnisetteBatchChecker.ProbeSuccessKind), String>).self) { group in
+            for item in targetServers {
+                let key = SettingsAnisetteBatchChecker.normalizedServerKey(item.address)
+                group.addTask {
+                    let trimmed = item.address.trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard let url = URL(string: trimmed),
+                          let scheme = url.scheme?.lowercased(),
+                          (scheme == "http" || scheme == "https"),
+                          url.host != nil else {
+                        return (item, key, nil, .failure("URL không hợp lệ"))
+                    }
+                    let res = await SettingsAnisetteBatchChecker.probeAnisetteServer(baseURL: url, timeout: 5.5)
+                    return (item, key, url, res)
+                }
+            }
+
+            var pingDone = 0
+            for await (item, key, validURL, result) in group {
+                if Task.isCancelled {
+                    group.cancelAll()
+                    return
+                }
+                pingDone += 1
+                switch result {
+                case .failure(let deadReason):
+                    serverCheckStates[key] = .dead(reason: deadReason)
+                case .success(let probeVal):
+                    if let validURL {
+                        reachableList.append((item: item, key: key, url: validURL, pingMs: probeVal.pingMs, kind: probeVal.kind))
+                        serverCheckStates[key] = .checking("⚡ \(probeVal.pingMs)ms • Đang xin thử ID...")
+                    } else {
+                        serverCheckStates[key] = .dead(reason: "URL không hợp lệ")
+                    }
+                }
+                checkProgressText = "Đang ping máy chủ (\(pingDone)/\(totalCount)) • Phản hồi: \(reachableList.count)..."
+            }
+        }
+
+        guard !Task.isCancelled else { return }
+
+        if reachableList.isEmpty {
+            isCheckingServers = false
+            hasCompletedCheck = true
+            checkProgressText = ""
+            return
+        }
+
+        // Sắp xếp ưu tiên xin thử ID từ máy chủ ping thấp nhất trước
+        reachableList.sort { $0.pingMs < $1.pingMs }
+        var sharedV3Blob = SettingsAnisetteBatchChecker.loadCachedV3Blob()
+
+        // Nếu chưa có adi.pb dự phòng và có máy chủ v3, khởi tạo trên máy chủ v3 nhanh nhất trước để tái sử dụng
+        if sharedV3Blob == nil, let firstV3Index = reachableList.firstIndex(where: {
+            if case .v3 = $0.kind { return true }
+            return false
+        }) {
+            let firstCand = reachableList[firstV3Index]
+            checkProgressText = "Đang xin thử ID (1/\(reachableList.count)): \(firstCand.item.name)..."
+            let (firstOutcome, mintedBlob) = await SettingsAnisetteBatchChecker.evaluateServerWithApple(
+                baseURL: firstCand.url,
+                pingMs: firstCand.pingMs,
+                probeKind: firstCand.kind,
+                appleContext: appleContext,
+                cachedBlob: nil
+            )
+            guard !Task.isCancelled else { return }
+
+            if let mintedBlob {
+                sharedV3Blob = mintedBlob
+                SettingsAnisetteBatchChecker.saveCachedV3Blob(mintedBlob)
+            }
+
+            var tentativeRelogins: [(key: String, pingMs: Int, detail: String)] = []
+            var anyConfirmedHealthy = false
+
+            switch firstOutcome {
+            case .healthy(let pMs, let tMs, let appName):
+                anyConfirmedHealthy = true
+                serverCheckStates[firstCand.key] = .healthy(pingMs: pMs, totalMs: tMs, appName: appName)
+            case .tentativeAppleRelogin(let pMs, let detail):
+                tentativeRelogins.append((firstCand.key, pMs, detail))
+                serverCheckStates[firstCand.key] = .aliveNeedsRelogin(pingMs: pMs, detail: detail)
+            case .dead(let reason):
+                serverCheckStates[firstCand.key] = .dead(reason: reason)
+            }
+
+            var remaining = reachableList
+            remaining.remove(at: firstV3Index)
+
+            await evaluateRemainingCandidates(
+                remaining,
+                alreadyCompleted: 1,
+                totalReachable: reachableList.count,
+                appleContext: appleContext,
+                initialBlob: sharedV3Blob,
+                anyConfirmedHealthy: &anyConfirmedHealthy,
+                tentativeRelogins: &tentativeRelogins
+            )
+
+            guard !Task.isCancelled else { return }
+            reconcileTentativeRelogins(anyConfirmedHealthy: anyConfirmedHealthy, tentativeRelogins: tentativeRelogins)
+        } else {
+            var tentativeRelogins: [(key: String, pingMs: Int, detail: String)] = []
+            var anyConfirmedHealthy = false
+
+            await evaluateRemainingCandidates(
+                reachableList,
+                alreadyCompleted: 0,
+                totalReachable: reachableList.count,
+                appleContext: appleContext,
+                initialBlob: sharedV3Blob,
+                anyConfirmedHealthy: &anyConfirmedHealthy,
+                tentativeRelogins: &tentativeRelogins
+            )
+
+            guard !Task.isCancelled else { return }
+            reconcileTentativeRelogins(anyConfirmedHealthy: anyConfirmedHealthy, tentativeRelogins: tentativeRelogins)
+        }
+
+        isCheckingServers = false
+        hasCompletedCheck = true
+        checkProgressText = ""
+    }
+
+    private func evaluateRemainingCandidates(
+        _ candidates: [(item: AnisetteServerItem, key: String, url: URL, pingMs: Int, kind: SettingsAnisetteBatchChecker.ProbeSuccessKind)],
+        alreadyCompleted: Int,
+        totalReachable: Int,
+        appleContext: SettingsAnisetteBatchChecker.AppleSessionContext,
+        initialBlob: SettingsAnisetteBatchChecker.V3ProvisionedBlob?,
+        anyConfirmedHealthy: inout Bool,
+        tentativeRelogins: inout [(key: String, pingMs: Int, detail: String)]
+    ) async {
+        guard !candidates.isEmpty else { return }
+        var currentBlob = initialBlob
+        var completed = alreadyCompleted
+        let maxConcurrency = 3
+
+        await withTaskGroup(of: (String, String, SettingsAnisetteBatchChecker.SingleEvalOutcome, SettingsAnisetteBatchChecker.V3ProvisionedBlob?).self) { group in
+            var nextIdx = 0
+            var inFlight = 0
+
+            while true {
+                while nextIdx < candidates.count && inFlight < maxConcurrency {
+                    let cand = candidates[nextIdx]
+                    let blobSnapshot = currentBlob
+                    nextIdx += 1
+                    inFlight += 1
+
+                    group.addTask {
+                        let (outcome, newBlob) = await SettingsAnisetteBatchChecker.evaluateServerWithApple(
+                            baseURL: cand.url,
+                            pingMs: cand.pingMs,
+                            probeKind: cand.kind,
+                            appleContext: appleContext,
+                            cachedBlob: blobSnapshot
+                        )
+                        return (cand.key, cand.item.name, outcome, newBlob)
+                    }
+                }
+
+                guard let (key, serverName, outcome, mintedBlob) = await group.next() else {
+                    break
+                }
+                inFlight = max(0, inFlight - 1)
+
+                if Task.isCancelled {
+                    group.cancelAll()
+                    return
+                }
+
+                if let mintedBlob, currentBlob == nil {
+                    currentBlob = mintedBlob
+                    SettingsAnisetteBatchChecker.saveCachedV3Blob(mintedBlob)
+                }
+
+                completed += 1
+                checkProgressText = "Đang xin thử ID (\(completed)/\(totalReachable)): \(serverName)..."
+
+                switch outcome {
+                case .healthy(let pMs, let tMs, let appName):
+                    anyConfirmedHealthy = true
+                    serverCheckStates[key] = .healthy(pingMs: pMs, totalMs: tMs, appName: appName)
+                case .tentativeAppleRelogin(let pMs, let detail):
+                    tentativeRelogins.append((key, pMs, detail))
+                    serverCheckStates[key] = .aliveNeedsRelogin(pingMs: pMs, detail: detail)
+                case .dead(let reason):
+                    serverCheckStates[key] = .dead(reason: reason)
+                }
+            }
+        }
+    }
+
+    private func reconcileTentativeRelogins(
+        anyConfirmedHealthy: Bool,
+        tentativeRelogins: [(key: String, pingMs: Int, detail: String)]
+    ) {
+        // Nếu có ít nhất 1 máy chủ xin được ID thành công với cùng phiên Apple ID,
+        // thì những máy chủ bị Apple báo lỗi xác thực thực chất là trả về Anisette giả/lỗi.
+        guard anyConfirmedHealthy else { return }
+        for item in tentativeRelogins {
+            serverCheckStates[item.key] = .dead(reason: "Apple từ chối mã Anisette của máy chủ này")
+        }
+    }
+
     private func mergeWithCurrent(_ items: [AnisetteServerItem], customPrefix: String) -> [AnisetteServerItem] {
         var result = items
         if result.isEmpty {
@@ -762,30 +1928,120 @@ private struct SettingsAnisetteSheetView: SwiftUI.View {
 
     private let customServerPrefix = "Máy chủ tùy chỉnh"
 
-    private func isRecommendedSideStoreNew(_ server: AnisetteServerItem) -> Bool {
-        let lowerName = server.name.lowercased()
-        return lowerName.contains("sidestore (new)")
-            || (lowerName.contains("sidestore") && lowerName.contains("new"))
+    private var topBannerInfo: (icon: String, color: SwiftUI.Color, title: String, subtitle: String) {
+        switch vm.selectedServerCheckState {
+        case .healthy(let pingMs, _, let appName):
+            return (
+                "checkmark.shield.fill",
+                CSSTheme.suiGreen,
+                "Máy Chủ Đang Chọn Sống Khỏe",
+                "⚡ \(pingMs)ms • Đã xin thử ID '\(appName)' thành công"
+            )
+        case .aliveNeedsRelogin(let pingMs, let detail):
+            return (
+                "person.crop.circle.badge.exclamationmark",
+                CSSTheme.suiOrange,
+                "Máy Chủ Sống • Cần Đăng Nhập Lại",
+                "⚡ \(pingMs)ms • \(detail)"
+            )
+        case .dead(let reason):
+            return (
+                "xmark.octagon.fill",
+                CSSTheme.suiRed,
+                "Máy Chủ Đang Chọn Bị Lỗi!",
+                "✕ \(reason) • Hãy chọn máy chủ sống bên dưới"
+            )
+        case .checking(let step):
+            return (
+                "bolt.horizontal.circle.fill",
+                CSSTheme.suiPrimary,
+                "Đang Kiểm Tra Máy Chủ...",
+                step
+            )
+        case .idle:
+            return (
+                "checkmark.shield.fill",
+                CSSTheme.suiGreen,
+                "Máy Chủ Anisette Ổn Định",
+                vm.anisetteDetail
+            )
+        }
+    }
+
+    private var headerCheckButton: some SwiftUI.View {
+        HStack(spacing: 8) {
+            if vm.isLoading {
+                ProgressView()
+                    .tint(CSSTheme.suiPrimary)
+                    .scaleEffect(0.85)
+            }
+
+            SwiftUI.Button {
+                #if !os(tvOS)
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                #endif
+                vm.startCheckAllServers(customPrefix: customServerPrefix)
+            } label: {
+                HStack(spacing: 5) {
+                    if vm.isCheckingServers {
+                        SwiftUI.Image(systemName: "stop.fill")
+                            .font(.system(size: 10.5, weight: .heavy))
+                        SwiftUI.Text("Dừng")
+                            .font(.system(size: 12.5, weight: .bold))
+                    } else {
+                        SwiftUI.Image(systemName: "bolt.shield.fill")
+                            .font(.system(size: 12, weight: .bold))
+                        SwiftUI.Text("Kiểm tra")
+                            .font(.system(size: 12.5, weight: .bold))
+                    }
+                }
+                .foregroundColor(.white)
+                .padding(.horizontal, 11)
+                .padding(.vertical, 5.5)
+                .background(
+                    Group {
+                        if vm.isCheckingServers {
+                            CSSTheme.suiRed
+                        } else {
+                            LinearGradient(
+                                colors: [CSSTheme.suiPrimary, CSSTheme.suiSecondary],
+                                startPoint: .leading,
+                                endPoint: .trailing
+                            )
+                        }
+                    }
+                )
+                .clipShape(Capsule())
+                .shadow(
+                    color: (vm.isCheckingServers ? CSSTheme.suiRed : CSSTheme.suiPrimary).opacity(0.32),
+                    radius: 4,
+                    x: 0,
+                    y: 2
+                )
+            }
+            .buttonStyle(SettingsBounceButtonStyle())
+        }
     }
 
     var body: some SwiftUI.View {
         NavigationView {
             ScrollView(showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 18) {
+                    let banner = topBannerInfo
                     HStack(spacing: 12) {
                         ZStack {
                             Circle()
-                                .fill(CSSTheme.suiGreen.opacity(0.16))
+                                .fill(banner.color.opacity(0.16))
                                 .frame(width: 48, height: 48)
-                            SwiftUI.Image(systemName: "checkmark.shield.fill")
-                                .font(.system(size: 23, weight: .bold))
-                                .foregroundColor(CSSTheme.suiGreen)
+                            SwiftUI.Image(systemName: banner.icon)
+                                .font(.system(size: 22, weight: .bold))
+                                .foregroundColor(banner.color)
                         }
                         VStack(alignment: .leading, spacing: 4) {
-                            SwiftUI.Text("Máy Chủ Anisette Ổn Định")
+                            SwiftUI.Text(banner.title)
                                 .font(.system(size: 16.5, weight: .bold))
                                 .foregroundColor(CSSTheme.suiPureBlack)
-                            SwiftUI.Text(vm.anisetteDetail)
+                            SwiftUI.Text(banner.subtitle)
                                 .font(.system(size: 13.5, weight: .medium))
                                 .foregroundColor(CSSTheme.suiMutedText)
                         }
@@ -835,52 +2091,128 @@ private struct SettingsAnisetteSheetView: SwiftUI.View {
                         title: "CHỌN MÁY CHỦ ANISETTE",
                         icon: "server.rack",
                         color: CSSTheme.suiSecondary,
-                        trailingView: vm.isLoading ? AnyView(ProgressView().tint(CSSTheme.suiPrimary)) : nil
+                        trailingView: AnyView(headerCheckButton)
                     ) {
+                        if vm.isCheckingServers {
+                            HStack(spacing: 9) {
+                                ProgressView()
+                                    .tint(CSSTheme.suiPrimary)
+                                    .scaleEffect(0.85)
+                                SwiftUI.Text(vm.checkProgressText)
+                                    .font(.system(size: 12.5, weight: .semibold))
+                                    .foregroundColor(CSSTheme.suiPrimary)
+                                    .lineLimit(2)
+                                Spacer(minLength: 0)
+                            }
+                            .padding(.horizontal, 11)
+                            .padding(.vertical, 9)
+                            .background(CSSTheme.suiPrimary.opacity(0.10))
+                            .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 11, style: .continuous)
+                                    .stroke(CSSTheme.suiPrimary.opacity(0.28), lineWidth: 1)
+                            )
+                        } else if vm.hasCompletedCheck {
+                            let counts = vm.summaryCounts
+                            VStack(alignment: .leading, spacing: 6) {
+                                HStack(spacing: 6) {
+                                    HStack(spacing: 4) {
+                                        SwiftUI.Image(systemName: "checkmark.seal.fill")
+                                            .font(.system(size: 11, weight: .bold))
+                                        SwiftUI.Text("Sống: \(counts.healthy)")
+                                            .font(.system(size: 11.5, weight: .bold))
+                                    }
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 4)
+                                    .background(CSSTheme.suiGreen.opacity(0.16))
+                                    .foregroundColor(CSSTheme.suiGreen)
+                                    .clipShape(Capsule())
+
+                                    if counts.relogin > 0 {
+                                        HStack(spacing: 4) {
+                                            SwiftUI.Image(systemName: "person.crop.circle.badge.exclamationmark")
+                                                .font(.system(size: 11, weight: .bold))
+                                            SwiftUI.Text("Cần login lại: \(counts.relogin)")
+                                                .font(.system(size: 11.5, weight: .bold))
+                                        }
+                                        .padding(.horizontal, 8)
+                                        .padding(.vertical, 4)
+                                        .background(CSSTheme.suiOrange.opacity(0.16))
+                                        .foregroundColor(CSSTheme.suiOrange)
+                                        .clipShape(Capsule())
+                                    }
+
+                                    HStack(spacing: 4) {
+                                        SwiftUI.Image(systemName: "xmark.octagon.fill")
+                                            .font(.system(size: 11, weight: .bold))
+                                        SwiftUI.Text("Chết: \(counts.dead)")
+                                            .font(.system(size: 11.5, weight: .bold))
+                                    }
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 4)
+                                    .background(CSSTheme.suiRed.opacity(0.16))
+                                    .foregroundColor(CSSTheme.suiRed)
+                                    .clipShape(Capsule())
+
+                                    Spacer(minLength: 0)
+                                }
+
+                                if counts.relogin > 0 {
+                                    SwiftUI.Text("⚠ Máy chủ vẫn sống nhưng phiên Apple ID cần xác thực lại. Hãy ra mục Tài khoản trong Cài đặt để đăng nhập lại Apple ID.")
+                                        .font(.system(size: 12, weight: .medium))
+                                        .foregroundColor(CSSTheme.suiOrange)
+                                }
+                            }
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 8)
+                            .background(CSSTheme.suiInnerRowBackground)
+                            .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 11, style: .continuous)
+                                    .stroke(CSSTheme.suiInnerBorder, lineWidth: 1)
+                            )
+                        }
+
                         VStack(spacing: 8) {
                             ForEach(vm.servers) { server in
                                 let isSelected = (vm.selectedAnisetteServerURL.caseInsensitiveCompare(server.address) == .orderedSame)
-                                let isRecommended = isRecommendedSideStoreNew(server)
+                                let checkState = vm.status(for: server)
 
                                 SwiftUI.Button {
                                     vm.selectAnisetteServerURL(server.address, isCustom: false)
                                     Task { await vm.reloadCurrentSelection(customPrefix: customServerPrefix) }
                                 } label: {
                                     HStack(spacing: 12) {
-                                        SwiftUI.Image(systemName: isSelected ? "checkmark.circle.fill" : "globe")
-                                            .font(.system(size: 20, weight: .semibold))
-                                            .foregroundColor(isSelected ? CSSTheme.suiPrimary : CSSTheme.suiSecondary.opacity(0.8))
+                                        serverLeadingIcon(isSelected: isSelected, state: checkState)
+                                            .frame(width: 24, height: 24)
 
                                         VStack(alignment: .leading, spacing: 3) {
-                                            HStack(spacing: 6) {
-                                                SwiftUI.Text(server.name)
-                                                    .font(.system(size: 15, weight: .bold))
-                                                    .foregroundColor(CSSTheme.suiPureBlack)
+                                            SwiftUI.Text(server.name)
+                                                .font(.system(size: 15, weight: .bold))
+                                                .foregroundColor(CSSTheme.suiPureBlack)
 
-                                                if isRecommended {
-                                                    SwiftUI.Text("Khuyên dùng")
-                                                        .font(.system(size: 10.5, weight: .heavy))
-                                                        .padding(.horizontal, 7)
-                                                        .padding(.vertical, 2.5)
-                                                        .background(CSSTheme.suiGreen.opacity(0.18))
-                                                        .foregroundColor(CSSTheme.suiGreen)
-                                                        .clipShape(Capsule())
-                                                }
-                                            }
                                             SwiftUI.Text(server.address)
                                                 .font(.system(size: 12.5, weight: .medium))
                                                 .foregroundColor(CSSTheme.suiMutedText)
                                                 .lineLimit(1)
+
+                                            serverStatusSubtitle(for: checkState)
                                         }
-                                        Spacer()
-                                        if isSelected {
-                                            SwiftUI.Text("Đang dùng")
-                                                .font(.system(size: 11.5, weight: .bold))
-                                                .padding(.horizontal, 8)
-                                                .padding(.vertical, 4)
-                                                .background(CSSTheme.suiPrimary.opacity(0.18))
-                                                .foregroundColor(CSSTheme.suiPrimary)
-                                                .clipShape(Capsule())
+
+                                        Spacer(minLength: 4)
+
+                                        VStack(alignment: .trailing, spacing: 5) {
+                                            if isSelected {
+                                                SwiftUI.Text("Đang dùng")
+                                                    .font(.system(size: 11, weight: .bold))
+                                                    .padding(.horizontal, 8)
+                                                    .padding(.vertical, 3.5)
+                                                    .background(CSSTheme.suiPrimary.opacity(0.18))
+                                                    .foregroundColor(CSSTheme.suiPrimary)
+                                                    .clipShape(Capsule())
+                                            }
+
+                                            serverTrailingBadge(for: checkState)
                                         }
                                     }
                                     .padding(12)
@@ -889,9 +2221,7 @@ private struct SettingsAnisetteSheetView: SwiftUI.View {
                                     .overlay(
                                         RoundedRectangle(cornerRadius: 14, style: .continuous)
                                             .stroke(
-                                                isSelected
-                                                ? CSSTheme.suiPrimary.opacity(0.75)
-                                                : (isRecommended ? CSSTheme.suiGreen.opacity(0.45) : CSSTheme.suiInnerBorder),
+                                                serverBorderColor(isSelected: isSelected, state: checkState),
                                                 lineWidth: isSelected ? 1.5 : 1.1
                                             )
                                     )
@@ -970,6 +2300,7 @@ private struct SettingsAnisetteSheetView: SwiftUI.View {
                 }
                 ToolbarItem(placement: .navigationBarTrailing) {
                     SwiftUI.Button("Xong") {
+                        vm.cancelCheck()
                         onDismiss?()
                         dismiss()
                     }
@@ -984,7 +2315,122 @@ private struct SettingsAnisetteSheetView: SwiftUI.View {
         }
         .preferredColorScheme(SettingsAppearanceMode.current.swiftUIColorScheme)
         .onDisappear {
+            vm.cancelCheck()
             onDismiss?()
+        }
+    }
+
+    @ViewBuilder
+    private func serverLeadingIcon(isSelected: Bool, state: SettingsAnisetteServerCheckState) -> some SwiftUI.View {
+        switch state {
+        case .idle:
+            SwiftUI.Image(systemName: isSelected ? "checkmark.circle.fill" : "globe")
+                .font(.system(size: 20, weight: .semibold))
+                .foregroundColor(isSelected ? CSSTheme.suiPrimary : CSSTheme.suiSecondary.opacity(0.8))
+        case .checking:
+            ProgressView()
+                .tint(CSSTheme.suiPrimary)
+                .scaleEffect(0.85)
+        case .healthy:
+            SwiftUI.Image(systemName: "checkmark.seal.fill")
+                .font(.system(size: 20, weight: .bold))
+                .foregroundColor(CSSTheme.suiGreen)
+        case .aliveNeedsRelogin:
+            SwiftUI.Image(systemName: "person.crop.circle.badge.exclamationmark")
+                .font(.system(size: 19, weight: .bold))
+                .foregroundColor(CSSTheme.suiOrange)
+        case .dead:
+            SwiftUI.Image(systemName: "xmark.octagon.fill")
+                .font(.system(size: 20, weight: .bold))
+                .foregroundColor(CSSTheme.suiRed)
+        }
+    }
+
+    @ViewBuilder
+    private func serverStatusSubtitle(for state: SettingsAnisetteServerCheckState) -> some SwiftUI.View {
+        switch state {
+        case .idle:
+            EmptyView()
+        case .checking(let step):
+            SwiftUI.Text(step)
+                .font(.system(size: 11.5, weight: .semibold))
+                .foregroundColor(CSSTheme.suiPrimary)
+                .lineLimit(1)
+        case .healthy(_, let totalMs, let appName):
+            SwiftUI.Text("✓ Sống • Xin ID '\(appName)' OK (Tổng \(totalMs)ms)")
+                .font(.system(size: 11.5, weight: .semibold))
+                .foregroundColor(CSSTheme.suiGreen)
+                .lineLimit(1)
+        case .aliveNeedsRelogin(_, let detail):
+            SwiftUI.Text("⚠ Sống • \(detail)")
+                .font(.system(size: 11.5, weight: .semibold))
+                .foregroundColor(CSSTheme.suiOrange)
+                .lineLimit(2)
+        case .dead(let reason):
+            SwiftUI.Text("✕ Chết • \(reason)")
+                .font(.system(size: 11.5, weight: .semibold))
+                .foregroundColor(CSSTheme.suiRed)
+                .lineLimit(2)
+        }
+    }
+
+    @ViewBuilder
+    private func serverTrailingBadge(for state: SettingsAnisetteServerCheckState) -> some SwiftUI.View {
+        switch state {
+        case .idle, .checking:
+            EmptyView()
+        case .healthy(let pingMs, _, _):
+            HStack(spacing: 3) {
+                SwiftUI.Image(systemName: "bolt.fill")
+                    .font(.system(size: 9.5, weight: .heavy))
+                SwiftUI.Text("\(pingMs)ms")
+                    .font(.system(size: 11, weight: .heavy, design: .rounded))
+            }
+            .padding(.horizontal, 7.5)
+            .padding(.vertical, 3.5)
+            .background(CSSTheme.suiGreen.opacity(0.18))
+            .foregroundColor(CSSTheme.suiGreen)
+            .clipShape(Capsule())
+        case .aliveNeedsRelogin(let pingMs, _):
+            HStack(spacing: 3) {
+                SwiftUI.Image(systemName: "exclamationmark.triangle.fill")
+                    .font(.system(size: 9.5, weight: .heavy))
+                SwiftUI.Text("\(pingMs)ms")
+                    .font(.system(size: 11, weight: .heavy, design: .rounded))
+            }
+            .padding(.horizontal, 7.5)
+            .padding(.vertical, 3.5)
+            .background(CSSTheme.suiOrange.opacity(0.18))
+            .foregroundColor(CSSTheme.suiOrange)
+            .clipShape(Capsule())
+        case .dead:
+            HStack(spacing: 3) {
+                SwiftUI.Image(systemName: "xmark")
+                    .font(.system(size: 9, weight: .heavy))
+                SwiftUI.Text("Chết")
+                    .font(.system(size: 11, weight: .heavy))
+            }
+            .padding(.horizontal, 7.5)
+            .padding(.vertical, 3.5)
+            .background(CSSTheme.suiRed.opacity(0.16))
+            .foregroundColor(CSSTheme.suiRed)
+            .clipShape(Capsule())
+        }
+    }
+
+    private func serverBorderColor(isSelected: Bool, state: SettingsAnisetteServerCheckState) -> SwiftUI.Color {
+        if isSelected {
+            return CSSTheme.suiPrimary.opacity(0.78)
+        }
+        switch state {
+        case .healthy:
+            return CSSTheme.suiGreen.opacity(0.45)
+        case .aliveNeedsRelogin:
+            return CSSTheme.suiOrange.opacity(0.45)
+        case .dead:
+            return CSSTheme.suiRed.opacity(0.38)
+        case .idle, .checking:
+            return CSSTheme.suiInnerBorder
         }
     }
 }

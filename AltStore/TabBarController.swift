@@ -1750,9 +1750,11 @@ final class SystemDiagnosticEngine
             request.timeoutInterval = timeout
             request.cachePolicy = .reloadIgnoringLocalAndRemoteCacheData
             request.setValue("application/json", forHTTPHeaderField: "Accept")
-            if !headers.userAgent.isEmpty {
-                request.setValue(headers.userAgent, forHTTPHeaderField: "User-Agent")
-            }
+
+            if let userAgent = headers.userAgent, !userAgent.isEmpty {
+    request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
+}
+
             let start = Date()
             do {
                 let (data, response) = try await DiagnosticNetworkProbe.session.data(for: request)

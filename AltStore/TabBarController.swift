@@ -874,6 +874,33 @@ final class SystemDiagnosticEngine
         let routingInfo: String
         let deviceDescription: String
         let date: Date
+        let clientTimeString: String?
+    }
+
+    private nonisolated static func extractAnisetteTimestamp(from anisetteData: ALTAnisetteData) -> (date: Date, clientTimeString: String?)
+    {
+        let validLabels: Set<String> = ["date", "clienttime", "client_time", "xappleiclienttime"]
+        let isoWithFrac = ISO8601DateFormatter()
+        isoWithFrac.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        let isoBasic = ISO8601DateFormatter()
+        isoBasic.formatOptions = [.withInternetDateTime]
+
+        for child in Mirror(reflecting: anisetteData).children {
+            guard let rawLabel = child.label?.lowercased(), validLabels.contains(rawLabel) else {
+                continue
+            }
+            if let dateVal = child.value as? Date {
+                return (dateVal, nil)
+            }
+            if let strVal = child.value as? String {
+                let trimmed = strVal.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !trimmed.isEmpty,
+                   let parsedDate = isoWithFrac.date(from: trimmed) ?? isoBasic.date(from: trimmed) {
+                    return (parsedDate, trimmed)
+                }
+            }
+        }
+        return (Date(), nil)
     }
 
     private struct AnisetteProbeInfo: Sendable {
@@ -1809,6 +1836,8 @@ final class SystemDiagnosticEngine
         isoFormatter.formatOptions = [.withInternetDateTime]
         isoFormatter.timeZone = TimeZone(secondsFromGMT: 0)
 
+        let clientTimeHeader = snapshot.clientTimeString ?? isoFormatter.string(from: snapshot.date)
+
         var request = URLRequest(url: lookupURL)
         request.httpMethod = "GET"
         request.timeoutInterval = max(2.5, min(timeout, 6.0))
@@ -1819,7 +1848,8 @@ final class SystemDiagnosticEngine
         if !snapshot.routingInfo.isEmpty {
             request.setValue(snapshot.routingInfo, forHTTPHeaderField: "X-Apple-I-MD-RINFO")
         }
-        request.setValue(isoFormatter.string(from: snapshot.date), forHTTPHeaderField: "X-Apple-I-Client-Time")
+        request.setValue(clientTimeHeader, forHTTPHeaderField: "X-Apple-I-Client-Time")
+        request.setValue("UTC", forHTTPHeaderField: "X-Apple-I-TimeZone")
         request.setValue("en_US", forHTTPHeaderField: "X-Apple-Locale")
         if !snapshot.deviceDescription.isEmpty {
             request.setValue(snapshot.deviceDescription, forHTTPHeaderField: "X-MMe-Client-Info")
@@ -1948,13 +1978,15 @@ final class SystemDiagnosticEngine
         }
 
         let anisetteData = fetchedBundle.data
+        let resolvedTimestamp = Self.extractAnisetteTimestamp(from: anisetteData)
         let headerSnapshot = AnisetteHeaderSnapshot(
             oneTimePassword: anisetteData.oneTimePassword,
             machineID: anisetteData.machineID,
             localUserID: anisetteData.localUserID,
             routingInfo: "\(anisetteData.routingInfo)",
             deviceDescription: anisetteData.deviceDescription,
-            date: anisetteData.date
+            date: resolvedTimestamp.date,
+            clientTimeString: resolvedTimestamp.clientTimeString
         )
 
         let anisetteFetchMs = max(1, Int(Date().timeIntervalSince(fetchStart) * 1000))
@@ -4098,14 +4130,14 @@ final class SystemDiagnosticViewController: UIViewController
             return
         }
 
-        let sortedServers = data.healthyServers.sorted { $0.pingMs < $1.pingMs }
+        let sortedServers = data.healthyServers.sorted { $0.isPreferredBefore($1) }
         displayedHealthyServers = sortedServers
 
         let shortFailed = DiagnosticSerialHelper.conciseServerName(data.failedLabel)
-        quickServersSummaryLabel.text = "Máy chủ hiện tại [\(shortFailed)] bị lỗi. Đã ping \(data.scannedCount) máy chủ — Top \(sortedServers.count) máy chủ sống tốt ping thấp nhất:"
+        quickServersSummaryLabel.text = "Máy chủ hiện tại [\(shortFailed)] bị lỗi. Đã ping \(data.scannedCount) máy chủ — Top \(sortedServers.count) máy chủ chuẩn V3 sống tốt nhất:"
 
         for (idx, srv) in sortedServers.enumerated() {
-            let bestBadge = (idx == 0) ? " • Ping thấp nhất" : ""
+            let bestBadge = (idx == 0) ? "\(srv.protocolBadgeText) • Tốt nhất" : srv.protocolBadgeText
             let btn = makeHealthyServerActionButton(
                 index: idx,
                 server: srv,
@@ -4136,7 +4168,10 @@ final class SystemDiagnosticViewController: UIViewController
             pingMs: chosen.pingMs,
             totalMs: chosen.totalMs
         )
-        updateStep(2, state: .success("Đã đổi sang máy chủ TỐT [\(chosen.name)] (\(chosen.pingMs)ms • Đã xin thử thành công ID '\(chosen.testedAppName)')."))
+        let verifyNote = chosen.verifiedViaPortalAppID
+            ? "Đã xin thử thành công ID '\(chosen.testedAppName)'"
+            : "Đã xác thực trực tiếp với \(chosen.testedAppName)"
+        updateStep(2, state: .success("Đã đổi sang máy chủ TỐT [\(chosen.name)\(chosen.protocolBadgeText)] (\(chosen.pingMs)ms • \(verifyNote))."))
         quickServersWrapper.isHidden = true
     }
 

@@ -673,19 +673,36 @@ private final class SettingsAnisetteViewModel: ObservableObject {
     @Published var servers: [AnisetteServerItem] = []
     @Published var isLoading: Bool = false
     @Published var isProbingHealth: Bool = false
-    @Published var healthSnapshots: [String: AnisetteConfigManager.ServerHealthSnapshot] = [:]
+    @Published var healthSnapshots: [String: AnisetteServerHealthReport] = [:]
 
     init() {
         UserDefaults.standard.useOnDeviceAnisette = false
         updateInstantStatus()
     }
 
-    func healthSnapshot(for address: String) -> AnisetteConfigManager.ServerHealthSnapshot? {
-        let norm = AnisetteConfigManager.normalizeServerURL(address)
-        if let live = healthSnapshots[norm] {
+    static func cleanServerURL(_ rawURL: String) -> String {
+        var trimmed = rawURL.trimmingCharacters(in: CharacterSet.whitespacesAndNewlines)
+        while trimmed.hasSuffix("/") && trimmed.count > "https://a".count {
+            trimmed.removeLast()
+        }
+        return trimmed
+    }
+
+    static func normalizedKey(for rawURL: String) -> String {
+        let cleaned = cleanServerURL(rawURL)
+        return AnisetteConfigManager.normalizeServerKey(cleaned) ?? cleaned.lowercased()
+    }
+
+    func healthSnapshot(for address: String) -> AnisetteServerHealthReport? {
+        let key = Self.normalizedKey(for: address)
+        if !key.isEmpty, let live = healthSnapshots[key] {
             return live
         }
-        return AnisetteConfigManager.shared.getHealthSnapshot(for: norm)
+        let report = AnisetteConfigManager.shared.serverHealthReport(for: address)
+        if report.tier == .unknown && (isProbingHealth || isLoading) {
+            return nil
+        }
+        return report
     }
 
     func updateInstantStatus() {
@@ -698,17 +715,18 @@ private final class SettingsAnisetteViewModel: ObservableObject {
         selectedAnisetteServerURL = selectedURL
         let serverHost = URL(string: selectedURL)?.host ?? selectedURL
 
-        let selectedHealth = healthSnapshot(for: selectedURL)
-        if let selectedHealth, selectedHealth.grade == .bad && !isAnisetteAutoRotationEnabled {
+        let selectedHealth = AnisetteConfigManager.shared.serverHealthReport(for: selectedURL)
+        if selectedHealth.tier == .bad && !isAnisetteAutoRotationEnabled {
             isAnisetteOK = false
         } else {
             isAnisetteOK = true
         }
 
         if !servers.isEmpty {
-            let aliveCount = servers.filter {
-                let g = healthSnapshot(for: $0.address)?.grade
-                return g == .good || g == .slow
+            let aliveCount = servers.filter { item in
+                let tier = (healthSnapshots[Self.normalizedKey(for: item.address)]
+                    ?? AnisetteConfigManager.shared.serverHealthReport(for: item.address)).tier
+                return tier == .good || tier == .degraded
             }.count
             if aliveCount > 0 {
                 anisetteDetail = "Đang chọn: \(serverHost) • \(aliveCount)/\(servers.count) máy chủ sẵn sàng"
@@ -724,8 +742,8 @@ private final class SettingsAnisetteViewModel: ObservableObject {
     }
 
     func selectAnisetteServerURL(_ urlString: String, isCustom: Bool = false) {
-        let normalized = AnisetteConfigManager.normalizeServerURL(urlString)
-        let target = normalized.isEmpty ? urlString : normalized
+        let cleaned = Self.cleanServerURL(urlString)
+        let target = cleaned.isEmpty ? urlString : cleaned
         if isCustom {
             SettingsAnisetteDefaultsHelper.setCustomServerURL(target)
         } else {
@@ -776,12 +794,11 @@ private final class SettingsAnisetteViewModel: ObservableObject {
         updateInstantStatus()
 
         if let probeURL, !probeURL.isEmpty {
-            let norm = AnisetteConfigManager.normalizeServerURL(probeURL)
-            if !norm.isEmpty {
-                let result = await AnisetteConfigManager.shared.probeServersConcurrently([norm])
-                for (k, v) in result {
-                    healthSnapshots[k] = v
-                }
+            let cleaned = Self.cleanServerURL(probeURL)
+            if !cleaned.isEmpty {
+                let report = await AnisetteConfigManager.shared.probeSingleServerHealth(cleaned)
+                healthSnapshots[report.normalizedKey] = report
+                healthSnapshots[Self.normalizedKey(for: cleaned)] = report
                 updateInstantStatus()
             }
         }
@@ -795,9 +812,10 @@ private final class SettingsAnisetteViewModel: ObservableObject {
         isProbingHealth = true
         defer { isProbingHealth = false }
 
-        let fresh = await AnisetteConfigManager.shared.probeServersConcurrently(urls)
+        let fresh = await AnisetteConfigManager.shared.probeAllServersHealth(urls)
         for (k, v) in fresh {
             healthSnapshots[k] = v
+            healthSnapshots[v.normalizedKey] = v
         }
         updateInstantStatus()
 
@@ -808,15 +826,11 @@ private final class SettingsAnisetteViewModel: ObservableObject {
     }
 
     private func hydrateCachedHealthSnapshots() {
-        var cached: [String: AnisetteConfigManager.ServerHealthSnapshot] = [:]
-        for item in servers {
-            let norm = AnisetteConfigManager.normalizeServerURL(item.address)
-            if let snap = AnisetteConfigManager.shared.getHealthSnapshot(for: norm) {
-                cached[norm] = snap
-            }
-        }
+        let urls = servers.map { $0.address }
+        let cached = AnisetteConfigManager.shared.allServerHealthReports(for: urls)
         for (k, v) in cached {
             healthSnapshots[k] = v
+            healthSnapshots[v.normalizedKey] = v
         }
     }
 
@@ -828,17 +842,36 @@ private final class SettingsAnisetteViewModel: ObservableObject {
             ]
         }
 
-        let mergedPairs = AnisetteConfigManager.shared.mergedServerEntries(baseEntries: baseEntries)
-        var result: [AnisetteServerItem] = mergedPairs.map {
-            AnisetteServerItem(name: $0.name, address: $0.url, isHidden: false)
+        let remoteEntries = AnisetteConfigManager.shared.cachedRemoteServerEntries()
+        var seenKeys = Set<String>()
+        var result: [AnisetteServerItem] = []
+
+        for entry in baseEntries {
+            let cleaned = Self.cleanServerURL(entry.url)
+            guard !cleaned.isEmpty else { continue }
+            let key = Self.normalizedKey(for: cleaned)
+            guard !key.isEmpty, seenKeys.insert(key).inserted else { continue }
+            result.append(AnisetteServerItem(name: entry.name, address: cleaned, isHidden: false))
         }
 
-        let currentRaw = SettingsAnisetteDefaultsHelper.currentServerURL.trimmingCharacters(in: CharacterSet.whitespacesAndNewlines)
-        let currentNorm = AnisetteConfigManager.normalizeServerURL(currentRaw)
-        if !currentNorm.isEmpty,
-           !result.contains(where: { AnisetteConfigManager.normalizeServerURL($0.address).caseInsensitiveCompare(currentNorm) == .orderedSame }) {
-            let host = URL(string: currentNorm)?.host ?? currentNorm
-            result.insert(AnisetteServerItem(name: "\(customPrefix) (\(host))", address: currentNorm, isHidden: false), at: 0)
+        for remote in remoteEntries {
+            let cleaned = Self.cleanServerURL(remote.url)
+            guard !cleaned.isEmpty else { continue }
+            let key = Self.normalizedKey(for: cleaned)
+            guard !key.isEmpty, seenKeys.insert(key).inserted else { continue }
+            let fallbackHost = URL(string: cleaned)?.host ?? cleaned
+            let trimmedName = remote.name?.trimmingCharacters(in: CharacterSet.whitespacesAndNewlines)
+            let resolvedName = (trimmedName?.isEmpty == false) ? trimmedName! : "Máy chủ dự phòng (\(fallbackHost))"
+            result.append(AnisetteServerItem(name: resolvedName, address: cleaned, isHidden: false))
+        }
+
+        let currentRaw = Self.cleanServerURL(SettingsAnisetteDefaultsHelper.currentServerURL)
+        let currentKey = Self.normalizedKey(for: currentRaw)
+        if !currentRaw.isEmpty,
+           !currentKey.isEmpty,
+           !seenKeys.contains(currentKey) {
+            let host = URL(string: currentRaw)?.host ?? currentRaw
+            result.insert(AnisetteServerItem(name: "\(customPrefix) (\(host))", address: currentRaw, isHidden: false), at: 0)
         }
         return result
     }
@@ -860,8 +893,8 @@ private struct SettingsAnisetteSheetView: SwiftUI.View {
     }
 
     private func isSameServer(_ lhs: String, _ rhs: String) -> Bool {
-        let a = AnisetteConfigManager.normalizeServerURL(lhs)
-        let b = AnisetteConfigManager.normalizeServerURL(rhs)
+        let a = SettingsAnisetteViewModel.normalizedKey(for: lhs)
+        let b = SettingsAnisetteViewModel.normalizedKey(for: rhs)
         if !a.isEmpty && !b.isEmpty {
             return a.caseInsensitiveCompare(b) == .orderedSame
         }
@@ -872,9 +905,9 @@ private struct SettingsAnisetteSheetView: SwiftUI.View {
     private func serverHealthBadgeView(for server: AnisetteServerItem) -> some SwiftUI.View {
         if let snap = vm.healthSnapshot(for: server.address) {
             let badgeColor: SwiftUI.Color = {
-                switch snap.grade {
+                switch snap.tier {
                 case .good: return CSSTheme.suiGreen
-                case .slow: return suiOrange
+                case .degraded: return suiOrange
                 case .bad: return CSSTheme.suiRed
                 case .unknown: return CSSTheme.suiMutedText
                 }
@@ -884,7 +917,7 @@ private struct SettingsAnisetteSheetView: SwiftUI.View {
                 Circle()
                     .fill(badgeColor)
                     .frame(width: 7, height: 7)
-                SwiftUI.Text(snap.statusBadgeText)
+                SwiftUI.Text(snap.statusText)
                     .font(.system(size: 11, weight: .bold))
                     .foregroundColor(badgeColor)
             }

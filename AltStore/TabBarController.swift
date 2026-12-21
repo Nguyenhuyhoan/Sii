@@ -208,14 +208,16 @@ private final class DiagnosticGoldenKeyVault {
 
         if let existingPrimary = primary {
             if existingPrimary.identifier != liveIdentifier || (cleanLiveBlob != nil && existingPrimary.adiBlobBase64 != cleanLiveBlob) {
-                if existingPrimary.adiBlobBase64 != nil && existingPrimary.identifier != liveIdentifier {
+                if existingPrimary.identifier == liveIdentifier,
+                   let oldBlob = existingPrimary.adiBlobBase64, !oldBlob.isEmpty,
+                   oldBlob != cleanLiveBlob {
                     backup = existingPrimary
                     saveSlot(backup, forKey: backupSlotKey)
                 }
                 let merged = DiagnosticGoldenIdentitySlot(
                     identifier: liveIdentifier,
-                    adiBlobBase64: cleanLiveBlob ?? existingPrimary.adiBlobBase64,
-                    lastAppleVerifiedAt: existingPrimary.lastAppleVerifiedAt
+                    adiBlobBase64: cleanLiveBlob ?? (existingPrimary.identifier == liveIdentifier ? existingPrimary.adiBlobBase64 : nil),
+                    lastAppleVerifiedAt: existingPrimary.identifier == liveIdentifier ? existingPrimary.lastAppleVerifiedAt : 0
                 )
                 primary = merged
                 saveSlot(merged, forKey: primarySlotKey)
@@ -230,16 +232,16 @@ private final class DiagnosticGoldenKeyVault {
             saveSlot(initial, forKey: primarySlotKey)
         }
 
-        if let b = backup, b.identifier == primary?.identifier && b.adiBlobBase64 == primary?.adiBlobBase64 {
+        if let b = backup, b.identifier != liveIdentifier || (b.identifier == primary?.identifier && b.adiBlobBase64 == primary?.adiBlobBase64) {
             backup = nil
         }
 
         return (primary!, backup)
     }
 
-    func makeFreshProvisionCandidateSlot() -> DiagnosticGoldenIdentitySlot {
+    func makeFreshProvisionCandidateSlot(identifier: UUID) -> DiagnosticGoldenIdentitySlot {
         DiagnosticGoldenIdentitySlot(
-            identifier: UUID(),
+            identifier: identifier,
             adiBlobBase64: nil,
             lastAppleVerifiedAt: 0
         )
@@ -250,8 +252,9 @@ private final class DiagnosticGoldenKeyVault {
         let now = Date().timeIntervalSince1970
 
         if let oldPrimary = loadSlot(forKey: primarySlotKey),
+           oldPrimary.identifier == identifier,
            oldPrimary.adiBlobBase64 != nil,
-           (oldPrimary.identifier != identifier || oldPrimary.adiBlobBase64 != resolvedBase64) {
+           oldPrimary.adiBlobBase64 != resolvedBase64 {
             saveSlot(oldPrimary, forKey: backupSlotKey)
         }
 
@@ -264,10 +267,10 @@ private final class DiagnosticGoldenKeyVault {
 
         if let resolvedBase64, !resolvedBase64.isEmpty {
             let currentLiveID = await AnisetteConfigManager.shared.resolveDeviceIdentifier()
-            if currentLiveID != identifier {
-                AnisetteConfigManager.shared.anisetteCustomDeviceID = identifier.uuidString.uppercased()
+            if currentLiveID == identifier {
+                AnisetteConfigManager.shared.anisetteAdiBlob = resolvedBase64
             }
-            AnisetteConfigManager.shared.anisetteAdiBlob = resolvedBase64
+            SideSign.AnisetteDataManager.shared.clearCache()
         }
     }
 
@@ -289,6 +292,28 @@ private final class DiagnosticGoldenKeyVault {
             dict[key] = max(0, current - 18)
         }
         UserDefaults.standard.set(dict, forKey: serverScoresKey)
+    }
+}
+
+private struct DiagnosticRawAnisetteFetchResult: @unchecked Sendable {
+    let anisetteData: ALTAnisetteData
+    let fetchedAdiBlob: Data?
+}
+
+private typealias DiagnosticRawAnisetteFetchClosure = @Sendable (URL, UUID, Data?, Bool) async throws -> DiagnosticRawAnisetteFetchResult
+
+private actor DiagnosticAnisetteManagerGate {
+    static let shared = DiagnosticAnisetteManagerGate()
+
+    func fetchIsolated(
+        using rawFetcher: DiagnosticRawAnisetteFetchClosure,
+        url: URL,
+        identifier: UUID,
+        existingBlob: Data?,
+        allowV1Fallback: Bool
+    ) async throws -> DiagnosticRawAnisetteFetchResult {
+        try Task.checkCancellation()
+        return try await rawFetcher(url, identifier, existingBlob, allowV1Fallback)
     }
 }
 
@@ -949,18 +974,15 @@ final class SystemDiagnosticEngine
         var didRefreshTokenInSession: Bool
         var isRefreshingToken: Bool = false
         var tokenRefreshWaiters: [(id: UUID, continuation: CheckedContinuation<Void, Never>)] = []
-        let headers: AnisetteRequestHeaders
 
         init(
             isBackgroundCheck: Bool,
             auth: PreparedAppleAuthContext,
-            didRefreshTokenInSession: Bool,
-            headers: AnisetteRequestHeaders
+            didRefreshTokenInSession: Bool
         ) {
             self.isBackgroundCheck = isBackgroundCheck
             self.auth = auth
             self.didRefreshTokenInSession = didRefreshTokenInSession
-            self.headers = headers
         }
     }
 
@@ -1224,7 +1246,7 @@ final class SystemDiagnosticEngine
                 autoSwitchSilentlyOnFailure: true,
                 onProgress: { _ in },
                 onLiveSummaryUpdate: { [weak self, weak tabBarController] liveSummary in
-                    guard let self, let tabBarController, self.backgroundStartupTaskID == taskID else { return }
+                    guard let self, tabBarController != nil, self.backgroundStartupTaskID == taskID else { return }
                     self.latestStartupAnisetteSummary = liveSummary
                     if let popup = self.activeStartupPopup, !popup.isBeingDismissed {
                         popup.updateSummary(liveSummary)
@@ -1999,13 +2021,58 @@ final class SystemDiagnosticEngine
         debugLog("[AutoDoctor] Renewed Apple ID xcodeToken via sanitized live Anisette server.")
     }
 
+    private nonisolated static func makeRawAnisetteFetcher() async -> DiagnosticRawAnisetteFetchClosure
+    {
+        let requestHeaders = await AnisetteConfigManager.shared.makeRequestHeaders()
+        return { url, identifier, existingBlob, allowV1Fallback in
+            SideSign.AnisetteDataManager.shared.clearCache()
+            let (anisetteData, newAdiBlob) = try await SideSign.AnisetteDataManager.shared.fetchAnisetteDataWithFailover(
+                servers: [url],
+                startIndex: 0,
+                identifier: identifier,
+                existingAdiBlob: existingBlob,
+                headers: requestHeaders,
+                onError: { error in
+                    if !allowV1Fallback,
+                       let anisetteError = error as? SideSign.AnisetteError,
+                       case .outdatedV1Server = anisetteError {
+                        return true
+                    }
+                    return false
+                },
+                onSuccess: { _ in }
+            )
+            return DiagnosticRawAnisetteFetchResult(anisetteData: anisetteData, fetchedAdiBlob: newAdiBlob)
+        }
+    }
+
+    private nonisolated static func preProbeServerHTTP(url: URL, timeout: TimeInterval) async throws -> Int
+    {
+        var probeURL = url
+        if !probeURL.path.lowercased().contains("client_info") {
+            probeURL = probeURL.appendingPathComponent("v3/client_info")
+        }
+        var request = URLRequest(url: probeURL)
+        request.httpMethod = "GET"
+        request.timeoutInterval = min(timeout, 3.8)
+        request.cachePolicy = .reloadIgnoringLocalAndRemoteCacheData
+
+        let probeStart = Date()
+        let (_, response) = try await DiagnosticNetworkProbe.session.data(for: request)
+        if let http = response as? HTTPURLResponse, http.statusCode >= 502 {
+            throw URLError(.badServerResponse)
+        }
+        return max(1, Int(Date().timeIntervalSince(probeStart) * 1000))
+    }
+
     private nonisolated static func fetchSanitizedAnisetteFromSingleServer(
         item: AnisetteServerItem,
         slot: DiagnosticGoldenIdentitySlot,
-        headers: AnisetteRequestHeaders,
+        rawFetcher: @escaping DiagnosticRawAnisetteFetchClosure,
         timeout: TimeInterval,
         allowV1Fallback: Bool,
-        retryFastCellularTransient: Bool
+        retryFastCellularTransient: Bool,
+        preProbeBeforeGate: Bool = false
     ) async -> ServerFetchAttemptResult
     {
         if Task.isCancelled {
@@ -2018,44 +2085,41 @@ final class SystemDiagnosticEngine
         let existingBlob: Data? = slot.adiBlobBase64.flatMap { Data(base64Encoded: $0) }
         let identifier = slot.identifier
 
-        @Sendable func performSingleNetworkAttempt(budget: TimeInterval) async throws -> (ALTAnisetteData, Data?) {
-            try await Self.runAsyncWithTimeout(seconds: budget) {
-                let isolatedManager = SideSign.AnisetteDataManager()
-                return try await isolatedManager.fetchAnisetteDataWithFailover(
-                    servers: [url],
-                    startIndex: 0,
+        @Sendable func performSingleNetworkAttempt(budget: TimeInterval) async throws -> (DiagnosticRawAnisetteFetchResult, Int) {
+            var probeLatencyMs: Int? = nil
+            if preProbeBeforeGate {
+                probeLatencyMs = try await Self.preProbeServerHTTP(url: url, timeout: budget)
+                try Task.checkCancellation()
+            }
+            let activeFetchStart = Date()
+            let fetched = try await Self.runAsyncWithTimeout(seconds: budget) {
+                try await DiagnosticAnisetteManagerGate.shared.fetchIsolated(
+                    using: rawFetcher,
+                    url: url,
                     identifier: identifier,
-                    existingAdiBlob: existingBlob,
-                    headers: headers,
-                    onError: { error in
-                        if !allowV1Fallback,
-                           let anisetteError = error as? SideSign.AnisetteError,
-                           case .outdatedV1Server = anisetteError {
-                            return true
-                        }
-                        return false
-                    },
-                    onSuccess: { _ in }
+                    existingBlob: existingBlob,
+                    allowV1Fallback: allowV1Fallback
                 )
             }
+            let activeFetchMs = max(1, Int(Date().timeIntervalSince(activeFetchStart) * 1000))
+            return (fetched, probeLatencyMs ?? activeFetchMs)
         }
 
         let start = Date()
         do {
-            let (fetchedData, newAdiBlob) = try await performSingleNetworkAttempt(budget: timeout)
-            let elapsedMs = max(1, Int(Date().timeIntervalSince(start) * 1000))
+            let (rawResult, elapsedMs) = try await performSingleNetworkAttempt(budget: timeout)
 
             if Task.isCancelled {
                 return .cancelled(item: item)
             }
-            if let invalidReason = Self.validateAnisettePayloadLocally(fetchedData) {
+            if let invalidReason = Self.validateAnisettePayloadLocally(rawResult.anisetteData) {
                 return .invalidLocalAnisette(item: item, detail: invalidReason)
             }
             let cand = SanitizedAnisetteCandidate(
                 item: item,
                 url: url,
-                anisetteData: fetchedData,
-                fetchedAdiBlob: newAdiBlob,
+                anisetteData: rawResult.anisetteData,
+                fetchedAdiBlob: rawResult.fetchedAdiBlob,
                 usedSlot: slot,
                 fetchMs: elapsedMs
             )
@@ -2067,19 +2131,17 @@ final class SystemDiagnosticEngine
             if retryFastCellularTransient && firstElapsed < 0.42 && !Task.isCancelled {
                 try? await Task.sleep(nanoseconds: 450_000_000)
                 if !Task.isCancelled {
-                    let retryStart = Date()
                     do {
-                        let (retryData, retryBlob) = try await performSingleNetworkAttempt(budget: timeout)
-                        let retryMs = max(1, Int(Date().timeIntervalSince(retryStart) * 1000))
-                        if let invalidReason = Self.validateAnisettePayloadLocally(retryData) {
+                        let (retryResult, retryMs) = try await performSingleNetworkAttempt(budget: timeout)
+                        if let invalidReason = Self.validateAnisettePayloadLocally(retryResult.anisetteData) {
                             return .invalidLocalAnisette(item: item, detail: invalidReason)
                         }
                         return .valid(
                             SanitizedAnisetteCandidate(
                                 item: item,
                                 url: url,
-                                anisetteData: retryData,
-                                fetchedAdiBlob: retryBlob,
+                                anisetteData: retryResult.anisetteData,
+                                fetchedAdiBlob: retryResult.fetchedAdiBlob,
                                 usedSlot: slot,
                                 fetchMs: retryMs
                             )
@@ -2221,7 +2283,7 @@ final class SystemDiagnosticEngine
     private func runStaggeredAnisetteRace(
         orderedServers: [AnisetteServerItem],
         slot: DiagnosticGoldenIdentitySlot,
-        headers: AnisetteRequestHeaders,
+        rawFetcher: @escaping DiagnosticRawAnisetteFetchClosure,
         perServerTimeout: TimeInterval,
         allowV1Fallback: Bool,
         retryFastCellularTransient: Bool,
@@ -2275,10 +2337,11 @@ final class SystemDiagnosticEngine
                     return await Self.fetchSanitizedAnisetteFromSingleServer(
                         item: server,
                         slot: slot,
-                        headers: headers,
+                        rawFetcher: rawFetcher,
                         timeout: perServerTimeout,
                         allowV1Fallback: allowV1Fallback || index >= 8,
-                        retryFastCellularTransient: retryFastCellularTransient && index < 4
+                        retryFastCellularTransient: retryFastCellularTransient && index < 4,
+                        preProbeBeforeGate: true
                     )
                 }
             }
@@ -2373,13 +2436,13 @@ final class SystemDiagnosticEngine
         }
 
         async let xcodeVersionTask = AnisetteConfigManager.shared.resolvedXcodeVersion()
-        async let headersTask = AnisetteConfigManager.shared.makeRequestHeaders()
+        async let rawFetcherTask = Self.makeRawAnisetteFetcher()
         async let localServersTask = AnisetteServersManager.shared.loadLocalServers()
         async let goldenSlotsTask = DiagnosticGoldenKeyVault.shared.prepareActivePrimaryAndBackup()
 
-        let (xcodeVersion, headers, initialServerItems, goldenSlots) = await (
+        let (xcodeVersion, rawFetcher, initialServerItems, goldenSlots) = await (
             xcodeVersionTask,
-            headersTask,
+            rawFetcherTask,
             localServersTask,
             goldenSlotsTask
         )
@@ -2398,8 +2461,7 @@ final class SystemDiagnosticEngine
         let scanContext = ScanSessionContext(
             isBackgroundCheck: isBackgroundCheck,
             auth: preparedAuth.context,
-            didRefreshTokenInSession: preparedAuth.hasUsableCachedSession,
-            headers: headers
+            didRefreshTokenInSession: preparedAuth.hasUsableCachedSession
         )
 
         if Task.isCancelled {
@@ -2419,7 +2481,6 @@ final class SystemDiagnosticEngine
         var currentRespondedWithPoisonSignature = false
         var currentAliveItemForHealing: AnisetteServerItem? = nil
 
-        // BƯỚC 1: KIỂM TRA NHANH MÁY CHỦ ĐANG CHỌN HIỆN TẠI (KỶ LUẬT THỜI GIAN NGẮN + LỌC RÁC TẠI CHỖ)
         if let current = resolveCurrentAnisetteServer(cachedItems: initialServerItems) {
             let currentItem = AnisetteServerItem(name: current.name, address: current.url.absoluteString, isHidden: false)
             let hostLabel = "\(current.name) (\(current.url.host ?? current.url.absoluteString))"
@@ -2430,7 +2491,7 @@ final class SystemDiagnosticEngine
             let currentFetchResult = await Self.fetchSanitizedAnisetteFromSingleServer(
                 item: currentItem,
                 slot: primarySlot,
-                headers: headers,
+                rawFetcher: rawFetcher,
                 timeout: currentFetchBudget,
                 allowV1Fallback: true,
                 retryFastCellularTransient: justRestoredCellular
@@ -2520,12 +2581,11 @@ final class SystemDiagnosticEngine
 
         let shortFailedName = DiagnosticSerialHelper.conciseServerName(currentFailedLabel)
 
-        // Nếu không bật quét máy khác nhưng máy hiện tại thực ra đang sống mà nghi dính khóa adi.pb hỏng -> Tự chữa lành ngay trên máy hiện tại!
         if !scanAlternativesIfCurrentFails, let healItem = currentAliveItemForHealing, currentRespondedWithPoisonSignature {
             let healingSlots: [DiagnosticGoldenIdentitySlot] = {
                 var arr: [DiagnosticGoldenIdentitySlot] = []
                 if let backupSlot { arr.append(backupSlot) }
-                arr.append(DiagnosticGoldenKeyVault.shared.makeFreshProvisionCandidateSlot())
+                arr.append(DiagnosticGoldenKeyVault.shared.makeFreshProvisionCandidateSlot(identifier: primarySlot.identifier))
                 return arr
             }()
             for healSlot in healingSlots {
@@ -2534,7 +2594,7 @@ final class SystemDiagnosticEngine
                 if case .valid(let healedCand) = await Self.fetchSanitizedAnisetteFromSingleServer(
                     item: healItem,
                     slot: healSlot,
-                    headers: headers,
+                    rawFetcher: rawFetcher,
                     timeout: 6.5,
                     allowV1Fallback: false,
                     retryFastCellularTransient: false
@@ -2563,7 +2623,6 @@ final class SystemDiagnosticEngine
             )
         }
 
-        // BƯỚC 2: TẬP HỢP & XẾP HẠNG ĐỘI ĐUA DỰ PHÒNG THEO ĐIỂM UY TÍN LỊCH SỬ
         onProgress("Máy chủ [\(shortFailedName)] lỗi! Đang mở cuộc đua tốc độ dò máy chủ sống...")
 
         var allServerItems = initialServerItems
@@ -2599,14 +2658,13 @@ final class SystemDiagnosticEngine
             candidateItems.append(AnisetteServerItem(name: "SideStore Official", address: fallbackAddr, isHidden: false))
         }
 
-        // Sắp xếp ưu tiên máy có điểm lịch sử cao lên nhóm xuất phát 0ms
         candidateItems.sort { lhs, rhs in
             let s1 = DiagnosticGoldenKeyVault.shared.serverScore(for: lhs.address)
             let s2 = DiagnosticGoldenKeyVault.shared.serverScore(for: rhs.address)
             return s1 > s2
         }
 
-        guard !candidateItems.isEmpty && currentAliveItemForHealing == nil ? false : (!candidateItems.isEmpty || currentAliveItemForHealing != nil) else {
+        guard !candidateItems.isEmpty || currentAliveItemForHealing != nil else {
             let finalFail = AnisetteScanSummary.allServersFailed(
                 failedServerLabel: shortFailedName,
                 totalScannedCount: 1,
@@ -2630,13 +2688,12 @@ final class SystemDiagnosticEngine
             fastestResponsiveServersForHealing.append(currentAliveItemForHealing)
         }
 
-        // PHA A: ĐUA PHÂN TẦNG (0ms -> 350ms -> 900ms) VỚI CHÌA KHÓA VÀNG PRIMARY
         if !candidateItems.isEmpty {
             let raceBudget: TimeInterval = (primarySlot.adiBlobBase64 != nil) ? 4.2 : 6.0
             let raceOutcome = await runStaggeredAnisetteRace(
                 orderedServers: candidateItems,
                 slot: primarySlot,
-                headers: headers,
+                rawFetcher: rawFetcher,
                 perServerTimeout: raceBudget,
                 allowV1Fallback: false,
                 retryFastCellularTransient: justRestoredCellular,
@@ -2726,7 +2783,6 @@ final class SystemDiagnosticEngine
                 if verifiedWinner != nil {
                     break
                 }
-                // Nếu liên tiếp >= 2 máy chủ độc lập trả OTP chuẩn nhưng Apple đều từ chối cùng dấu hiệu -22410/-36607 -> Dừng ngay Pha A, kết luận khóa Primary nhiễm độc!
                 if poisonRejectionCount >= 2 {
                     debugLog("[AutoDoctor] Detected poisoned primary adi.pb across multiple clean servers. Rotating identity immediately (Phase B/C).")
                     break
@@ -2734,14 +2790,12 @@ final class SystemDiagnosticEngine
             }
         }
 
-        // PHA B (KHÓA DỰ PHÒNG BACKUP) & PHA C (ĐÚC ĐỊNH DANH MỚI CỨNG - FRESH PROVISION)
-        // Cứu sống toàn bộ dàn máy chủ khi khóa adi.pb cũ trong máy bị hỏng / bị Apple đánh dấu!
         if verifiedWinner == nil && !fastestResponsiveServersForHealing.isEmpty && poisonRejectionCount >= 1 && !Task.isCancelled {
             var recoveryPhases: [(phaseTitle: String, slot: DiagnosticGoldenIdentitySlot)] = []
             if let backupSlot {
                 recoveryPhases.append(("Khóa Vàng dự phòng", backupSlot))
             }
-            recoveryPhases.append(("Định danh Anisette mới", DiagnosticGoldenKeyVault.shared.makeFreshProvisionCandidateSlot()))
+            recoveryPhases.append(("Định danh Anisette mới", DiagnosticGoldenKeyVault.shared.makeFreshProvisionCandidateSlot(identifier: primarySlot.identifier)))
 
             let topHealingServers = Array(fastestResponsiveServersForHealing.prefix(2))
 
@@ -2754,7 +2808,7 @@ final class SystemDiagnosticEngine
                     let healFetch = await Self.fetchSanitizedAnisetteFromSingleServer(
                         item: healServer,
                         slot: phase.slot,
-                        headers: headers,
+                        rawFetcher: rawFetcher,
                         timeout: 6.5,
                         allowV1Fallback: false,
                         retryFastCellularTransient: false
@@ -2803,12 +2857,11 @@ final class SystemDiagnosticEngine
             }
         }
 
-        // DỰ PHÒNG CUỐI CÙNG: NẾU TẤT CẢ V3 CHẾT SẠCH, THỬ V1 TRÊN DANH SÁCH CÒN LẠI
         if verifiedWinner == nil && fastestResponsiveServersForHealing.isEmpty && !candidateItems.isEmpty && !Task.isCancelled {
             let v1FallbackRace = await runStaggeredAnisetteRace(
                 orderedServers: candidateItems,
                 slot: primarySlot,
-                headers: headers,
+                rawFetcher: rawFetcher,
                 perServerTimeout: 4.5,
                 allowV1Fallback: true,
                 retryFastCellularTransient: false,
@@ -2847,7 +2900,6 @@ final class SystemDiagnosticEngine
             )
         }
 
-        // BƯỚC 3: HOÀN TẤT KẾT QUẢ & TỰ ĐỘNG CHUYỂN SANG MÁY CHỦ TỐT NHẤT
         if let chosenServer = verifiedWinner {
             let isSameAsCurrent = (DiagnosticGoldenKeyVault.normalizeAddress(chosenServer.address) == currentNormalizedAddress)
             if !isSameAsCurrent && autoSwitchSilentlyOnFailure {

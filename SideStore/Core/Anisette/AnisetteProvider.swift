@@ -242,13 +242,16 @@ private actor ActiveHedgedRaceSession {
                 for (index, rawURL) in rankedURLs.enumerated() {
                     group.addTask { [weak self] in
                         guard let self else { return }
-                        // Phân tầng bắn cách nhau đúng 350ms mỗi đợt:
-                        // 0ms (4 máy) -> +350ms (4 máy) -> +350ms (4 máy) -> +350ms (4 máy) -> +350ms (4 máy) -> +350ms (tất cả còn lại)
-                        let waveIndex = min(index / 4, 5)
-                        if waveIndex > 0 {
-                            let delayNanoseconds = UInt64(waveIndex) * 350_000_000
+                        // Phân tầng đúng công thức: 0ms (Top 4) -> 350ms (4 máy kế) -> 900ms (Tất cả còn lại, gồm cả V1 ở đáy)
+                        if index >= 4 && index < 8 {
                             do {
-                                try await Task.sleep(nanoseconds: delayNanoseconds)
+                                try await Task.sleep(nanoseconds: 350_000_000)
+                            } catch {
+                                return
+                            }
+                        } else if index >= 8 {
+                            do {
+                                try await Task.sleep(nanoseconds: 900_000_000)
                             } catch {
                                 return
                             }
@@ -1054,10 +1057,7 @@ enum AnisetteProvider {
         }
 
         AnisetteBackgroundFileProtection.relaxSideStoreIdentityDirectories()
-        // Tải sẵn maychu.json vào bộ nhớ máy khi đang mở App để lúc chạy 4G + Phím tắt lấy ra dùng ngay
-        _ = await AnisetteConfigManager.shared.preloadRemoteServerCatalogIfPossible(force: force)
-        let baseCandidates = await AnisetteServersManager.shared.getAllCandidateServerURLsForPrebaking()
-        let allCandidates = AnisetteConfigManager.shared.mergedServerURLs(baseURLs: baseCandidates)
+        let allCandidates = await AnisetteServersManager.shared.getAllCandidateServerURLsForPrebaking()
         guard !allCandidates.isEmpty else {
             finishedCleanly = true
             return
@@ -1291,13 +1291,7 @@ enum AnisetteProvider {
 
     private static func getRankedInAppCandidates(excluding excludedURLs: Set<String>) async -> [String] {
         let excludedNorm = Set(excludedURLs.map { AnisetteServersManager.normalizeServerURLString($0) }.filter { !$0.isEmpty })
-        let baseRanked = await AnisetteServersManager.shared.getRankedCandidateURLsForHedgedStream()
-        // Gộp thêm các máy chủ từ maychu.json ĐÃ LƯU SẴN TRONG MÁY (0ms đọc đĩa, không gọi GitHub khi chạy 4G + Phím tắt)
-        let mergedAll = AnisetteConfigManager.shared.mergedServerURLs(baseURLs: baseRanked)
-        let rankedAll = AnisetteConfigManager.shared.rankServersForHedgedV3Stream(
-            mergedAll,
-            preferredCurrentURL: UserDefaults.standard.menuAnisetteURL
-        )
+        let rankedAll = await AnisetteServersManager.shared.getRankedCandidateURLsForHedgedStream()
 
         var healthyFiltered: [String] = []
         var quarantinedFallback: [String] = []
@@ -1455,9 +1449,6 @@ enum AnisetteProvider {
                 return recentCached
             }
             debugLog("[AnisetteProvider] Fetching anisette via remote server (foreground manual mode)...")
-            Task.detached(priority: .utility) {
-                _ = await AnisetteConfigManager.shared.preloadRemoteServerCatalogIfPossible(force: false)
-            }
             let data = try await fetchRemoteManual(handler: handler)
             await AnisetteFetchCoordinator.shared.storeHotCache(data)
             return data
@@ -1716,8 +1707,7 @@ enum AnisetteProvider {
         // Dự phòng cho chế độ bấm tay thủ công nếu người dùng ép dùng máy chủ đặc biệt có handler cảnh báo
         if !unattended {
             let handlerBox = UncheckedHandlerBox(handler: handler)
-            let baseEmergency = await AnisetteServersManager.shared.getCachedEmergencyCandidateURLs()
-            let inAppCandidates = AnisetteConfigManager.shared.mergedServerURLs(baseURLs: baseEmergency)
+            let inAppCandidates = await AnisetteServersManager.shared.getCachedEmergencyCandidateURLs()
             if !inAppCandidates.isEmpty {
                 let outcome = try await probeAndVerifyPool(
                     candidateURLStrings: inAppCandidates,

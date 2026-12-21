@@ -672,23 +672,50 @@ private final class SettingsAnisetteViewModel: ObservableObject {
     @Published var anisetteDetail: String = ""
     @Published var servers: [AnisetteServerItem] = []
     @Published var isLoading: Bool = false
+    @Published var isProbingHealth: Bool = false
+    @Published var healthSnapshots: [String: AnisetteConfigManager.ServerHealthSnapshot] = [:]
 
     init() {
         UserDefaults.standard.useOnDeviceAnisette = false
         updateInstantStatus()
     }
 
+    func healthSnapshot(for address: String) -> AnisetteConfigManager.ServerHealthSnapshot? {
+        let norm = AnisetteConfigManager.normalizeServerURL(address)
+        if let live = healthSnapshots[norm] {
+            return live
+        }
+        return AnisetteConfigManager.shared.getHealthSnapshot(for: norm)
+    }
+
     func updateInstantStatus() {
         if UserDefaults.standard.useOnDeviceAnisette {
             UserDefaults.standard.useOnDeviceAnisette = false
         }
-        isAnisetteOK = true
         isAnisetteAutoRotationEnabled = !UserDefaults.standard.disableAnisetteRotation
 
         let selectedURL = SettingsAnisetteDefaultsHelper.currentServerURL
         selectedAnisetteServerURL = selectedURL
         let serverHost = URL(string: selectedURL)?.host ?? selectedURL
-        anisetteDetail = "Ổn định: \(serverHost)"
+
+        let selectedHealth = healthSnapshot(for: selectedURL)
+        if let selectedHealth, selectedHealth.grade == .bad && !isAnisetteAutoRotationEnabled {
+            isAnisetteOK = false
+        } else {
+            isAnisetteOK = true
+        }
+
+        if !servers.isEmpty {
+            let aliveCount = servers.filter {
+                let g = healthSnapshot(for: $0.address)?.grade
+                return g == .good || g == .slow
+            }.count
+            if aliveCount > 0 {
+                anisetteDetail = "Đang chọn: \(serverHost) • \(aliveCount)/\(servers.count) máy chủ sẵn sàng"
+                return
+            }
+        }
+        anisetteDetail = "Đang chọn: \(serverHost)"
     }
 
     func setAnisetteAutoRotationEnabled(_ enabled: Bool) {
@@ -697,10 +724,12 @@ private final class SettingsAnisetteViewModel: ObservableObject {
     }
 
     func selectAnisetteServerURL(_ urlString: String, isCustom: Bool = false) {
+        let normalized = AnisetteConfigManager.normalizeServerURL(urlString)
+        let target = normalized.isEmpty ? urlString : normalized
         if isCustom {
-            SettingsAnisetteDefaultsHelper.setCustomServerURL(urlString)
+            SettingsAnisetteDefaultsHelper.setCustomServerURL(target)
         } else {
-            SettingsAnisetteDefaultsHelper.selectServerFromList(urlString)
+            SettingsAnisetteDefaultsHelper.selectServerFromList(target)
         }
         UserDefaults.standard.useOnDeviceAnisette = false
         updateInstantStatus()
@@ -708,47 +737,108 @@ private final class SettingsAnisetteViewModel: ObservableObject {
 
     func loadCachedAndSync(customPrefix: String) async {
         let local = await AnisetteServersManager.shared.loadLocalServers().filter { !$0.isHidden }
-        if !local.isEmpty {
-            self.servers = mergeWithCurrent(local, customPrefix: customPrefix)
-        }
-        await refreshFromRemote(customPrefix: customPrefix)
+        self.servers = mergeWithCatalogAndCurrent(local, customPrefix: customPrefix)
+        hydrateCachedHealthSnapshots()
+        updateInstantStatus()
+
+        await refreshFromRemote(customPrefix: customPrefix, forceCatalogReload: false)
     }
 
-    func refreshFromRemote(customPrefix: String) async {
+    func refreshFromRemote(customPrefix: String, forceCatalogReload: Bool = true) async {
         guard !isLoading else { return }
         isLoading = true
         defer { isLoading = false }
 
-        if let synced = try? await AnisetteServersManager.shared.syncWithRemote() {
+        // Đồng bộ song song danh sách gốc của App và danh sách mở rộng maychu.json (lưu sẵn xuống ổ cứng)
+        async let baseSyncTask: [AnisetteServerItem]? = try? await AnisetteServersManager.shared.syncWithRemote()
+        async let catalogTask = AnisetteConfigManager.shared.preloadRemoteServerCatalogIfPossible(force: forceCatalogReload)
+
+        let synced = await baseSyncTask
+        _ = await catalogTask
+
+        if let synced {
             let visible = synced.filter { !$0.isHidden }
-            self.servers = mergeWithCurrent(visible, customPrefix: customPrefix)
+            self.servers = mergeWithCatalogAndCurrent(visible, customPrefix: customPrefix)
         } else {
             let local = await AnisetteServersManager.shared.loadLocalServers().filter { !$0.isHidden }
-            self.servers = mergeWithCurrent(local, customPrefix: customPrefix)
+            self.servers = mergeWithCatalogAndCurrent(local, customPrefix: customPrefix)
+        }
+
+        hydrateCachedHealthSnapshots()
+        updateInstantStatus()
+        await probeAllServersHealth()
+    }
+
+    func reloadCurrentSelection(customPrefix: String, probeURL: String? = nil) async {
+        let local = await AnisetteServersManager.shared.loadLocalServers().filter { !$0.isHidden }
+        self.servers = mergeWithCatalogAndCurrent(local, customPrefix: customPrefix)
+        hydrateCachedHealthSnapshots()
+        updateInstantStatus()
+
+        if let probeURL, !probeURL.isEmpty {
+            let norm = AnisetteConfigManager.normalizeServerURL(probeURL)
+            if !norm.isEmpty {
+                let result = await AnisetteConfigManager.shared.probeServersConcurrently([norm])
+                for (k, v) in result {
+                    healthSnapshots[k] = v
+                }
+                updateInstantStatus()
+            }
         }
     }
 
-    func reloadCurrentSelection(customPrefix: String) async {
-        let local = await AnisetteServersManager.shared.loadLocalServers().filter { !$0.isHidden }
-        self.servers = mergeWithCurrent(local, customPrefix: customPrefix)
+    func probeAllServersHealth() async {
+        guard !isProbingHealth else { return }
+        let urls = servers.map { $0.address }
+        guard !urls.isEmpty else { return }
+
+        isProbingHealth = true
+        defer { isProbingHealth = false }
+
+        let fresh = await AnisetteConfigManager.shared.probeServersConcurrently(urls)
+        for (k, v) in fresh {
+            healthSnapshots[k] = v
+        }
+        updateInstantStatus()
+
+        // Ủ sẵn khóa định danh V3 (adi.pb) trong nền cho các máy chủ sống vừa quét được
+        Task.detached(priority: .utility) {
+            await AnisetteProvider.prebakeIdentitiesForAllAliveServersInForeground(force: false)
+        }
     }
 
-    private func mergeWithCurrent(_ items: [AnisetteServerItem], customPrefix: String) -> [AnisetteServerItem] {
-        var result = items
-        if result.isEmpty {
-            result = [
-                AnisetteServerItem(
-                    name: "SideStore (New)",
-                    address: AppConstants.Anisette.Servers.defaultServerURL,
-                    isHidden: false
-                )
+    private func hydrateCachedHealthSnapshots() {
+        var cached: [String: AnisetteConfigManager.ServerHealthSnapshot] = [:]
+        for item in servers {
+            let norm = AnisetteConfigManager.normalizeServerURL(item.address)
+            if let snap = AnisetteConfigManager.shared.getHealthSnapshot(for: norm) {
+                cached[norm] = snap
+            }
+        }
+        for (k, v) in cached {
+            healthSnapshots[k] = v
+        }
+    }
+
+    private func mergeWithCatalogAndCurrent(_ items: [AnisetteServerItem], customPrefix: String) -> [AnisetteServerItem] {
+        var baseEntries: [(name: String, url: String)] = items.map { ($0.name, $0.address) }
+        if baseEntries.isEmpty {
+            baseEntries = [
+                (name: "SideStore (New)", url: AppConstants.Anisette.Servers.defaultServerURL)
             ]
         }
-        let current = SettingsAnisetteDefaultsHelper.currentServerURL.trimmingCharacters(in: CharacterSet.whitespacesAndNewlines)
-        if !current.isEmpty,
-           !result.contains(where: { $0.address.caseInsensitiveCompare(current) == .orderedSame }) {
-            let host = URL(string: current)?.host ?? current
-            result.insert(AnisetteServerItem(name: "\(customPrefix) (\(host))", address: current, isHidden: false), at: 0)
+
+        let mergedPairs = AnisetteConfigManager.shared.mergedServerEntries(baseEntries: baseEntries)
+        var result: [AnisetteServerItem] = mergedPairs.map {
+            AnisetteServerItem(name: $0.name, address: $0.url, isHidden: false)
+        }
+
+        let currentRaw = SettingsAnisetteDefaultsHelper.currentServerURL.trimmingCharacters(in: CharacterSet.whitespacesAndNewlines)
+        let currentNorm = AnisetteConfigManager.normalizeServerURL(currentRaw)
+        if !currentNorm.isEmpty,
+           !result.contains(where: { AnisetteConfigManager.normalizeServerURL($0.address).caseInsensitiveCompare(currentNorm) == .orderedSame }) {
+            let host = URL(string: currentNorm)?.host ?? currentNorm
+            result.insert(AnisetteServerItem(name: "\(customPrefix) (\(host))", address: currentNorm, isHidden: false), at: 0)
         }
         return result
     }
@@ -761,11 +851,91 @@ private struct SettingsAnisetteSheetView: SwiftUI.View {
     var onDismiss: (() -> Void)? = nil
 
     private let customServerPrefix = "Máy chủ tùy chỉnh"
+    private let suiOrange = SwiftUI.Color(uiColor: CSSTheme.orange)
 
     private func isRecommendedSideStoreNew(_ server: AnisetteServerItem) -> Bool {
         let lowerName = server.name.lowercased()
         return lowerName.contains("sidestore (new)")
             || (lowerName.contains("sidestore") && lowerName.contains("new"))
+    }
+
+    private func isSameServer(_ lhs: String, _ rhs: String) -> Bool {
+        let a = AnisetteConfigManager.normalizeServerURL(lhs)
+        let b = AnisetteConfigManager.normalizeServerURL(rhs)
+        if !a.isEmpty && !b.isEmpty {
+            return a.caseInsensitiveCompare(b) == .orderedSame
+        }
+        return lhs.caseInsensitiveCompare(rhs) == .orderedSame
+    }
+
+    @ViewBuilder
+    private func serverHealthBadgeView(for server: AnisetteServerItem) -> some SwiftUI.View {
+        if let snap = vm.healthSnapshot(for: server.address) {
+            let badgeColor: SwiftUI.Color = {
+                switch snap.grade {
+                case .good: return CSSTheme.suiGreen
+                case .slow: return suiOrange
+                case .bad: return CSSTheme.suiRed
+                case .unknown: return CSSTheme.suiMutedText
+                }
+            }()
+
+            HStack(spacing: 5) {
+                Circle()
+                    .fill(badgeColor)
+                    .frame(width: 7, height: 7)
+                SwiftUI.Text(snap.statusBadgeText)
+                    .font(.system(size: 11, weight: .bold))
+                    .foregroundColor(badgeColor)
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 3)
+            .background(badgeColor.opacity(0.14))
+            .clipShape(Capsule())
+        } else if vm.isProbingHealth || vm.isLoading {
+            HStack(spacing: 5) {
+                ProgressView()
+                    .scaleEffect(0.65)
+                    .frame(width: 10, height: 10)
+                SwiftUI.Text("Đang kiểm tra...")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundColor(CSSTheme.suiMutedText)
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 3)
+            .background(CSSTheme.suiMutedText.opacity(0.10))
+            .clipShape(Capsule())
+        }
+    }
+
+    private var checkServersTrailingButton: AnyView {
+        AnyView(
+            SwiftUI.Button {
+                Task {
+                    await vm.refreshFromRemote(customPrefix: customServerPrefix, forceCatalogReload: true)
+                }
+            } label: {
+                HStack(spacing: 5) {
+                    if vm.isLoading || vm.isProbingHealth {
+                        ProgressView()
+                            .scaleEffect(0.72)
+                            .tint(.white)
+                            .frame(width: 12, height: 12)
+                    } else {
+                        SwiftUI.Image(systemName: "bolt.horizontal.circle.fill")
+                            .font(.system(size: 12, weight: .bold))
+                    }
+                    SwiftUI.Text((vm.isLoading || vm.isProbingHealth) ? "Đang đo..." : "Kiểm tra")
+                        .font(.system(size: 11.5, weight: .bold))
+                }
+                .foregroundColor(.white)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .background(CSSTheme.suiPrimary)
+                .clipShape(Capsule())
+            }
+            .disabled(vm.isLoading || vm.isProbingHealth)
+        )
     }
 
     var body: some SwiftUI.View {
@@ -775,18 +945,18 @@ private struct SettingsAnisetteSheetView: SwiftUI.View {
                     HStack(spacing: 12) {
                         ZStack {
                             Circle()
-                                .fill(CSSTheme.suiGreen.opacity(0.16))
+                                .fill((vm.isAnisetteOK ? CSSTheme.suiGreen : suiOrange).opacity(0.16))
                                 .frame(width: 48, height: 48)
-                            SwiftUI.Image(systemName: "checkmark.shield.fill")
+                            SwiftUI.Image(systemName: vm.isAnisetteOK ? "checkmark.shield.fill" : "exclamationmark.shield.fill")
                                 .font(.system(size: 23, weight: .bold))
-                                .foregroundColor(CSSTheme.suiGreen)
+                                .foregroundColor(vm.isAnisetteOK ? CSSTheme.suiGreen : suiOrange)
                         }
                         VStack(alignment: .leading, spacing: 4) {
-                            SwiftUI.Text("Máy Chủ Anisette Ổn Định")
+                            SwiftUI.Text("Hệ Thống Máy Chủ Đa Luồng")
                                 .font(.system(size: 16.5, weight: .bold))
                                 .foregroundColor(CSSTheme.suiPureBlack)
                             SwiftUI.Text(vm.anisetteDetail)
-                                .font(.system(size: 13.5, weight: .medium))
+                                .font(.system(size: 13, weight: .medium))
                                 .foregroundColor(CSSTheme.suiMutedText)
                         }
                         Spacer()
@@ -803,7 +973,8 @@ private struct SettingsAnisetteSheetView: SwiftUI.View {
                     SettingsSkySectionCard(
                         title: "CHẾ ĐỘ XÁC THỰC ANISETTE",
                         icon: "slider.horizontal.3",
-                        color: CSSTheme.suiPrimary
+                        color: CSSTheme.suiPrimary,
+                        footerText: "Khi bật Tự Động, ứng dụng sẽ ưu tiên máy chủ V3 nhanh nhất đã lưu sẵn trong máy và tự động né máy chủ lỗi khi gia hạn bằng 4G + Phím tắt."
                     ) {
                         Toggle(isOn: Binding(
                             get: { vm.isAnisetteAutoRotationEnabled },
@@ -814,8 +985,8 @@ private struct SettingsAnisetteSheetView: SwiftUI.View {
                                     .font(.system(size: 18, weight: .semibold))
                                     .foregroundColor(CSSTheme.suiSecondary)
                                     .frame(width: 28)
-                                VStack(alignment: .leading, spacing: 4) {
-                                    SwiftUI.Text("Tự Động")
+                                VStack(alignment: .leading, spacing: 3) {
+                                    SwiftUI.Text("Tự Động Đua & Chuyển Máy Chủ")
                                         .font(.system(size: 15, weight: .bold))
                                         .foregroundColor(CSSTheme.suiPureBlack)
                                 }
@@ -832,14 +1003,14 @@ private struct SettingsAnisetteSheetView: SwiftUI.View {
                     }
 
                     SettingsSkySectionCard(
-                        title: "CHỌN MÁY CHỦ ANISETTE",
+                        title: "DANH SÁCH MÁY CHỦ (\(vm.servers.count))",
                         icon: "server.rack",
                         color: CSSTheme.suiSecondary,
-                        trailingView: vm.isLoading ? AnyView(ProgressView().tint(CSSTheme.suiPrimary)) : nil
+                        trailingView: checkServersTrailingButton
                     ) {
                         VStack(spacing: 8) {
                             ForEach(vm.servers) { server in
-                                let isSelected = (vm.selectedAnisetteServerURL.caseInsensitiveCompare(server.address) == .orderedSame)
+                                let isSelected = isSameServer(vm.selectedAnisetteServerURL, server.address)
                                 let isRecommended = isRecommendedSideStoreNew(server)
 
                                 SwiftUI.Button {
@@ -851,11 +1022,12 @@ private struct SettingsAnisetteSheetView: SwiftUI.View {
                                             .font(.system(size: 20, weight: .semibold))
                                             .foregroundColor(isSelected ? CSSTheme.suiPrimary : CSSTheme.suiSecondary.opacity(0.8))
 
-                                        VStack(alignment: .leading, spacing: 3) {
+                                        VStack(alignment: .leading, spacing: 4) {
                                             HStack(spacing: 6) {
                                                 SwiftUI.Text(server.name)
                                                     .font(.system(size: 15, weight: .bold))
                                                     .foregroundColor(CSSTheme.suiPureBlack)
+                                                    .lineLimit(1)
 
                                                 if isRecommended {
                                                     SwiftUI.Text("Khuyên dùng")
@@ -867,21 +1039,29 @@ private struct SettingsAnisetteSheetView: SwiftUI.View {
                                                         .clipShape(Capsule())
                                                 }
                                             }
+
                                             SwiftUI.Text(server.address)
                                                 .font(.system(size: 12.5, weight: .medium))
                                                 .foregroundColor(CSSTheme.suiMutedText)
                                                 .lineLimit(1)
+                                                .truncationMode(.middle)
+
+                                            HStack(spacing: 6) {
+                                                serverHealthBadgeView(for: server)
+
+                                                if isSelected {
+                                                    SwiftUI.Text("Đang dùng")
+                                                        .font(.system(size: 11, weight: .bold))
+                                                        .padding(.horizontal, 8)
+                                                        .padding(.vertical, 3)
+                                                        .background(CSSTheme.suiPrimary.opacity(0.18))
+                                                        .foregroundColor(CSSTheme.suiPrimary)
+                                                        .clipShape(Capsule())
+                                                }
+                                            }
+                                            .padding(.top, 1)
                                         }
-                                        Spacer()
-                                        if isSelected {
-                                            SwiftUI.Text("Đang dùng")
-                                                .font(.system(size: 11.5, weight: .bold))
-                                                .padding(.horizontal, 8)
-                                                .padding(.vertical, 4)
-                                                .background(CSSTheme.suiPrimary.opacity(0.18))
-                                                .foregroundColor(CSSTheme.suiPrimary)
-                                                .clipShape(Capsule())
-                                        }
+                                        Spacer(minLength: 0)
                                     }
                                     .padding(12)
                                     .background(CSSTheme.suiInnerRowBackground)
@@ -931,8 +1111,10 @@ private struct SettingsAnisetteSheetView: SwiftUI.View {
                                     let trimmed = customServerInput.trimmingCharacters(in: CharacterSet.whitespacesAndNewlines)
                                     guard !trimmed.isEmpty else { return }
                                     vm.selectAnisetteServerURL(trimmed, isCustom: true)
-                                    Task { await vm.reloadCurrentSelection(customPrefix: customServerPrefix) }
                                     customServerInput = ""
+                                    Task {
+                                        await vm.reloadCurrentSelection(customPrefix: customServerPrefix, probeURL: trimmed)
+                                    }
                                 } label: {
                                     HStack(spacing: 4) {
                                         SwiftUI.Image(systemName: "checkmark.circle.fill")
@@ -1774,6 +1956,11 @@ final class SettingsViewController: UITableViewController
         }
 
         self.applySmartWebCSSTheme()
+
+        // Nạp sẵn kho máy chủ mở rộng maychu.json vào bộ nhớ máy để lúc chạy 4G + Phím tắt luôn có sẵn
+        Task.detached(priority: .utility) {
+            _ = await AnisetteConfigManager.shared.preloadRemoteServerCatalogIfPossible(force: false)
+        }
 
         self.update()
     }

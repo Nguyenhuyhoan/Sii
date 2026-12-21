@@ -2785,7 +2785,7 @@ final class SystemDiagnosticEngine
             detectedV3 = info.isLikelyV3
         }
 
-        let anisetteData = try await SideSign.AnisetteDataManager.shared.fetchAnisetteData(identifier: UUID().uuidString)
+        let anisetteData = try await SideSign.AnisetteDataManager.shared.fetchAnisetteData(identifier: UUID())
         let afterBlob = AnisetteConfigManager.shared.anisetteAdiBlob
         let didProvision = (initialBlob == nil && afterBlob != nil) || (afterBlob != nil && afterBlob != initialBlob)
         if afterBlob != nil {

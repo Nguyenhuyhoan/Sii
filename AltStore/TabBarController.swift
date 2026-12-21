@@ -164,7 +164,7 @@ private final class MainActorBox<Value> {
 }
 
 private struct DiagnosticGoldenIdentitySlot: Codable, Sendable {
-    var identifier: String
+    var identifier: UUID
     var adiBlobBase64: String?
     var lastAppleVerifiedAt: TimeInterval
 }
@@ -173,8 +173,8 @@ private struct DiagnosticGoldenIdentitySlot: Codable, Sendable {
 private final class DiagnosticGoldenKeyVault {
     static let shared = DiagnosticGoldenKeyVault()
 
-    private let primarySlotKey = "SideStore.AutoDoctor.GoldenSlot.Primary.v1"
-    private let backupSlotKey = "SideStore.AutoDoctor.GoldenSlot.Backup.v1"
+    private let primarySlotKey = "SideStore.AutoDoctor.GoldenSlot.Primary.v2"
+    private let backupSlotKey = "SideStore.AutoDoctor.GoldenSlot.Backup.v2"
     private let serverScoresKey = "SideStore.AutoDoctor.ServerHealthScores.v1"
 
     private init() {}
@@ -239,13 +239,13 @@ private final class DiagnosticGoldenKeyVault {
 
     func makeFreshProvisionCandidateSlot() -> DiagnosticGoldenIdentitySlot {
         DiagnosticGoldenIdentitySlot(
-            identifier: UUID().uuidString.uppercased(),
+            identifier: UUID(),
             adiBlobBase64: nil,
             lastAppleVerifiedAt: 0
         )
     }
 
-    func commitVerifiedIdentity(identifier: String, fetchedAdiBlob: Data?, previousSlotAdiBase64: String?) {
+    func commitVerifiedIdentity(identifier: UUID, fetchedAdiBlob: Data?, previousSlotAdiBase64: String?) async {
         let resolvedBase64 = fetchedAdiBlob?.base64EncodedString() ?? previousSlotAdiBase64
         let now = Date().timeIntervalSince1970
 
@@ -263,13 +263,11 @@ private final class DiagnosticGoldenKeyVault {
         saveSlot(verifiedPrimary, forKey: primarySlotKey)
 
         if let resolvedBase64, !resolvedBase64.isEmpty {
-            if AnisetteConfigManager.shared.deviceIdentifier == identifier || AnisetteConfigManager.shared.anisetteAdiBlob == nil {
-                AnisetteConfigManager.shared.deviceIdentifier = identifier
-                AnisetteConfigManager.shared.anisetteAdiBlob = resolvedBase64
-            } else {
-                AnisetteConfigManager.shared.deviceIdentifier = identifier
-                AnisetteConfigManager.shared.anisetteAdiBlob = resolvedBase64
+            let currentLiveID = await AnisetteConfigManager.shared.resolveDeviceIdentifier()
+            if currentLiveID != identifier {
+                AnisetteConfigManager.shared.anisetteCustomDeviceID = identifier.uuidString.uppercased()
             }
+            AnisetteConfigManager.shared.anisetteAdiBlob = resolvedBase64
         }
     }
 
@@ -951,13 +949,13 @@ final class SystemDiagnosticEngine
         var didRefreshTokenInSession: Bool
         var isRefreshingToken: Bool = false
         var tokenRefreshWaiters: [(id: UUID, continuation: CheckedContinuation<Void, Never>)] = []
-        let headers: [String: String]
+        let headers: AnisetteRequestHeaders
 
         init(
             isBackgroundCheck: Bool,
             auth: PreparedAppleAuthContext,
             didRefreshTokenInSession: Bool,
-            headers: [String: String]
+            headers: AnisetteRequestHeaders
         ) {
             self.isBackgroundCheck = isBackgroundCheck
             self.auth = auth
@@ -1718,6 +1716,34 @@ final class SystemDiagnosticEngine
         return nil
     }
 
+    private nonisolated static func extractPayloadDate(_ data: ALTAnisetteData) -> Date?
+    {
+        let mirror = Mirror(reflecting: data)
+        for child in mirror.children {
+            if let dateVal = child.value as? Date {
+                return dateVal
+            }
+            if let label = child.label?.lowercased(),
+               (label.contains("localtime") || label.contains("date")),
+               let strVal = child.value as? String {
+                let trimmed = strVal.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !trimmed.isEmpty {
+                    let isoFrac = ISO8601DateFormatter()
+                    isoFrac.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+                    if let parsed = isoFrac.date(from: trimmed) {
+                        return parsed
+                    }
+                    let isoPlain = ISO8601DateFormatter()
+                    isoPlain.formatOptions = [.withInternetDateTime]
+                    if let parsed = isoPlain.date(from: trimmed) {
+                        return parsed
+                    }
+                }
+            }
+        }
+        return nil
+    }
+
     private nonisolated static func validateAnisettePayloadLocally(_ data: ALTAnisetteData) -> String?
     {
         let mid = data.machineID.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1728,9 +1754,11 @@ final class SystemDiagnosticEngine
             return "Gói Anisette rỗng hoặc thiếu trường OTP/MID"
         }
 
-        let clockSkewSeconds = abs(data.date.timeIntervalSinceNow)
-        if clockSkewSeconds > 120.0 {
-            return "Đồng hồ VPS lệch \(Int(clockSkewSeconds))s (vượt ngưỡng an toàn 120s)"
+        if let payloadDate = Self.extractPayloadDate(data) {
+            let clockSkewSeconds = abs(payloadDate.timeIntervalSinceNow)
+            if clockSkewSeconds > 120.0 {
+                return "Đồng hồ VPS lệch \(Int(clockSkewSeconds))s (vượt ngưỡng an toàn 120s)"
+            }
         }
 
         return nil
@@ -1974,7 +2002,7 @@ final class SystemDiagnosticEngine
     private nonisolated static func fetchSanitizedAnisetteFromSingleServer(
         item: AnisetteServerItem,
         slot: DiagnosticGoldenIdentitySlot,
-        headers: [String: String],
+        headers: AnisetteRequestHeaders,
         timeout: TimeInterval,
         allowV1Fallback: Bool,
         retryFastCellularTransient: Bool
@@ -2150,7 +2178,7 @@ final class SystemDiagnosticEngine
                 }
             }
 
-            DiagnosticGoldenKeyVault.shared.commitVerifiedIdentity(
+            await DiagnosticGoldenKeyVault.shared.commitVerifiedIdentity(
                 identifier: candidate.usedSlot.identifier,
                 fetchedAdiBlob: candidate.fetchedAdiBlob,
                 previousSlotAdiBase64: candidate.usedSlot.adiBlobBase64
@@ -2193,7 +2221,7 @@ final class SystemDiagnosticEngine
     private func runStaggeredAnisetteRace(
         orderedServers: [AnisetteServerItem],
         slot: DiagnosticGoldenIdentitySlot,
-        headers: [String: String],
+        headers: AnisetteRequestHeaders,
         perServerTimeout: TimeInterval,
         allowV1Fallback: Bool,
         retryFastCellularTransient: Bool,

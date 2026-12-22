@@ -59,7 +59,6 @@ private enum DiagnosticNetworkProbe {
 
     /// Kiểm tra nhanh thiết bị có mạng Internet hay đang Mất mạng / Chế độ máy bay
     static func hasActiveInternetConnection() async -> Bool {
-        // Kiểm tra nhanh bảng định tuyến socket ngoài (loại bỏ trường hợp chỉ có mỗi utun nội bộ 10.7.x.x ở Chế độ máy bay)
         if !hasExternalNetworkInterface() {
             return false
         }
@@ -124,7 +123,6 @@ private enum DiagnosticNetworkProbe {
                let namePtr = current.pointee.ifa_name,
                let addr = current.pointee.ifa_addr {
                 let name = String(cString: namePtr)
-                // en* (Wi-Fi/Ethernet), pdp_ip* (Cellular 4G/5G), bridge*
                 if name.hasPrefix("en") || name.hasPrefix("pdp_ip") || name.hasPrefix("bridge") {
                     let family = Int32(addr.pointee.sa_family)
                     if family == AF_INET {
@@ -324,7 +322,6 @@ private final class DiagnosticGradientBackgroundView: UIView {
     }
 }
 
-/// View Gradient chuyên dụng cho Header để tránh lỗi CAGradientLayer che mất hoặc làm ẩn chữ tiêu đề
 private final class DiagnosticHeroGradientView: UIView {
     override class var layerClass: AnyClass {
         return CAGradientLayer.self
@@ -358,7 +355,6 @@ private final class DiagnosticHeroGradientView: UIView {
     }
 }
 
-// MARK: - Mô hình dữ liệu Chẩn đoán dùng chung (Shared Diagnostic Models)
 
 enum DiagnosticCheckState: Sendable {
     case idle
@@ -441,7 +437,6 @@ struct FullSystemDiagnosticReport: Sendable {
     }
 }
 
-// MARK: - TabBarController
 
 extension TabBarController
 {
@@ -784,7 +779,6 @@ private extension TabBarController
     }
 }
 
-// MARK: - BỘ MÁY CHẨN ĐOÁN DÙNG CHUNG (AUTO-DOCTOR ENGINE)
 
 struct StartupHealthyBannerInfo: Sendable {
     let serverName: String
@@ -842,7 +836,6 @@ final class SystemDiagnosticEngine
 
     private init() {}
 
-    /// Kiểm tra xem người dùng có đang bấm Làm mới hoặc Cài đặt ứng dụng hay không
     private func hasActiveAppRefreshOrInstall(includeStoreApps: Bool = true) -> Bool
     {
         let context = DatabaseManager.shared.viewContext
@@ -914,7 +907,6 @@ final class SystemDiagnosticEngine
         }
     }
 
-    /// Dừng ngay lập tức tiến trình kiểm tra máy chủ Anisette chạy ngầm (khi người dùng chủ động nhấn Khám bệnh, Làm mới/Cài đặt app hoặc đã chọn đổi máy chủ)
     func cancelBackgroundStartupCheck(dismissPopup: Bool = true)
     {
         backgroundStartupTaskID = nil
@@ -961,7 +953,6 @@ final class SystemDiagnosticEngine
         debugLog("[AutoDoctor] Switched active Anisette server to: \(server.name) (\(server.address))")
     }
 
-    /// Kiểm tra nhanh đã đăng nhập Apple ID hợp lệ hay chưa (không phụ thuộc ALTTeam đầu vào cho listTeams.action)
     private func loadPreparedAppleCredentials(xcodeVersion: String) -> (adsid: String, xcodeToken: String, xcodeVersion: String)?
     {
         guard !Task.isCancelled,
@@ -972,10 +963,6 @@ final class SystemDiagnosticEngine
         return (adsid: adsid, xcodeToken: xcodeToken, xcodeVersion: xcodeVersion)
     }
 
-    /// Chạy ngầm khi mở App theo quy trình 3 bước chuẩn V3:
-    /// - Dừng ngay nếu Mất mạng / Chế độ máy bay hoặc chưa đăng nhập Apple ID
-    /// - Khi máy chủ hiện tại tốt hoặc tự chuyển ngầm sang máy chủ V3 tốt thành công -> Hiện Popup gọn đẹp 5 giây báo người dùng
-    /// - Hiện Popup cảnh báo khi tất cả máy chủ đều thất bại hoặc tài khoản Apple ID không thể tự xin lại token
     func runBackgroundStartupCheckIfNeeded(on tabBarController: TabBarController)
     {
         cancelBackgroundStartupCheck()
@@ -1007,7 +994,6 @@ final class SystemDiagnosticEngine
                 return
             }
 
-            // 0. Nếu đang bật On-Device Anisette (ODA) -> Bỏ qua dò máy chủ từ xa khi mở App
             if UserDefaults.standard.useOnDeviceAnisette {
                 debugLog("[AutoDoctor] On-Device Anisette (ODA) is enabled. Skipping remote Anisette startup check.")
                 self.backgroundStartupTask = nil
@@ -1015,7 +1001,6 @@ final class SystemDiagnosticEngine
                 return
             }
 
-            // 1. Nếu Mất mạng / Chế độ máy bay -> Không kiểm tra
             let hasInternet = await DiagnosticNetworkProbe.hasActiveInternetConnection()
             guard hasInternet else {
                 debugLog("[AutoDoctor] Offline / Airplane Mode detected. Skipping startup Anisette check.")
@@ -1034,7 +1019,6 @@ final class SystemDiagnosticEngine
                 return
             }
 
-            // 2. Nếu chưa đăng nhập Apple ID -> Dừng kiểm tra ngay
             guard let adsid = AuthManager.shared.adsid, !adsid.isEmpty,
                   let xcodeToken = AuthManager.shared.xcodeToken, !xcodeToken.isEmpty else {
                 debugLog("[AutoDoctor] Apple ID not signed in. Stopping startup Anisette check.")
@@ -1043,7 +1027,6 @@ final class SystemDiagnosticEngine
                 return
             }
 
-            // Nếu người dùng vừa bấm Làm mới hoặc Cài đặt ứng dụng -> Dừng kiểm tra ngầm ngay
             guard !self.hasActiveAppRefreshOrInstall(includeStoreApps: true) else {
                 debugLog("[AutoDoctor] App refresh/install already running. Skipping startup Anisette check.")
                 self.backgroundStartupTask = nil
@@ -1204,7 +1187,6 @@ final class SystemDiagnosticEngine
             onStepUpdate?(idx, st)
         }
 
-        // BƯỚC 1: KẾT NỐI LOCALDEVVPN
         setStep(0, .running("Đang quét giao diện mạng tun/utun của LocalDevVPN..."))
         await Task.yield()
 
@@ -1218,7 +1200,6 @@ final class SystemDiagnosticEngine
             remediationTips.append("Chưa bật LocalDevVPN: Bạn hãy mở ứng dụng LocalDevVPN (hoặc StosVPN) lên và gạt nút Bật kết nối VPN trước khi Làm mới / Cài đặt ứng dụng nhé!")
         }
 
-        // BƯỚC 2: ĐƯỜNG TRUYỀN NGẦM & FILE PAIRING
         setStep(1, .running("Tầng 1: Đang kiểm tra cấu trúc File Pairing..."))
         await Task.yield()
 
@@ -1267,7 +1248,6 @@ final class SystemDiagnosticEngine
             try? await Task.sleep(nanoseconds: 500_000_000)
         }
 
-        // BƯỚC 3: MÁY CHỦ ANISETTE TỪ XA (BỎ QUA KHI MẤT MẠNG HOẶC CHƯA ĐĂNG NHẬP APPLE ID)
         let anisetteResult = await verifyAndScanAnisetteServers(
             scanAlternativesIfCurrentFails: scanAlternativeServersOnFailure,
             onProgress: { progressText in
@@ -1281,7 +1261,6 @@ final class SystemDiagnosticEngine
             remediationTips.append(tip)
         }
 
-        // BƯỚC 4 & 5: CHỨNG CHỈ GỐC & ĐỒNG BỘ CHỨNG CHỈ APP ĐANG CÀI
         setStep(3, .running("Đang kiểm tra Chứng chỉ phát triển và Tài khoản Apple ID..."))
         await Task.yield()
 
@@ -1313,7 +1292,6 @@ final class SystemDiagnosticEngine
             setStep(4, .warning("Không thể đối chiếu do chưa có Chứng chỉ gốc ở Bước 4."))
         }
 
-        // BƯỚC 6: CHUẨN GỘP ID MỞ RỘNG (APP EXTENSIONS)
         setStep(5, .running("Đang kiểm tra cấu trúc ID và Phần mở rộng (App Extensions) của các ứng dụng..."))
         let idProfileCheck = await Task.detached(priority: .userInitiated) {
             await Self.checkInstalledAppsMainProfileStandardOffMain()
@@ -1340,7 +1318,6 @@ final class SystemDiagnosticEngine
         )
     }
 
-    // MARK: - Chi tiết kiểm tra VPN & Minimuxer
 
     private func checkLocalDevVPNActive() async -> Bool
     {
@@ -1427,7 +1404,6 @@ final class SystemDiagnosticEngine
         #endif
     }
 
-    // MARK: - Chi tiết Kiểm tra & Quét siêu tốc Máy chủ Anisette Chuẩn V3 (Quy trình 3 Bước)
 
     private func cancelAnisetteFetchWaiter(id: UUID)
     {
@@ -1562,7 +1538,6 @@ final class SystemDiagnosticEngine
         return formatter.date(from: rawDate)
     }
 
-    /// Bước 1: Bắn GET <server>/v3/client_info kiểm tra chuẩn V3 + đo ping + kiểm tra lệch giờ
     private nonisolated static func probeV3ClientInfo(
         candidate: V3ServerProbeCandidate,
         timeout: TimeInterval = 2.0
@@ -1644,7 +1619,6 @@ final class SystemDiagnosticEngine
         }
     }
 
-    /// Bước 2: Lọc OTP Anisette rỗng/thiếu trường hoặc lệch giờ > 120s
     private nonisolated static func validateAnisetteOTP(_ data: ALTAnisetteData) -> String?
     {
         let machineID = data.machineID.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1662,13 +1636,34 @@ final class SystemDiagnosticEngine
             return "Thiếu localUserID"
         }
 
-        if data.routingInfo == 0 {
-            return "routingInfo không hợp lệ (0)"
+        let routing = data.routingInfo.trimmingCharacters(in: .whitespacesAndNewlines)
+        if routing.isEmpty || routing == "0" || UInt64(routing) == nil {
+            return "routingInfo không hợp lệ (\(routing.isEmpty ? "rỗng" : routing))"
         }
 
-        let clockSkew = abs(data.date.timeIntervalSinceNow)
-        if clockSkew > 120.0 {
-            return "Máy chủ lệch giờ hệ thống (\(Int(clockSkew))s > 120s)"
+        for child in Mirror(reflecting: data).children {
+            if let dateVal = child.value as? Date {
+                let clockSkew = abs(dateVal.timeIntervalSinceNow)
+                if clockSkew > 120.0 {
+                    return "Máy chủ lệch giờ hệ thống (\(Int(clockSkew))s > 120s)"
+                }
+            } else if let label = child.label?.lowercased(),
+                      label.contains("time") && !label.contains("zone"),
+                      let rawTime = child.value as? String {
+                let trimmedTime = rawTime.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !trimmedTime.isEmpty {
+                    let isoFrac = ISO8601DateFormatter()
+                    isoFrac.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+                    let isoPlain = ISO8601DateFormatter()
+                    isoPlain.formatOptions = [.withInternetDateTime]
+                    if let parsedDate = isoFrac.date(from: trimmedTime) ?? isoPlain.date(from: trimmedTime) {
+                        let clockSkew = abs(parsedDate.timeIntervalSinceNow)
+                        if clockSkew > 120.0 {
+                            return "Máy chủ lệch giờ hệ thống (\(Int(clockSkew))s > 120s)"
+                        }
+                    }
+                }
+            }
         }
 
         return nil
@@ -1851,7 +1846,6 @@ final class SystemDiagnosticEngine
             return (.idle, nil, .skippedNoNetwork)
         }
 
-        // Tôn trọng chế độ On-Device Anisette (ODA) nếu người dùng đang bật
         if UserDefaults.standard.useOnDeviceAnisette {
             return (
                 .success("Đang sử dụng On-Device Anisette (ODA trực tiếp trên thiết bị) — Không cần máy chủ từ xa."),
@@ -1860,7 +1854,6 @@ final class SystemDiagnosticEngine
             )
         }
 
-        // Kiểm tra Mất mạng / Chế độ máy bay
         guard await DiagnosticNetworkProbe.hasActiveInternetConnection() else {
             return (
                 .warning("Thiết bị đang Mất mạng hoặc ở Chế độ máy bay — Bỏ qua kiểm tra máy chủ Anisette."),
@@ -1925,9 +1918,6 @@ final class SystemDiagnosticEngine
             )
         }
 
-        // =========================================================================
-        // BƯỚC 1: DÒ ĐỒNG LOẠT CHUẨN V3 QUA GET <server>/v3/client_info (TIMEOUT ~2S)
-        // =========================================================================
         let totalProbeCount = probeCandidates.count
         onProgress("Bước 1/3: Đang dò đồng loạt \(totalProbeCount) máy chủ chuẩn V3 (/v3/client_info)...")
 
@@ -1950,9 +1940,10 @@ final class SystemDiagnosticEngine
 
                 switch outcome {
                 case .aliveV3(let cand, let clientInfo, let userAgent, let pingMs):
-                    let resolvedUA = userAgent
+                    let resolvedUA: String = userAgent
                         ?? AnisetteConfigManager.shared.cachedV3ClientMeta(forServerURL: cand.address)?.userAgent
                         ?? baseHeaders.userAgent
+                        ?? "Xcode"
                     AnisetteConfigManager.shared.saveCachedV3ClientMeta(
                         CachedV3ServerClientMeta(
                             clientInfo: clientInfo,
@@ -2023,8 +2014,6 @@ final class SystemDiagnosticEngine
             )
         }
 
-        // Sắp xếp máy chủ V3 sống theo độ trễ (ping) từ thấp đến cao.
-        // Nếu máy chủ đang dùng hiện tại cũng sống và ping chênh lệch không đáng kể (<= 150ms) so với top 1 thì ưu tiên thử trước để tránh nhảy máy chủ liên tục.
         aliveV3Servers.sort { $0.pingMs < $1.pingMs }
         if let fastestPing = aliveV3Servers.first?.pingMs,
            let currentIdx = aliveV3Servers.firstIndex(where: { $0.candidate.isCurrent }),
@@ -2034,9 +2023,6 @@ final class SystemDiagnosticEngine
             aliveV3Servers.insert(preferredCurrent, at: 0)
         }
 
-        // =========================================================================
-        // BƯỚC 2 & BƯỚC 3: CUỐN CHIẾU XIN OTP TỪ VAULT (adi.pb) & XÁC THỰC fetchTeams
-        // =========================================================================
         let fetchServerOTPForSlot: @MainActor (AliveV3ServerEntry, GoldenAnisetteSlot) async throws -> (
             anisetteData: ALTAnisetteData,
             identityIdentifier: UUID,
@@ -2192,6 +2178,22 @@ final class SystemDiagnosticEngine
                     )
                 }
 
+                let makeProbeAccount: (String) -> ALTAccount = { dsid in
+                    let context = DatabaseManager.shared.viewContext
+                    var dbResolved: ALTAccount?
+                    context.performAndWait {
+                        if let dbAccount = DatabaseManager.shared.activeAccount(in: context) {
+                            dbResolved = ALTAccount(account: dbAccount)
+                        }
+                    }
+                    if let dbResolved {
+                        return dbResolved
+                    }
+                    let fallback = ALTAccount()
+                    fallback.identifier = dsid
+                    return fallback
+                }
+
                 let preparedCandidateForSRP = AnisettePreparedCandidate(
                     serverURL: entry.candidate.url,
                     data: otpPack.anisetteData,
@@ -2205,9 +2207,10 @@ final class SystemDiagnosticEngine
 
                 var verifiedTeams: [ALTTeam]? = nil
                 do {
+                    let probeAccount = makeProbeAccount(activeCreds.adsid)
                     let session = makeSession(activeCreds.adsid, activeCreds.xcodeToken, otpPack.anisetteData)
                     verifiedTeams = try await runMainActorWithTimeout(seconds: 10.0) {
-                        try await ALTAppleAPI.shared.fetchTeams(for: session)
+                        try await ALTAppleAPI.shared.fetchTeams(for: probeAccount, session: session)
                     }
                 } catch is CancellationError {
                     break serverLoop
@@ -2216,7 +2219,6 @@ final class SystemDiagnosticEngine
                         break serverLoop
                     }
 
-                    // 1. Lỗi khóa tài khoản / mật khẩu / 2FA không thể tự phục hồi
                     if Self.isUnrecoverableAppleAccountError(error) {
                         let detail = Self.conciseErrorText(error)
                         let accSummary = AnisetteScanSummary.appleAccountIssue(
@@ -2231,7 +2233,6 @@ final class SystemDiagnosticEngine
                         )
                     }
 
-                    // 2. Xử lý hết hạn phiên đăng nhập: Tự gọi AuthManager.shared.recoverFromExpiredSession() (SRP) lấy lại token mới rồi gọi lại fetchTeams 1 lần
                     if Self.isAppleSessionExpiredError(error) {
                         if !didAttemptTokenRecovery {
                             didAttemptTokenRecovery = true
@@ -2256,9 +2257,10 @@ final class SystemDiagnosticEngine
                                     )
                                 }
 
+                                let retryAccount = makeProbeAccount(activeCreds.adsid)
                                 let retrySession = makeSession(activeCreds.adsid, activeCreds.xcodeToken, otpPack.anisetteData)
                                 verifiedTeams = try await runMainActorWithTimeout(seconds: 10.0) {
-                                    try await ALTAppleAPI.shared.fetchTeams(for: retrySession)
+                                    try await ALTAppleAPI.shared.fetchTeams(for: retryAccount, session: retrySession)
                                 }
                             } catch is CancellationError {
                                 UserDefaults.standard.menuAnisetteURL = previousMenuURL
@@ -2268,7 +2270,6 @@ final class SystemDiagnosticEngine
                                 UserDefaults.standard.menuAnisetteURL = previousMenuURL
                                 await AnisetteProvider.invalidateHotCache()
 
-                                // Nếu bước xin lại token thất bại do sai mật khẩu / khóa 2FA / hết hạn cứng -> Dừng ngay và báo lỗi tài khoản
                                 if Self.isUnrecoverableAppleAccountError(recoveryError) || !AnisetteProvider.isAppleAnisetteRejectionError(recoveryError) {
                                     let detail = Self.conciseErrorText(recoveryError)
                                     let accSummary = AnisetteScanSummary.appleAccountIssue(
@@ -2283,7 +2284,6 @@ final class SystemDiagnosticEngine
                                     )
                                 }
 
-                                // Nếu SRP bị từ chối mã Anisette -> phạt cooldown máy chủ & xoay khoang/chuyển máy chủ tiếp
                                 AnisetteConfigManager.shared.markServerAppleCooldown(entry.candidate.address, durationSeconds: 1800)
                                 await AnisetteProvider.quarantineAppleRejectedServer(
                                     entry.candidate.address,
@@ -2322,7 +2322,6 @@ final class SystemDiagnosticEngine
                             )
                         }
                     } else if AnisetteProvider.isAppleAnisetteRejectionError(error) {
-                        // 3. Xử lý bị Apple từ chối OTP: đánh dấu cooldown máy chủ, xoay sang slot .backup hoặc chuyển ngay sang máy chủ V3 kế tiếp
                         let detail = (error is ServerCheckTimeoutError)
                             ? "Quá thời gian xác thực với Apple"
                             : Self.conciseErrorText(error)
@@ -2369,9 +2368,6 @@ final class SystemDiagnosticEngine
                     continue serverLoop
                 }
 
-                // =========================================================================
-                // CHỐT MÁY CHỦ SỐNG TỐT NGAY LẬP TỨC & STAGE CHO LẦN LÀM MỚI/CÀI ĐẶT KẾ TIẾP
-                // =========================================================================
                 let verifyMs = max(1, Int((CFAbsoluteTimeGetCurrent() - verifyStart) * 1000))
                 let totalMs = max(entry.pingMs, entry.pingMs + otpPack.otpMs + verifyMs)
                 let teamDisplayName = teams.first?.name ?? "Apple Developer"
@@ -2395,7 +2391,6 @@ final class SystemDiagnosticEngine
                     clientInfo: entry.clientInfo
                 )
 
-                // Đặt máy chủ này làm máy chủ chính thức luôn + lưu Golden Identity + stage candidate tuần tự
                 let ud = UserDefaults.standard
                 ud.useOnDeviceAnisette = false
                 ud.textServer = false
@@ -2488,7 +2483,6 @@ final class SystemDiagnosticEngine
         )
     }
 
-    // MARK: - Bước 4, 5, 6
 
     private func checkActiveRootCertificate() -> (serialNumber: String?, message: String)
     {
@@ -2619,7 +2613,6 @@ final class SystemDiagnosticEngine
     }
 }
 
-// MARK: - Helper tạo nút Máy chủ tốt đồng bộ màu nền & màu chữ (Blue + White)
 
 @MainActor
 private func makeHealthyServerActionButton(
@@ -2681,7 +2674,6 @@ private func makeHealthyServerActionButton(
     }
 }
 
-// MARK: - BẢNG THÔNG BÁO KIỂM TRA MÁY CHỦ TỰ ĐỘNG KHI MỞ APP (POPUP DIALOG HỖ TRỢ LIVE SCAN & TỰ ĐÓNG 5S)
 
 @MainActor
 private final class SystemDiagnosticStartupPopupViewController: UIViewController
@@ -2699,7 +2691,6 @@ private final class SystemDiagnosticStartupPopupViewController: UIViewController
     private let closeBtn = UIButton(type: .system)
     private let primaryActionBtn = UIButton(type: .system)
 
-    // Các thành phần UI giữ cố định (Persistent Subviews) để cập nhật mượt không gây giật layout
     private let failedBannerBox = UIView()
     private let failedBannerLabel = UILabel()
 
@@ -2764,7 +2755,6 @@ private final class SystemDiagnosticStartupPopupViewController: UIViewController
         renderCurrentSummaryState(animatedLayout: false, resetAutoDismissTimer: false)
     }
 
-    /// Cập nhật trực tiếp luồng dò máy chủ & trạng thái kết quả theo thời gian thực (Không tạo lại View, không giật khung)
     func updateSummary(_ newSummary: AnisetteScanSummary, healthyBannerInfo: StartupHealthyBannerInfo? = nil)
     {
         guard !didSelectServerAndClosing else { return }
@@ -2967,7 +2957,6 @@ private final class SystemDiagnosticStartupPopupViewController: UIViewController
 
     private func setupPersistentBodyViews()
     {
-        // 1. Khung báo máy chủ hiện tại bị lỗi
         failedBannerBox.translatesAutoresizingMaskIntoConstraints = false
         failedBannerBox.backgroundColor = DiagnosticCSSTheme.red.withAlphaComponent(0.10)
         failedBannerBox.layer.cornerRadius = 13
@@ -2987,7 +2976,6 @@ private final class SystemDiagnosticStartupPopupViewController: UIViewController
             failedBannerLabel.bottomAnchor.constraint(equalTo: failedBannerBox.bottomAnchor, constant: -10)
         ])
 
-        // 2. Khung tiến trình dò máy chủ & danh sách nút máy chủ tốt
         scanContainerBox.translatesAutoresizingMaskIntoConstraints = false
         scanContainerBox.backgroundColor = DiagnosticCSSTheme.light
         scanContainerBox.layer.cornerRadius = 15
@@ -3037,7 +3025,6 @@ private final class SystemDiagnosticStartupPopupViewController: UIViewController
             scanInnerStack.bottomAnchor.constraint(equalTo: scanContainerBox.bottomAnchor, constant: -12)
         ])
 
-        // 3. Khung thông báo kết quả V3 tốt / Tất cả máy chủ đều lỗi / Lỗi tài khoản Apple ID
         specialMessageBox.translatesAutoresizingMaskIntoConstraints = false
         specialMessageBox.layer.cornerRadius = 14
         specialMessageBox.layer.borderWidth = 1.2
@@ -3395,7 +3382,6 @@ private final class SystemDiagnosticStartupPopupViewController: UIViewController
     }
 }
 
-// MARK: - MÀN HÌNH CHÍNH: BÁC SĨ HỆ THỐNG (SYSTEM DIAGNOSTIC VIEW CONTROLLER)
 
 @MainActor
 final class SystemDiagnosticViewController: UIViewController
@@ -4353,7 +4339,6 @@ final class SystemDiagnosticViewController: UIViewController
     {
         handleStartButtonTouchUp()
 
-        // Dừng ngay tiến trình kiểm tra máy chủ chạy ngầm (nếu đang chạy)
         SystemDiagnosticEngine.shared.cancelBackgroundStartupCheck()
 
         guard !isRunningDiagnostic && !SystemDiagnosticEngine.shared.isRunningFullDiagnostic else { return }

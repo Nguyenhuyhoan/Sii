@@ -1,5 +1,4 @@
 
-//  AltStore/TabBarController.swift
 //  TabBarController.swift
 //  AltStore
 //
@@ -2169,14 +2168,22 @@ final class SystemDiagnosticEngine
         async let xcodeVersionTask = AnisetteConfigManager.shared.resolvedXcodeVersion()
         async let identifierTask = AnisetteConfigManager.shared.resolveDeviceIdentifier()
         async let headersTask = AnisetteConfigManager.shared.makeRequestHeaders()
+        async let configTask = AnisetteConfigManager.shared.loadConfig()
         async let localServersTask = AnisetteServersManager.shared.loadLocalServers()
 
-        let (xcodeVersion, primaryIdentifier, headers, initialServerItems) = await (
+        let (xcodeVersion, primaryIdentifier, headers, anisetteConfig, initialServerItems) = await (
             xcodeVersionTask,
             identifierTask,
             headersTask,
+            configTask,
             localServersTask
         )
+
+        let resolvedUA = anisetteConfig.userAgent.trimmingCharacters(in: .whitespacesAndNewlines)
+        let probeHeaders: [String: String] = [
+            "Accept": "application/json",
+            "User-Agent": resolvedUA.isEmpty ? AppConstants.Anisette.defaultUserAgent : resolvedUA
+        ]
 
         guard let appleAuthContext = await loadPreparedAppleAuthContext(xcodeVersion: xcodeVersion) else {
             return (
@@ -2198,7 +2205,7 @@ final class SystemDiagnosticEngine
                 }
 
                 SideSign.AnisetteDataManager.shared.clearCache()
-                let useIdentifier = forceFreshIdentity ? UUID().uuidString.lowercased() : primaryIdentifier
+                let useIdentifier: UUID = forceFreshIdentity ? UUID() : primaryIdentifier
                 let existingBlob: Data? = forceFreshIdentity
                     ? nil
                     : AnisetteConfigManager.shared.anisetteAdiBlob.flatMap { Data(base64Encoded: $0) }
@@ -2252,7 +2259,7 @@ final class SystemDiagnosticEngine
 
             let v3Probe = await Self.probeAnisetteV3ClientInfo(
                 baseURL: current.url,
-                headers: headers,
+                headers: probeHeaders,
                 timeout: 2.5,
                 enableBounceGuard: applyBounceGuard
             )
@@ -2479,7 +2486,7 @@ final class SystemDiagnosticEngine
                     }
                     let status = await Self.probeAnisetteV3ClientInfo(
                         baseURL: url,
-                        headers: headers,
+                        headers: probeHeaders,
                         timeout: 2.1,
                         enableBounceGuard: false
                     )
@@ -2542,7 +2549,11 @@ final class SystemDiagnosticEngine
             )
         }
 
-        if offlineDuringRace || !(await DiagnosticNetworkProbe.hasActiveInternetConnection()) {
+        var isCurrentlyOffline = offlineDuringRace
+        if !isCurrentlyOffline {
+            isCurrentlyOffline = !(await DiagnosticNetworkProbe.hasActiveInternetConnection())
+        }
+        if isCurrentlyOffline {
             return (
                 .warning("Thiết bị vừa mất kết nối mạng — Dừng kiểm tra máy chủ Anisette."),
                 nil,
@@ -2566,7 +2577,7 @@ final class SystemDiagnosticEngine
                         }
                         let status = await Self.probeAnisetteV3ClientInfo(
                             baseURL: url,
-                            headers: headers,
+                            headers: probeHeaders,
                             timeout: 3.6,
                             enableBounceGuard: true
                         )
@@ -2718,7 +2729,7 @@ final class SystemDiagnosticEngine
                         }
                         let st = await Self.probeAnisetteV3ClientInfo(
                             baseURL: url,
-                            headers: headers,
+                            headers: probeHeaders,
                             timeout: 2.5,
                             enableBounceGuard: false
                         )

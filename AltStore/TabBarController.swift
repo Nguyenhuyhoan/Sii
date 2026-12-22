@@ -9,6 +9,7 @@ import CoreData
 import Darwin
 import Network
 import Minimuxer
+import AnisetteKit
 import SideSign
 
 extension Notification.Name {
@@ -855,14 +856,10 @@ final class SystemDiagnosticEngine
     private func hasActiveAppRefreshOrInstall(includeStoreApps: Bool = true) -> Bool
     {
         let context = DatabaseManager.shared.viewContext
-        var installedApps: [InstalledApp] = []
-        var storeApps: [StoreApp] = []
-
-        context.performAndWait {
-            installedApps = InstalledApp.all(in: context)
-            if includeStoreApps {
-                storeApps = StoreApp.all(in: context)
-            }
+        let (installedApps, storeApps): ([InstalledApp], [StoreApp]) = context.performAndWait {
+            let installed = InstalledApp.all(in: context)
+            let store = includeStoreApps ? StoreApp.all(in: context) : []
+            return (installed, store)
         }
 
         for app in installedApps {
@@ -1725,7 +1722,8 @@ final class SystemDiagnosticEngine
 
     private nonisolated static func probeValidV3ClientInfo(
         baseURL: URL,
-        headers: AnisetteRequestHeaders,
+        userAgent: String,
+        customHeaders: [String: String],
         timeout: TimeInterval = 2.2
     ) async -> Result<Int, Error>
     {
@@ -1737,10 +1735,10 @@ final class SystemDiagnosticEngine
         request.httpMethod = "GET"
         request.timeoutInterval = timeout
         request.cachePolicy = .reloadIgnoringLocalAndRemoteCacheData
-        if let ua = headers.userAgent, !ua.isEmpty {
-            request.setValue(ua, forHTTPHeaderField: "User-Agent")
+        if !userAgent.isEmpty {
+            request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
         }
-        for (key, val) in headers.customHeaders {
+        for (key, val) in customHeaders {
             request.setValue(val, forHTTPHeaderField: key)
         }
         request.setValue("application/json", forHTTPHeaderField: "Accept")
@@ -1905,8 +1903,8 @@ final class SystemDiagnosticEngine
     ) async -> PreparedAppleAuthContext?
     {
         guard !Task.isCancelled,
-              let email = Keychain.shared.appleIDEmailAddress, !email.isEmpty,
-              let password = Keychain.shared.appleIDPassword, !password.isEmpty else {
+              let email = AuthManager.shared.currentAppleID, !email.isEmpty,
+              let password = AuthManager.shared.password, !password.isEmpty else {
             return nil
         }
 
@@ -1915,20 +1913,15 @@ final class SystemDiagnosticEngine
         let authedPair: (ALTAccount, ALTAppleAPISession)
         do {
             authedPair = try await runMainActorWithTimeout(seconds: 12.0) {
-                let result = try await ALTAppleAPI.shared.authenticate(
+                let result = try await AuthManager.shared.signIn(
                     appleID: email,
                     password: password,
                     anisetteData: anisetteData,
                     xcodeVersion: xcodeVersion,
-                    machinePassword: Keychain.shared.appleIDMachinePassword,
-                    accountRepairHandler: nil,
                     verificationHandler: nil
                 )
-                Keychain.shared.appleIDADSIdentifier = result.1.dsid
-                Keychain.shared.appleIDToken = result.1.authToken
-                if let newMachinePassword = result.1.machinePassword, !newMachinePassword.isEmpty {
-                    Keychain.shared.appleIDMachinePassword = newMachinePassword
-                }
+                AuthManager.shared.adsid = result.1.dsid
+                AuthManager.shared.xcodeToken = result.1.authToken
                 return result
             }
         } catch {
@@ -2094,7 +2087,8 @@ final class SystemDiagnosticEngine
     private nonisolated static func scanValidV3AlternativeServersConcurrently(
         initialItems: [AnisetteServerItem],
         excludedNormalizedURL: String?,
-        headers: AnisetteRequestHeaders
+        userAgent: String,
+        customHeaders: [String: String]
     ) async -> (validV3Sorted: [V3ValidatedCandidate], totalOtherScanned: Int, lastProbeError: String?)
     {
         var serverPool = initialItems
@@ -2158,7 +2152,12 @@ final class SystemDiagnosticEngine
                         return (item, nil, 0, "URL không hợp lệ")
                     }
 
-                    let v3Probe = await Self.probeValidV3ClientInfo(baseURL: baseURL, headers: headers, timeout: 2.3)
+                    let v3Probe = await Self.probeValidV3ClientInfo(
+                        baseURL: baseURL,
+                        userAgent: userAgent,
+                        customHeaders: customHeaders,
+                        timeout: 2.3
+                    )
                     if Task.isCancelled {
                         return (item, nil, 0, nil)
                     }
@@ -2226,14 +2225,19 @@ final class SystemDiagnosticEngine
         async let xcodeVersionTask = AnisetteConfigManager.shared.resolvedXcodeVersion()
         async let identifierTask = AnisetteConfigManager.shared.resolveDeviceIdentifier()
         async let headersTask = AnisetteConfigManager.shared.makeRequestHeaders()
+        async let configTask = AnisetteConfigManager.shared.loadConfig()
+        async let serverHeadersTask = AnisetteConfigManager.shared.loadServerHeaders()
         async let localServersTask = AnisetteServersManager.shared.loadLocalServers()
 
-        let (xcodeVersion, identifier, headers, initialServerItems) = await (
+        let (xcodeVersion, identifier, headers, anisetteConfig, serverHeaders, initialServerItems) = await (
             xcodeVersionTask,
             identifierTask,
             headersTask,
+            configTask,
+            serverHeadersTask,
             localServersTask
         )
+        let probeUserAgent = anisetteConfig.userAgent.isEmpty ? AppConstants.Anisette.defaultUserAgent : anisetteConfig.userAgent
 
         var preparedAuth = await loadPreparedAppleAuthContext(xcodeVersion: xcodeVersion)
 
@@ -2341,7 +2345,8 @@ final class SystemDiagnosticEngine
                 await Self.scanValidV3AlternativeServersConcurrently(
                     initialItems: initialServerItems,
                     excludedNormalizedURL: normalizedCurrentURL,
-                    headers: headers
+                    userAgent: probeUserAgent,
+                    customHeaders: serverHeaders
                 )
             }
             : nil

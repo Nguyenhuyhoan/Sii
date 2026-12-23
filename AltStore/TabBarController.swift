@@ -47,8 +47,8 @@ private enum DiagnosticSerialHelper {
 private enum DiagnosticNetworkProbe {
     static let session: URLSession = {
         let config = URLSessionConfiguration.ephemeral
-        config.timeoutIntervalForRequest = 2.0
-        config.timeoutIntervalForResource = 2.2
+        config.timeoutIntervalForRequest = 5.0
+        config.timeoutIntervalForResource = 5.2
         config.waitsForConnectivity = false
         config.requestCachePolicy = .reloadIgnoringLocalAndRemoteCacheData
         config.urlCache = nil
@@ -834,6 +834,78 @@ final class SystemDiagnosticEngine
         let pingMs: Int
     }
 
+    @MainActor
+    private final class V3StreamingQueue {
+        private var buffer: [AliveV3ServerEntry] = []
+        private var isFinished: Bool = false
+        private var waiter: CheckedContinuation<AliveV3ServerEntry?, Never>?
+
+        var aliveV3Count: Int = 0
+        var step1LastFailureDetail: String = "Không có máy chủ V3 phản hồi"
+        var step1CurrentServerFailureReason: String? = nil
+
+        func push(_ entry: AliveV3ServerEntry) {
+            guard !isFinished else { return }
+            aliveV3Count += 1
+            if let waiter = self.waiter {
+                self.waiter = nil
+                waiter.resume(returning: entry)
+            } else {
+                buffer.append(entry)
+                buffer.sort { $0.pingMs < $1.pingMs }
+                if let fastestPing = buffer.first?.pingMs,
+                   let currentIdx = buffer.firstIndex(where: { $0.candidate.isCurrent }),
+                   currentIdx > 0,
+                   (buffer[currentIdx].pingMs - fastestPing) <= 150 {
+                    let preferredCurrent = buffer.remove(at: currentIdx)
+                    buffer.insert(preferredCurrent, at: 0)
+                }
+            }
+        }
+
+        func recordFailure(reason: String, isCurrent: Bool) {
+            step1LastFailureDetail = reason
+            if isCurrent {
+                step1CurrentServerFailureReason = reason
+            }
+        }
+
+        func finish() {
+            guard !isFinished else { return }
+            isFinished = true
+            if let waiter = self.waiter {
+                self.waiter = nil
+                waiter.resume(returning: nil)
+            }
+        }
+
+        func next() async -> AliveV3ServerEntry? {
+            if Task.isCancelled {
+                finish()
+                return nil
+            }
+            if !buffer.isEmpty {
+                return buffer.removeFirst()
+            }
+            if isFinished {
+                return nil
+            }
+            return await withTaskCancellationHandler {
+                await withCheckedContinuation { continuation in
+                    if self.isFinished || Task.isCancelled {
+                        continuation.resume(returning: nil)
+                    } else {
+                        self.waiter = continuation
+                    }
+                }
+            } onCancel: { [weak self] in
+                Task { @MainActor [weak self] in
+                    self?.finish()
+                }
+            }
+        }
+    }
+
     private init() {}
 
     private func hasActiveAppRefreshOrInstall(includeStoreApps: Bool = true) -> Bool
@@ -1540,7 +1612,7 @@ final class SystemDiagnosticEngine
 
     private nonisolated static func probeV3ClientInfo(
         candidate: V3ServerProbeCandidate,
-        timeout: TimeInterval = 2.0
+        timeout: TimeInterval = 5.0
     ) async -> V3ClientInfoProbeOutcome
     {
         if Task.isCancelled {
@@ -1591,13 +1663,18 @@ final class SystemDiagnosticEngine
             }
 
             guard !data.isEmpty,
-                  let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-                return .legacyOrInvalid(candidate: candidate, isLegacyV1: true, reason: "Thiếu JSON /v3/client_info")
+                  let rawBody = String(data: data, encoding: .utf8),
+                  rawBody.contains("client_info") else {
+                return .legacyOrInvalid(candidate: candidate, isLegacyV1: true, reason: "Dữ liệu trả về không có chữ client_info")
             }
 
-            let rawClientInfo = (json["client_info"] as? String) ?? (json["clientInfo"] as? String)
-            guard let clientInfo = rawClientInfo?.trimmingCharacters(in: .whitespacesAndNewlines),
-                  !clientInfo.isEmpty else {
+            guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let rawClientInfo = json["client_info"] as? String else {
+                return .legacyOrInvalid(candidate: candidate, isLegacyV1: true, reason: "JSON /v3/client_info không hợp lệ")
+            }
+
+            let clientInfo = rawClientInfo.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !clientInfo.isEmpty else {
                 return .legacyOrInvalid(candidate: candidate, isLegacyV1: true, reason: "Trường client_info rỗng")
             }
 
@@ -1615,7 +1692,7 @@ final class SystemDiagnosticEngine
             if error is CancellationError || (nsErr.domain == NSURLErrorDomain && nsErr.code == NSURLErrorCancelled) {
                 return .cancelled
             }
-            return .networkFailure(candidate: candidate, reason: "Không phản hồi (\(conciseErrorText(error)))")
+            return .networkFailure(candidate: candidate, reason: "Quá 5s không phản hồi (\(conciseErrorText(error)))")
         }
     }
 
@@ -1919,108 +1996,68 @@ final class SystemDiagnosticEngine
         }
 
         let totalProbeCount = probeCandidates.count
-        onProgress("Bước 1/3: Đang dò đồng loạt \(totalProbeCount) máy chủ chuẩn V3 (/v3/client_info)...")
+        onProgress("Bước 1/3: Đang dò song song \(totalProbeCount) máy chủ chuẩn V3 (/v3/client_info • tối đa 5s)...")
 
-        var aliveV3Servers: [AliveV3ServerEntry] = []
-        var lastFailureDetail: String = "Không có máy chủ V3 phản hồi"
+        let v3Queue = V3StreamingQueue()
+        let fallbackUserAgent = baseHeaders.userAgent
+        var lastFailureDetail: String? = nil
         var currentServerFailureReason: String? = nil
 
-        await withTaskGroup(of: V3ClientInfoProbeOutcome.self) { group in
-            for cand in probeCandidates {
-                group.addTask {
-                    await Self.probeV3ClientInfo(candidate: cand, timeout: 2.0)
-                }
-            }
-
-            for await outcome in group {
-                if Task.isCancelled {
-                    group.cancelAll()
-                    break
+        let producerTask = Task { @MainActor in
+            await withTaskGroup(of: V3ClientInfoProbeOutcome.self) { group in
+                for cand in probeCandidates {
+                    group.addTask {
+                        await Self.probeV3ClientInfo(candidate: cand, timeout: 5.0)
+                    }
                 }
 
-                switch outcome {
-                case .aliveV3(let cand, let clientInfo, let userAgent, let pingMs):
-                    let resolvedUA: String = userAgent
-                        ?? AnisetteConfigManager.shared.cachedV3ClientMeta(forServerURL: cand.address)?.userAgent
-                        ?? baseHeaders.userAgent
-                        ?? "Xcode"
-                    AnisetteConfigManager.shared.saveCachedV3ClientMeta(
-                        CachedV3ServerClientMeta(
-                            clientInfo: clientInfo,
-                            userAgent: resolvedUA,
-                            updatedAt: Date()
-                        ),
-                        forServerURL: cand.address
-                    )
-                    aliveV3Servers.append(
-                        AliveV3ServerEntry(
-                            candidate: cand,
-                            clientInfo: clientInfo,
-                            userAgent: resolvedUA,
-                            pingMs: pingMs
+                for await outcome in group {
+                    if Task.isCancelled {
+                        group.cancelAll()
+                        break
+                    }
+
+                    switch outcome {
+                    case .aliveV3(let cand, let clientInfo, let userAgent, let pingMs):
+                        let resolvedUA: String = userAgent
+                            ?? AnisetteConfigManager.shared.cachedV3ClientMeta(forServerURL: cand.address)?.userAgent
+                            ?? fallbackUserAgent
+                            ?? "Xcode"
+                        AnisetteConfigManager.shared.saveCachedV3ClientMeta(
+                            CachedV3ServerClientMeta(
+                                clientInfo: clientInfo,
+                                userAgent: resolvedUA,
+                                updatedAt: Date()
+                            ),
+                            forServerURL: cand.address
                         )
-                    )
-                case .legacyOrInvalid(let cand, let isLegacyV1, let reason):
-                    lastFailureDetail = reason
-                    if cand.isCurrent {
-                        currentServerFailureReason = reason
+                        v3Queue.push(
+                            AliveV3ServerEntry(
+                                candidate: cand,
+                                clientInfo: clientInfo,
+                                userAgent: resolvedUA,
+                                pingMs: pingMs
+                            )
+                        )
+                    case .legacyOrInvalid(let cand, let isLegacyV1, let reason):
+                        v3Queue.recordFailure(reason: reason, isCurrent: cand.isCurrent)
+                        if isLegacyV1 {
+                            AnisetteConfigManager.shared.markServerCurrentlyLegacyV1(forServerURL: cand.address)
+                        }
+                    case .networkFailure(let cand, let reason):
+                        v3Queue.recordFailure(reason: reason, isCurrent: cand.isCurrent)
+                        AnisetteConfigManager.shared.recordServerTransientNetworkFailure(forServerURL: cand.address)
+                    case .cancelled:
+                        break
                     }
-                    if isLegacyV1 {
-                        AnisetteConfigManager.shared.markServerCurrentlyLegacyV1(forServerURL: cand.address)
-                    }
-                case .networkFailure(let cand, let reason):
-                    lastFailureDetail = reason
-                    if cand.isCurrent {
-                        currentServerFailureReason = reason
-                    }
-                    AnisetteConfigManager.shared.recordServerTransientNetworkFailure(forServerURL: cand.address)
-                case .cancelled:
-                    break
                 }
             }
+            v3Queue.finish()
         }
 
-        if Task.isCancelled {
-            return (
-                .idle,
-                nil,
-                .allServersFailed(failedServerLabel: failedCurrentLabel, totalScannedCount: 0, lastErrorDetail: "Đã dừng kiểm tra")
-            )
-        }
-
-        if !(await DiagnosticNetworkProbe.hasActiveInternetConnection()) {
-            return (
-                .warning("Thiết bị vừa mất kết nối mạng — Dừng kiểm tra máy chủ Anisette."),
-                nil,
-                .skippedNoNetwork
-            )
-        }
-
-        guard !aliveV3Servers.isEmpty else {
-            Task {
-                await AnisetteServersManager.shared.syncOnFailureIfNeeded()
-            }
-            let detail = currentServerFailureReason ?? lastFailureDetail
-            let noV3Summary = AnisetteScanSummary.allServersFailed(
-                failedServerLabel: failedCurrentLabel,
-                totalScannedCount: totalProbeCount,
-                lastErrorDetail: detail
-            )
-            onLiveSummaryUpdate?(noV3Summary)
-            return (
-                .failure("Cả \(totalProbeCount) máy chủ đều không đạt chuẩn V3 (/v3/client_info) hoặc đang ngưng phản hồi!"),
-                "Tất cả \(totalProbeCount) máy chủ Anisette hiện không phản hồi chuẩn V3 (\(detail)): Hãy kiểm tra lại mạng Wi-Fi/4G hoặc thử lại sau ít phút.",
-                noV3Summary
-            )
-        }
-
-        aliveV3Servers.sort { $0.pingMs < $1.pingMs }
-        if let fastestPing = aliveV3Servers.first?.pingMs,
-           let currentIdx = aliveV3Servers.firstIndex(where: { $0.candidate.isCurrent }),
-           currentIdx > 0,
-           (aliveV3Servers[currentIdx].pingMs - fastestPing) <= 150 {
-            let preferredCurrent = aliveV3Servers.remove(at: currentIdx)
-            aliveV3Servers.insert(preferredCurrent, at: 0)
+        defer {
+            producerTask.cancel()
+            v3Queue.finish()
         }
 
         let fetchServerOTPForSlot: @MainActor (AliveV3ServerEntry, GoldenAnisetteSlot) async throws -> (
@@ -2100,7 +2137,7 @@ final class SystemDiagnosticEngine
         var didAttemptTokenRecovery = false
         var didRecoverToken = false
 
-        serverLoop: for entry in aliveV3Servers {
+        serverLoop: while let entry = await v3Queue.next() {
             if Task.isCancelled {
                 break
             }
@@ -2469,10 +2506,39 @@ final class SystemDiagnosticEngine
             )
         }
 
+        if !(await DiagnosticNetworkProbe.hasActiveInternetConnection()) {
+            return (
+                .warning("Thiết bị vừa mất kết nối mạng — Dừng kiểm tra máy chủ Anisette."),
+                nil,
+                .skippedNoNetwork
+            )
+        }
+
+        if v3Queue.aliveV3Count == 0 {
+            Task {
+                await AnisetteServersManager.shared.syncOnFailureIfNeeded()
+            }
+            let detail = v3Queue.step1CurrentServerFailureReason ?? v3Queue.step1LastFailureDetail
+            let noV3Summary = AnisetteScanSummary.allServersFailed(
+                failedServerLabel: failedCurrentLabel,
+                totalScannedCount: totalProbeCount,
+                lastErrorDetail: detail
+            )
+            onLiveSummaryUpdate?(noV3Summary)
+            return (
+                .failure("Cả \(totalProbeCount) máy chủ đều không đạt chuẩn V3 (/v3/client_info) hoặc đang ngưng phản hồi!"),
+                "Tất cả \(totalProbeCount) máy chủ Anisette hiện không phản hồi chuẩn V3 (\(detail)): Hãy kiểm tra lại mạng Wi-Fi/4G hoặc thử lại sau ít phút.",
+                noV3Summary
+            )
+        }
+
         Task {
             await AnisetteServersManager.shared.syncOnFailureIfNeeded()
         }
-        let finalDetail = currentServerFailureReason ?? lastFailureDetail
+        let finalDetail = currentServerFailureReason
+            ?? v3Queue.step1CurrentServerFailureReason
+            ?? lastFailureDetail
+            ?? v3Queue.step1LastFailureDetail
         let allFailSummary = AnisetteScanSummary.allServersFailed(
             failedServerLabel: failedCurrentLabel,
             totalScannedCount: totalProbeCount,

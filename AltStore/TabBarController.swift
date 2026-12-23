@@ -2179,19 +2179,27 @@ final class SystemDiagnosticEngine
                 }
 
                 let makeProbeAccount: (String) -> ALTAccount = { dsid in
+                    let account = ALTAccount()
+                    var resolvedIdentifier = dsid
+                    var resolvedAppleID: String?
                     let context = DatabaseManager.shared.viewContext
-                    var dbResolved: ALTAccount?
                     context.performAndWait {
                         if let dbAccount = DatabaseManager.shared.activeAccount(in: context) {
-                            dbResolved = ALTAccount(account: dbAccount)
+                            let trimmedID = dbAccount.identifier.trimmingCharacters(in: .whitespacesAndNewlines)
+                            if !trimmedID.isEmpty {
+                                resolvedIdentifier = trimmedID
+                            }
+                            let trimmedAppleID = dbAccount.appleID.trimmingCharacters(in: .whitespacesAndNewlines)
+                            if !trimmedAppleID.isEmpty {
+                                resolvedAppleID = trimmedAppleID
+                            }
                         }
                     }
-                    if let dbResolved {
-                        return dbResolved
+                    account.identifier = resolvedIdentifier
+                    if let resolvedAppleID {
+                        account.appleID = resolvedAppleID
                     }
-                    let fallback = ALTAccount()
-                    fallback.identifier = dsid
-                    return fallback
+                    return account
                 }
 
                 let preparedCandidateForSRP = AnisettePreparedCandidate(

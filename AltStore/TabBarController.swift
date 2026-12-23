@@ -839,40 +839,110 @@ final class SystemDiagnosticEngine
         private var buffer: [AliveV3ServerEntry] = []
         private var isFinished: Bool = false
         private var waiter: CheckedContinuation<AliveV3ServerEntry?, Never>?
+        private let strictlyPreferCurrentIfAlive: Bool
+        private var waitingForCurrentProbe: Bool
+        private var graceTimeoutTask: Task<Void, Never>?
 
         var aliveV3Count: Int = 0
         var step1LastFailureDetail: String = "Không có máy chủ V3 phản hồi"
         var step1CurrentServerFailureReason: String? = nil
 
-        func push(_ entry: AliveV3ServerEntry) {
-            guard !isFinished else { return }
-            aliveV3Count += 1
-            if let waiter = self.waiter {
-                self.waiter = nil
-                waiter.resume(returning: entry)
-            } else {
-                buffer.append(entry)
-                buffer.sort { $0.pingMs < $1.pingMs }
-                if let fastestPing = buffer.first?.pingMs,
-                   let currentIdx = buffer.firstIndex(where: { $0.candidate.isCurrent }),
-                   currentIdx > 0,
-                   (buffer[currentIdx].pingMs - fastestPing) <= 150 {
+        init(hasCurrentCandidate: Bool, strictlyPreferCurrentIfAlive: Bool) {
+            self.waitingForCurrentProbe = hasCurrentCandidate
+            self.strictlyPreferCurrentIfAlive = strictlyPreferCurrentIfAlive
+        }
+
+        func startCurrentGraceTimer(seconds: TimeInterval) {
+            guard waitingForCurrentProbe else { return }
+            graceTimeoutTask?.cancel()
+            let ns = UInt64(max(0.1, seconds) * 1_000_000_000)
+            graceTimeoutTask = Task { @MainActor [weak self] in
+                try? await Task.sleep(nanoseconds: ns)
+                guard let self, !Task.isCancelled else { return }
+                self.releaseCurrentProbeHold()
+            }
+        }
+
+        func releaseCurrentProbeHold() {
+            guard waitingForCurrentProbe else { return }
+            waitingForCurrentProbe = false
+            graceTimeoutTask?.cancel()
+            graceTimeoutTask = nil
+            flushWaiterIfReady()
+        }
+
+        private func sortBuffer() {
+            buffer.sort { $0.pingMs < $1.pingMs }
+            if let currentIdx = buffer.firstIndex(where: { $0.candidate.isCurrent }), currentIdx > 0 {
+                let currentPing = buffer[currentIdx].pingMs
+                let fastestPing = buffer[0].pingMs
+                if strictlyPreferCurrentIfAlive || currentPing <= 600 || (currentPing - fastestPing) <= 250 {
                     let preferredCurrent = buffer.remove(at: currentIdx)
                     buffer.insert(preferredCurrent, at: 0)
                 }
             }
         }
 
+        private func flushWaiterIfReady() {
+            guard let waiter = self.waiter else { return }
+            if !waitingForCurrentProbe {
+                if !buffer.isEmpty {
+                    self.waiter = nil
+                    let nextEntry = buffer.removeFirst()
+                    waiter.resume(returning: nextEntry)
+                } else if isFinished {
+                    self.waiter = nil
+                    waiter.resume(returning: nil)
+                }
+            } else if isFinished {
+                waitingForCurrentProbe = false
+                self.waiter = nil
+                let nextEntry = buffer.isEmpty ? nil : buffer.removeFirst()
+                waiter.resume(returning: nextEntry)
+            }
+        }
+
+        func push(_ entry: AliveV3ServerEntry) {
+            guard !isFinished else { return }
+            aliveV3Count += 1
+            buffer.append(entry)
+            sortBuffer()
+            if entry.candidate.isCurrent {
+                waitingForCurrentProbe = false
+                graceTimeoutTask?.cancel()
+                graceTimeoutTask = nil
+            }
+            flushWaiterIfReady()
+        }
+
         func recordFailure(reason: String, isCurrent: Bool) {
             step1LastFailureDetail = reason
             if isCurrent {
                 step1CurrentServerFailureReason = reason
+                if waitingForCurrentProbe {
+                    waitingForCurrentProbe = false
+                    graceTimeoutTask?.cancel()
+                    graceTimeoutTask = nil
+                    flushWaiterIfReady()
+                }
             }
         }
 
-        func finish() {
+        func finishProbing() {
             guard !isFinished else { return }
             isFinished = true
+            waitingForCurrentProbe = false
+            graceTimeoutTask?.cancel()
+            graceTimeoutTask = nil
+            flushWaiterIfReady()
+        }
+
+        func abort() {
+            isFinished = true
+            waitingForCurrentProbe = false
+            graceTimeoutTask?.cancel()
+            graceTimeoutTask = nil
+            buffer.removeAll()
             if let waiter = self.waiter {
                 self.waiter = nil
                 waiter.resume(returning: nil)
@@ -881,18 +951,24 @@ final class SystemDiagnosticEngine
 
         func next() async -> AliveV3ServerEntry? {
             if Task.isCancelled {
-                finish()
+                abort()
                 return nil
             }
-            if !buffer.isEmpty {
-                return buffer.removeFirst()
-            }
-            if isFinished {
-                return nil
+            if !waitingForCurrentProbe {
+                if !buffer.isEmpty {
+                    return buffer.removeFirst()
+                }
+                if isFinished {
+                    return nil
+                }
             }
             return await withTaskCancellationHandler {
                 await withCheckedContinuation { continuation in
-                    if self.isFinished || Task.isCancelled {
+                    if Task.isCancelled {
+                        continuation.resume(returning: nil)
+                    } else if !self.waitingForCurrentProbe && !self.buffer.isEmpty {
+                        continuation.resume(returning: self.buffer.removeFirst())
+                    } else if self.isFinished {
                         continuation.resume(returning: nil)
                     } else {
                         self.waiter = continuation
@@ -900,7 +976,7 @@ final class SystemDiagnosticEngine
                 }
             } onCancel: { [weak self] in
                 Task { @MainActor [weak self] in
-                    self?.finish()
+                    self?.abort()
                 }
             }
         }
@@ -993,8 +1069,8 @@ final class SystemDiagnosticEngine
         isRunning = isRunningFullDiagnostic
 
         if dismissPopup {
-            if let popup = activeStartupPopup, !popup.isBeingDismissed {
-                popup.dismiss(animated: false)
+            if let popup = activeStartupPopup, !popup.isDismissingBanner {
+                popup.dismissBanner(animated: false)
             }
             activeStartupPopup = nil
             isPresentingStartupPopup = false
@@ -1162,25 +1238,21 @@ final class SystemDiagnosticEngine
 
         let bannerInfo = self.latestHealthyBannerInfo
 
-        if let existingPopup = activeStartupPopup, !existingPopup.isBeingDismissed {
-            if existingPopup.presentingViewController != nil || isPresentingStartupPopup {
+        if let existingPopup = activeStartupPopup, !existingPopup.isDismissingBanner {
+            if existingPopup.parent != nil || existingPopup.viewIfLoaded?.superview != nil || isPresentingStartupPopup {
                 existingPopup.updateSummary(summary, healthyBannerInfo: bannerInfo)
                 return
             }
         }
 
         let presenter = tabBarController.topMostPresenter()
-        if let presentedPopup = presenter as? SystemDiagnosticStartupPopupViewController, !presentedPopup.isBeingDismissed {
-            activeStartupPopup = presentedPopup
-            presentedPopup.updateSummary(summary, healthyBannerInfo: bannerInfo)
-            return
-        }
         if presenter is SystemDiagnosticViewController || presenter is UIAlertController {
             return
         }
-        guard presenter.presentedViewController == nil,
-              !presenter.isBeingPresented,
-              !presenter.isBeingDismissed else {
+        guard presenter === tabBarController,
+              tabBarController.presentedViewController == nil,
+              !tabBarController.isBeingPresented,
+              !tabBarController.isBeingDismissed else {
             return
         }
 
@@ -1205,6 +1277,8 @@ final class SystemDiagnosticEngine
             },
             onOpenFullDoctor: { [weak self, weak tabBarController] in
                 self?.cancelBackgroundStartupCheck(dismissPopup: false)
+                self?.activeStartupPopup = nil
+                self?.isPresentingStartupPopup = false
                 tabBarController?.navigateToSystemDiagnostic()
             },
             onDismissCancelScan: { [weak self, weak tabBarController] in
@@ -1221,15 +1295,12 @@ final class SystemDiagnosticEngine
         )
         activeStartupPopup = popup
         isPresentingStartupPopup = true
-        popup.modalPresentationStyle = .overFullScreen
-        popup.modalTransitionStyle = .crossDissolve
-        presenter.present(popup, animated: true) { [weak self, weak popup] in
-            guard let self else { return }
-            self.isPresentingStartupPopup = false
-            if popup?.presentingViewController == nil {
-                self.activeStartupPopup = nil
-            }
-        }
+        tabBarController.addChild(popup)
+        popup.view.frame = tabBarController.view.bounds
+        popup.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        tabBarController.view.addSubview(popup.view)
+        popup.didMove(toParent: tabBarController)
+        isPresentingStartupPopup = false
     }
 
     func executeDiagnosticFlow(
@@ -1961,7 +2032,10 @@ final class SystemDiagnosticEngine
             )
         }
 
-        if localServerItems.count <= 1 && scanAlternativesIfCurrentFails {
+        let visibleLocalCount = localServerItems.reduce(into: 0) { count, item in
+            if !item.isHidden { count += 1 }
+        }
+        if visibleLocalCount <= 1 && scanAlternativesIfCurrentFails {
             if let synced = try? await runMainActorWithTimeout(seconds: 1.8, operation: {
                 try await AnisetteServersManager.shared.syncWithRemote()
             }), !synced.isEmpty {
@@ -1972,7 +2046,8 @@ final class SystemDiagnosticEngine
 
         let initialCurrent = resolveCurrentAnisetteServer(cachedItems: localServerItems)
         let failedCurrentLabel = DiagnosticSerialHelper.conciseServerName(initialCurrent?.name ?? "Chưa cấu hình")
-        let allowScanAlternatives = scanAlternativesIfCurrentFails && !(isBackgroundCheck && UserDefaults.standard.disableAnisetteRotation)
+        let isRotationLocked = UserDefaults.standard.disableAnisetteRotation
+        let allowScanAlternatives = scanAlternativesIfCurrentFails
 
         let probeCandidates = buildProbeCandidates(
             localItems: localServerItems,
@@ -1998,7 +2073,15 @@ final class SystemDiagnosticEngine
         let totalProbeCount = probeCandidates.count
         onProgress("Bước 1/3: Đang dò song song \(totalProbeCount) máy chủ chuẩn V3 (/v3/client_info • tối đa 5s)...")
 
-        let v3Queue = V3StreamingQueue()
+        let hasCurrentCandidate = probeCandidates.contains(where: { $0.isCurrent })
+        let v3Queue = V3StreamingQueue(
+            hasCurrentCandidate: hasCurrentCandidate,
+            strictlyPreferCurrentIfAlive: isRotationLocked
+        )
+        if hasCurrentCandidate && !isRotationLocked {
+            v3Queue.startCurrentGraceTimer(seconds: 1.2)
+        }
+
         let fallbackUserAgent = baseHeaders.userAgent
         var lastFailureDetail: String? = nil
         var currentServerFailureReason: String? = nil
@@ -2052,12 +2135,12 @@ final class SystemDiagnosticEngine
                     }
                 }
             }
-            v3Queue.finish()
+            v3Queue.finishProbing()
         }
 
         defer {
             producerTask.cancel()
-            v3Queue.finish()
+            v3Queue.abort()
         }
 
         let fetchServerOTPForSlot: @MainActor (AliveV3ServerEntry, GoldenAnisetteSlot) async throws -> (
@@ -2745,6 +2828,21 @@ private func makeHealthyServerActionButton(
 
 
 @MainActor
+private final class TopBannerPassthroughView: UIView
+{
+    weak var interactiveCardView: UIView?
+
+    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool
+    {
+        guard let card = interactiveCardView, !card.isHidden, card.alpha > 0.01 else {
+            return false
+        }
+        let converted = convert(point, to: card)
+        return card.bounds.contains(converted)
+    }
+}
+
+@MainActor
 private final class SystemDiagnosticStartupPopupViewController: UIViewController
 {
     private var summary: AnisetteScanSummary
@@ -2753,15 +2851,23 @@ private final class SystemDiagnosticStartupPopupViewController: UIViewController
     private let onOpenFullDoctor: () -> Void
     private let onDismissCancelScan: () -> Void
 
-    private let dimView = UIView()
+    fileprivate private(set) var isDismissingBanner = false
+
+    private let shadowWrapper = UIView()
     private let cardView = UIView()
-    private let headerSubLabel = UILabel()
+    private let mainVStack = UIStackView()
+
+    private let doctorIconView = UIImageView()
+    private let headerTitleLabel = UILabel()
+    private let headerDoctorBtn = UIButton(type: .system)
+    private let headerCloseBtn = UIButton(type: .system)
+
+    private let bodyWrapper = UIView()
     private let bodyStack = UIStackView()
+
+    private let footerWrapper = UIView()
     private let closeBtn = UIButton(type: .system)
     private let primaryActionBtn = UIButton(type: .system)
-
-    private let failedBannerBox = UIView()
-    private let failedBannerLabel = UILabel()
 
     private let scanContainerBox = UIView()
     private let scanInnerStack = UIStackView()
@@ -2800,6 +2906,14 @@ private final class SystemDiagnosticStartupPopupViewController: UIViewController
         fatalError("init(coder:) has not been implemented")
     }
 
+    override func loadView()
+    {
+        let passthrough = TopBannerPassthroughView(frame: UIScreen.main.bounds)
+        passthrough.backgroundColor = .clear
+        passthrough.interactiveCardView = cardView
+        self.view = passthrough
+    }
+
     override func viewDidLoad()
     {
         super.viewDidLoad()
@@ -2818,19 +2932,64 @@ private final class SystemDiagnosticStartupPopupViewController: UIViewController
     {
         super.traitCollectionDidChange(previousTraitCollection)
         guard previousTraitCollection?.hasDifferentColorAppearance(comparedTo: traitCollection) == true else { return }
+        shadowWrapper.layer.shadowOpacity = traitCollection.userInterfaceStyle == .dark ? 0.42 : 0.16
         cardView.layer.borderColor = DiagnosticCSSTheme.popupBorder.resolvedColor(with: traitCollection).cgColor
         closeBtn.layer.borderColor = DiagnosticCSSTheme.border.resolvedColor(with: traitCollection).cgColor
-        failedBannerBox.layer.borderColor = DiagnosticCSSTheme.red.withAlphaComponent(0.35).resolvedColor(with: traitCollection).cgColor
         renderCurrentSummaryState(animatedLayout: false, resetAutoDismissTimer: false)
     }
 
     func updateSummary(_ newSummary: AnisetteScanSummary, healthyBannerInfo: StartupHealthyBannerInfo? = nil)
     {
-        guard !didSelectServerAndClosing else { return }
+        guard !didSelectServerAndClosing && !isDismissingBanner else { return }
         self.summary = newSummary
         self.healthyBannerInfo = healthyBannerInfo
         guard isViewLoaded else { return }
         renderCurrentSummaryState(animatedLayout: true, resetAutoDismissTimer: true)
+    }
+
+    fileprivate func dismissBanner(animated: Bool, completion: (() -> Void)? = nil)
+    {
+        guard !isDismissingBanner else {
+            completion?()
+            return
+        }
+        isDismissingBanner = true
+        stopAutoDismissTimer()
+
+        let finishRemoval = { [weak self] in
+            guard let self else {
+                completion?()
+                return
+            }
+            if self.parent != nil {
+                self.willMove(toParent: nil)
+                self.view.removeFromSuperview()
+                self.removeFromParent()
+            } else if self.presentingViewController != nil {
+                self.dismiss(animated: false)
+            } else {
+                self.view.removeFromSuperview()
+            }
+            completion?()
+        }
+
+        guard animated, isViewLoaded, view.window != nil else {
+            finishRemoval()
+            return
+        }
+
+        UIView.animate(
+            withDuration: 0.22,
+            delay: 0,
+            options: [.beginFromCurrentState, .curveEaseIn],
+            animations: {
+                self.shadowWrapper.transform = CGAffineTransform(translationX: 0, y: -150).scaledBy(x: 0.96, y: 0.96)
+                self.shadowWrapper.alpha = 0
+            },
+            completion: { _ in
+                finishRemoval()
+            }
+        )
     }
 
     private func stopAutoDismissTimer()
@@ -2843,35 +3002,56 @@ private final class SystemDiagnosticStartupPopupViewController: UIViewController
     {
         stopAutoDismissTimer()
         remainingAutoDismissSeconds = 5
+        headerCloseBtn.setTitle("Đóng 5s", for: .normal)
         closeBtn.setTitle("Đóng (5s)", for: .normal)
 
         autoDismissTask = Task { @MainActor [weak self] in
             for sec in stride(from: 4, through: 1, by: -1) {
                 try? await Task.sleep(nanoseconds: 1_000_000_000)
-                guard let self, !Task.isCancelled, !self.didSelectServerAndClosing else { return }
+                guard let self, !Task.isCancelled, !self.didSelectServerAndClosing, !self.isDismissingBanner else { return }
                 self.remainingAutoDismissSeconds = sec
+                self.headerCloseBtn.setTitle("Đóng \(sec)s", for: .normal)
                 self.closeBtn.setTitle("Đóng (\(sec)s)", for: .normal)
             }
             try? await Task.sleep(nanoseconds: 1_000_000_000)
-            guard let self, !Task.isCancelled, !self.didSelectServerAndClosing else { return }
+            guard let self, !Task.isCancelled, !self.didSelectServerAndClosing, !self.isDismissingBanner else { return }
             self.onDismissCancelScan()
-            self.dismiss(animated: true)
+            self.dismissBanner(animated: true)
         }
+    }
+
+    private func updateHeaderSymbol(_ symbolName: String)
+    {
+        let cfg = UIImage.SymbolConfiguration(pointSize: 12.5, weight: .bold)
+        doctorIconView.image = UIImage(systemName: symbolName, withConfiguration: cfg)
     }
 
     private func setupPopupUI()
     {
-        dimView.translatesAutoresizingMaskIntoConstraints = false
-        dimView.backgroundColor = DiagnosticCSSTheme.dimBackdrop
-        view.addSubview(dimView)
+        shadowWrapper.translatesAutoresizingMaskIntoConstraints = false
+        shadowWrapper.backgroundColor = .clear
+        shadowWrapper.layer.shadowColor = UIColor.black.cgColor
+        shadowWrapper.layer.shadowOffset = CGSize(width: 0, height: 6)
+        shadowWrapper.layer.shadowRadius = 14
+        shadowWrapper.layer.shadowOpacity = traitCollection.userInterfaceStyle == .dark ? 0.42 : 0.16
+        view.addSubview(shadowWrapper)
 
         cardView.translatesAutoresizingMaskIntoConstraints = false
         cardView.backgroundColor = DiagnosticCSSTheme.cardBackground
-        cardView.layer.cornerRadius = 22
+        cardView.layer.cornerRadius = 16
         cardView.layer.masksToBounds = true
-        cardView.layer.borderWidth = 1.2
+        cardView.layer.borderWidth = 1.15
         cardView.layer.borderColor = DiagnosticCSSTheme.popupBorder.resolvedColor(with: traitCollection).cgColor
-        view.addSubview(cardView)
+        shadowWrapper.addSubview(cardView)
+
+        let swipeUp = UISwipeGestureRecognizer(target: self, action: #selector(handleDismissTapped))
+        swipeUp.direction = .up
+        cardView.addGestureRecognizer(swipeUp)
+
+        mainVStack.translatesAutoresizingMaskIntoConstraints = false
+        mainVStack.axis = .vertical
+        mainVStack.spacing = 0
+        cardView.addSubview(mainVStack)
 
         let headerBox = DiagnosticHeroGradientView()
         headerBox.translatesAutoresizingMaskIntoConstraints = false
@@ -2879,130 +3059,150 @@ private final class SystemDiagnosticStartupPopupViewController: UIViewController
         let doctorIconContainer = UIView()
         doctorIconContainer.translatesAutoresizingMaskIntoConstraints = false
         doctorIconContainer.backgroundColor = UIColor.white.withAlphaComponent(0.22)
-        doctorIconContainer.layer.cornerRadius = 15
+        doctorIconContainer.layer.cornerRadius = 8
         doctorIconContainer.layer.borderWidth = 1.0
-        doctorIconContainer.layer.borderColor = UIColor.white.withAlphaComponent(0.45).cgColor
+        doctorIconContainer.layer.borderColor = UIColor.white.withAlphaComponent(0.42).cgColor
 
-        let doctorIconView = UIImageView()
         doctorIconView.translatesAutoresizingMaskIntoConstraints = false
-        let docSymCfg = UIImage.SymbolConfiguration(pointSize: 15, weight: .bold)
-        doctorIconView.image = UIImage(systemName: "stethoscope", withConfiguration: docSymCfg)
+        updateHeaderSymbol("checkmark.shield.fill")
         doctorIconView.tintColor = .white
         doctorIconView.contentMode = .scaleAspectFit
         doctorIconContainer.addSubview(doctorIconView)
 
-        let headerTitle = UILabel()
-        headerTitle.translatesAutoresizingMaskIntoConstraints = false
-        headerTitle.text = "Kiểm Tra Máy Chủ Anisette"
-        headerTitle.font = UIFont.systemFont(ofSize: 17.5, weight: .heavy)
-        headerTitle.textColor = .white
-        headerTitle.textAlignment = .left
-        headerTitle.numberOfLines = 1
-        headerTitle.adjustsFontSizeToFitWidth = true
-        headerTitle.minimumScaleFactor = 0.82
-        headerTitle.setContentCompressionResistancePriority(.required, for: .horizontal)
-        headerTitle.setContentCompressionResistancePriority(.required, for: .vertical)
+        headerTitleLabel.translatesAutoresizingMaskIntoConstraints = false
+        headerTitleLabel.text = "Anisette V3 Sẵn Sàng"
+        headerTitleLabel.font = UIFont.systemFont(ofSize: 14, weight: .heavy)
+        headerTitleLabel.textColor = .white
+        headerTitleLabel.textAlignment = .left
+        headerTitleLabel.numberOfLines = 1
+        headerTitleLabel.adjustsFontSizeToFitWidth = true
+        headerTitleLabel.minimumScaleFactor = 0.80
+        headerTitleLabel.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        headerTitleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
-        let titleRow = UIStackView(arrangedSubviews: [doctorIconContainer, headerTitle])
-        titleRow.translatesAutoresizingMaskIntoConstraints = false
-        titleRow.axis = .horizontal
-        titleRow.alignment = .center
-        titleRow.spacing = 9
+        headerDoctorBtn.translatesAutoresizingMaskIntoConstraints = false
+        headerDoctorBtn.setTitle("Khám", for: .normal)
+        headerDoctorBtn.titleLabel?.font = UIFont.systemFont(ofSize: 12, weight: .bold)
+        headerDoctorBtn.setTitleColor(.white, for: .normal)
+        headerDoctorBtn.backgroundColor = UIColor.white.withAlphaComponent(0.20)
+        headerDoctorBtn.layer.cornerRadius = 8.5
+        headerDoctorBtn.layer.borderWidth = 1.0
+        headerDoctorBtn.layer.borderColor = UIColor.white.withAlphaComponent(0.38).cgColor
+        headerDoctorBtn.addTarget(self, action: #selector(handlePrimaryActionTapped(_:)), for: .touchUpInside)
 
-        headerSubLabel.translatesAutoresizingMaskIntoConstraints = false
-        headerSubLabel.font = UIFont.monospacedDigitSystemFont(ofSize: 12.5, weight: .semibold)
-        headerSubLabel.textColor = UIColor.white.withAlphaComponent(0.95)
-        headerSubLabel.textAlignment = .center
-        headerSubLabel.numberOfLines = 1
-        headerSubLabel.lineBreakMode = .byTruncatingTail
-        headerSubLabel.adjustsFontSizeToFitWidth = true
-        headerSubLabel.minimumScaleFactor = 0.84
-        headerSubLabel.setContentCompressionResistancePriority(.required, for: .vertical)
+        headerCloseBtn.translatesAutoresizingMaskIntoConstraints = false
+        headerCloseBtn.setTitle("Đóng 5s", for: .normal)
+        headerCloseBtn.titleLabel?.font = UIFont.monospacedDigitSystemFont(ofSize: 12, weight: .bold)
+        headerCloseBtn.setTitleColor(.white, for: .normal)
+        headerCloseBtn.backgroundColor = UIColor.white.withAlphaComponent(0.24)
+        headerCloseBtn.layer.cornerRadius = 8.5
+        headerCloseBtn.layer.borderWidth = 1.0
+        headerCloseBtn.layer.borderColor = UIColor.white.withAlphaComponent(0.45).cgColor
+        headerCloseBtn.addTarget(self, action: #selector(handleDismissTapped), for: .touchUpInside)
 
-        headerBox.addSubview(titleRow)
-        headerBox.addSubview(headerSubLabel)
-        cardView.addSubview(headerBox)
+        let headerRow = UIStackView(arrangedSubviews: [doctorIconContainer, headerTitleLabel, headerDoctorBtn, headerCloseBtn])
+        headerRow.translatesAutoresizingMaskIntoConstraints = false
+        headerRow.axis = .horizontal
+        headerRow.alignment = .center
+        headerRow.spacing = 7
+        headerBox.addSubview(headerRow)
+
+        bodyWrapper.translatesAutoresizingMaskIntoConstraints = false
+        bodyWrapper.backgroundColor = .clear
 
         let scroll = UIScrollView()
         scroll.translatesAutoresizingMaskIntoConstraints = false
         scroll.showsVerticalScrollIndicator = true
-        cardView.addSubview(scroll)
+        bodyWrapper.addSubview(scroll)
 
         bodyStack.translatesAutoresizingMaskIntoConstraints = false
         bodyStack.axis = .vertical
-        bodyStack.spacing = 10
+        bodyStack.spacing = 8
         scroll.addSubview(bodyStack)
+
+        footerWrapper.translatesAutoresizingMaskIntoConstraints = false
+        footerWrapper.backgroundColor = .clear
 
         let footerStack = UIStackView()
         footerStack.translatesAutoresizingMaskIntoConstraints = false
         footerStack.axis = .horizontal
-        footerStack.spacing = 10
+        footerStack.spacing = 8
         footerStack.distribution = .fillEqually
 
-        closeBtn.setTitle("Để sau", for: .normal)
-        closeBtn.titleLabel?.font = UIFont.monospacedDigitSystemFont(ofSize: 14.5, weight: .bold)
+        closeBtn.setTitle("Đóng", for: .normal)
+        closeBtn.titleLabel?.font = UIFont.monospacedDigitSystemFont(ofSize: 13.5, weight: .bold)
         closeBtn.setTitleColor(DiagnosticCSSTheme.pureBlack, for: .normal)
         closeBtn.backgroundColor = DiagnosticCSSTheme.light
-        closeBtn.layer.cornerRadius = 12
+        closeBtn.layer.cornerRadius = 10
         closeBtn.layer.borderWidth = 1.0
         closeBtn.layer.borderColor = DiagnosticCSSTheme.border.resolvedColor(with: traitCollection).cgColor
-        closeBtn.heightAnchor.constraint(equalToConstant: 44).isActive = true
         closeBtn.addTarget(self, action: #selector(handleDismissTapped), for: .touchUpInside)
 
-        primaryActionBtn.titleLabel?.font = UIFont.systemFont(ofSize: 14.5, weight: .heavy)
+        primaryActionBtn.titleLabel?.font = UIFont.systemFont(ofSize: 13.5, weight: .heavy)
         primaryActionBtn.setTitleColor(DiagnosticCSSTheme.white, for: .normal)
         primaryActionBtn.backgroundColor = DiagnosticCSSTheme.blue
-        primaryActionBtn.layer.cornerRadius = 12
-        primaryActionBtn.layer.shadowColor = DiagnosticCSSTheme.blue.cgColor
-        primaryActionBtn.layer.shadowOffset = CGSize(width: 0, height: 3)
-        primaryActionBtn.layer.shadowRadius = 6
-        primaryActionBtn.layer.shadowOpacity = 0.25
-        primaryActionBtn.heightAnchor.constraint(equalToConstant: 44).isActive = true
+        primaryActionBtn.layer.cornerRadius = 10
         primaryActionBtn.addTarget(self, action: #selector(handlePrimaryActionTapped(_:)), for: .touchUpInside)
 
         footerStack.addArrangedSubview(closeBtn)
         footerStack.addArrangedSubview(primaryActionBtn)
-        cardView.addSubview(footerStack)
+        footerWrapper.addSubview(footerStack)
+
+        mainVStack.addArrangedSubview(headerBox)
+        mainVStack.addArrangedSubview(bodyWrapper)
+        mainVStack.addArrangedSubview(footerWrapper)
 
         let scrollHeightConstraint = scroll.heightAnchor.constraint(equalTo: bodyStack.heightAnchor)
         scrollHeightConstraint.priority = .defaultHigh
 
+        let scrollBottomConstraint = scroll.bottomAnchor.constraint(equalTo: bodyWrapper.bottomAnchor, constant: -8)
+        scrollBottomConstraint.priority = UILayoutPriority(999)
+
+        let footerBottomConstraint = footerStack.bottomAnchor.constraint(equalTo: footerWrapper.bottomAnchor, constant: -9)
+        footerBottomConstraint.priority = UILayoutPriority(999)
+
+        let footerBtnHeight = closeBtn.heightAnchor.constraint(equalToConstant: 36)
+        footerBtnHeight.priority = UILayoutPriority(999)
+
+        let primaryBtnHeight = primaryActionBtn.heightAnchor.constraint(equalToConstant: 36)
+        primaryBtnHeight.priority = UILayoutPriority(999)
+
         NSLayoutConstraint.activate([
-            dimView.topAnchor.constraint(equalTo: view.topAnchor),
-            dimView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            dimView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            dimView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            shadowWrapper.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 6),
+            shadowWrapper.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 12),
+            shadowWrapper.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -12),
+            shadowWrapper.heightAnchor.constraint(lessThanOrEqualTo: view.safeAreaLayoutGuide.heightAnchor, multiplier: 0.68),
 
-            cardView.centerXAnchor.constraint(equalTo: view.centerXAnchor),
-            cardView.centerYAnchor.constraint(equalTo: view.centerYAnchor),
-            cardView.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 20),
-            cardView.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -20),
-            cardView.heightAnchor.constraint(lessThanOrEqualTo: view.safeAreaLayoutGuide.heightAnchor, multiplier: 0.82),
+            cardView.topAnchor.constraint(equalTo: shadowWrapper.topAnchor),
+            cardView.leadingAnchor.constraint(equalTo: shadowWrapper.leadingAnchor),
+            cardView.trailingAnchor.constraint(equalTo: shadowWrapper.trailingAnchor),
+            cardView.bottomAnchor.constraint(equalTo: shadowWrapper.bottomAnchor),
 
-            headerBox.topAnchor.constraint(equalTo: cardView.topAnchor),
-            headerBox.leadingAnchor.constraint(equalTo: cardView.leadingAnchor),
-            headerBox.trailingAnchor.constraint(equalTo: cardView.trailingAnchor),
+            mainVStack.topAnchor.constraint(equalTo: cardView.topAnchor),
+            mainVStack.leadingAnchor.constraint(equalTo: cardView.leadingAnchor),
+            mainVStack.trailingAnchor.constraint(equalTo: cardView.trailingAnchor),
+            mainVStack.bottomAnchor.constraint(equalTo: cardView.bottomAnchor),
 
-            doctorIconContainer.widthAnchor.constraint(equalToConstant: 30),
-            doctorIconContainer.heightAnchor.constraint(equalToConstant: 30),
+            doctorIconContainer.widthAnchor.constraint(equalToConstant: 24),
+            doctorIconContainer.heightAnchor.constraint(equalToConstant: 24),
             doctorIconView.centerXAnchor.constraint(equalTo: doctorIconContainer.centerXAnchor),
             doctorIconView.centerYAnchor.constraint(equalTo: doctorIconContainer.centerYAnchor),
 
-            titleRow.topAnchor.constraint(equalTo: headerBox.topAnchor, constant: 15),
-            titleRow.centerXAnchor.constraint(equalTo: headerBox.centerXAnchor),
-            titleRow.leadingAnchor.constraint(greaterThanOrEqualTo: headerBox.leadingAnchor, constant: 14),
-            titleRow.trailingAnchor.constraint(lessThanOrEqualTo: headerBox.trailingAnchor, constant: -14),
+            headerDoctorBtn.widthAnchor.constraint(equalToConstant: 50),
+            headerDoctorBtn.heightAnchor.constraint(equalToConstant: 26),
 
-            headerSubLabel.topAnchor.constraint(equalTo: titleRow.bottomAnchor, constant: 5),
-            headerSubLabel.leadingAnchor.constraint(equalTo: headerBox.leadingAnchor, constant: 14),
-            headerSubLabel.trailingAnchor.constraint(equalTo: headerBox.trailingAnchor, constant: -14),
-            headerSubLabel.heightAnchor.constraint(equalToConstant: 18),
-            headerSubLabel.bottomAnchor.constraint(equalTo: headerBox.bottomAnchor, constant: -13),
+            headerCloseBtn.widthAnchor.constraint(equalToConstant: 66),
+            headerCloseBtn.heightAnchor.constraint(equalToConstant: 26),
 
-            scroll.topAnchor.constraint(equalTo: headerBox.bottomAnchor, constant: 14),
-            scroll.leadingAnchor.constraint(equalTo: cardView.leadingAnchor, constant: 14),
-            scroll.trailingAnchor.constraint(equalTo: cardView.trailingAnchor, constant: -14),
-            scroll.bottomAnchor.constraint(equalTo: footerStack.topAnchor, constant: -14),
+            headerRow.topAnchor.constraint(equalTo: headerBox.topAnchor, constant: 8),
+            headerRow.leadingAnchor.constraint(equalTo: headerBox.leadingAnchor, constant: 10),
+            headerRow.trailingAnchor.constraint(equalTo: headerBox.trailingAnchor, constant: -10),
+            headerRow.bottomAnchor.constraint(equalTo: headerBox.bottomAnchor, constant: -8),
+
+            scroll.topAnchor.constraint(equalTo: bodyWrapper.topAnchor, constant: 8),
+            scroll.leadingAnchor.constraint(equalTo: bodyWrapper.leadingAnchor, constant: 10),
+            scroll.trailingAnchor.constraint(equalTo: bodyWrapper.trailingAnchor, constant: -10),
+            scrollBottomConstraint,
 
             bodyStack.topAnchor.constraint(equalTo: scroll.topAnchor),
             bodyStack.leadingAnchor.constraint(equalTo: scroll.leadingAnchor),
@@ -3011,49 +3211,39 @@ private final class SystemDiagnosticStartupPopupViewController: UIViewController
             bodyStack.widthAnchor.constraint(equalTo: scroll.widthAnchor),
             scrollHeightConstraint,
 
-            footerStack.leadingAnchor.constraint(equalTo: cardView.leadingAnchor, constant: 14),
-            footerStack.trailingAnchor.constraint(equalTo: cardView.trailingAnchor, constant: -14),
-            footerStack.bottomAnchor.constraint(equalTo: cardView.bottomAnchor, constant: -14)
+            footerStack.topAnchor.constraint(equalTo: footerWrapper.topAnchor, constant: 0),
+            footerStack.leadingAnchor.constraint(equalTo: footerWrapper.leadingAnchor, constant: 10),
+            footerStack.trailingAnchor.constraint(equalTo: footerWrapper.trailingAnchor, constant: -10),
+            footerBottomConstraint,
+            footerBtnHeight,
+            primaryBtnHeight
         ])
 
-        cardView.transform = CGAffineTransform(scaleX: 0.93, y: 0.93)
-        cardView.alpha = 0
-        UIView.animate(withDuration: 0.26, delay: 0, usingSpringWithDamping: 0.84, initialSpringVelocity: 0.5, options: .curveEaseOut) {
-            self.cardView.transform = .identity
-            self.cardView.alpha = 1
+        shadowWrapper.transform = CGAffineTransform(translationX: 0, y: -130).scaledBy(x: 0.96, y: 0.96)
+        shadowWrapper.alpha = 0
+        UIView.animate(
+            withDuration: 0.34,
+            delay: 0,
+            usingSpringWithDamping: 0.82,
+            initialSpringVelocity: 0.6,
+            options: [.curveEaseOut, .allowUserInteraction]
+        ) {
+            self.shadowWrapper.transform = .identity
+            self.shadowWrapper.alpha = 1
         }
     }
 
     private func setupPersistentBodyViews()
     {
-        failedBannerBox.translatesAutoresizingMaskIntoConstraints = false
-        failedBannerBox.backgroundColor = DiagnosticCSSTheme.red.withAlphaComponent(0.10)
-        failedBannerBox.layer.cornerRadius = 13
-        failedBannerBox.layer.borderWidth = 1.1
-        failedBannerBox.layer.borderColor = DiagnosticCSSTheme.red.withAlphaComponent(0.35).resolvedColor(with: traitCollection).cgColor
-
-        failedBannerLabel.translatesAutoresizingMaskIntoConstraints = false
-        failedBannerLabel.numberOfLines = 0
-        failedBannerLabel.font = UIFont.systemFont(ofSize: 13.5, weight: .bold)
-        failedBannerLabel.textColor = DiagnosticCSSTheme.red
-        failedBannerBox.addSubview(failedBannerLabel)
-
-        NSLayoutConstraint.activate([
-            failedBannerLabel.topAnchor.constraint(equalTo: failedBannerBox.topAnchor, constant: 10),
-            failedBannerLabel.leadingAnchor.constraint(equalTo: failedBannerBox.leadingAnchor, constant: 12),
-            failedBannerLabel.trailingAnchor.constraint(equalTo: failedBannerBox.trailingAnchor, constant: -12),
-            failedBannerLabel.bottomAnchor.constraint(equalTo: failedBannerBox.bottomAnchor, constant: -10)
-        ])
-
         scanContainerBox.translatesAutoresizingMaskIntoConstraints = false
         scanContainerBox.backgroundColor = DiagnosticCSSTheme.light
-        scanContainerBox.layer.cornerRadius = 15
-        scanContainerBox.layer.borderWidth = 1.1
+        scanContainerBox.layer.cornerRadius = 12
+        scanContainerBox.layer.borderWidth = 1.0
         scanContainerBox.layer.borderColor = DiagnosticCSSTheme.blue.withAlphaComponent(0.30).resolvedColor(with: traitCollection).cgColor
 
         scanInnerStack.translatesAutoresizingMaskIntoConstraints = false
         scanInnerStack.axis = .vertical
-        scanInnerStack.spacing = 9
+        scanInnerStack.spacing = 8
         scanContainerBox.addSubview(scanInnerStack)
 
         liveSpinner.color = DiagnosticCSSTheme.blue
@@ -3063,7 +3253,7 @@ private final class SystemDiagnosticStartupPopupViewController: UIViewController
 
         liveStatusLabel.numberOfLines = 1
         liveStatusLabel.lineBreakMode = .byTruncatingTail
-        liveStatusLabel.font = UIFont.monospacedDigitSystemFont(ofSize: 13, weight: .bold)
+        liveStatusLabel.font = UIFont.monospacedDigitSystemFont(ofSize: 12.5, weight: .bold)
         liveStatusLabel.textColor = DiagnosticCSSTheme.blue
         liveStatusLabel.setContentHuggingPriority(.defaultLow, for: .horizontal)
         liveStatusLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
@@ -3071,46 +3261,53 @@ private final class SystemDiagnosticStartupPopupViewController: UIViewController
         liveProgressRow.translatesAutoresizingMaskIntoConstraints = false
         liveProgressRow.axis = .horizontal
         liveProgressRow.alignment = .center
-        liveProgressRow.spacing = 9
+        liveProgressRow.spacing = 8
         liveProgressRow.addArrangedSubview(liveSpinner)
         liveProgressRow.addArrangedSubview(liveStatusLabel)
-        liveProgressRow.heightAnchor.constraint(equalToConstant: 22).isActive = true
+        let liveRowHeight = liveProgressRow.heightAnchor.constraint(equalToConstant: 20)
+        liveRowHeight.priority = UILayoutPriority(999)
+        liveRowHeight.isActive = true
 
         foundHeaderLabel.numberOfLines = 0
-        foundHeaderLabel.font = UIFont.systemFont(ofSize: 13, weight: .heavy)
+        foundHeaderLabel.font = UIFont.systemFont(ofSize: 12.5, weight: .heavy)
         foundHeaderLabel.textColor = DiagnosticCSSTheme.green
 
         serverButtonsStack.axis = .vertical
-        serverButtonsStack.spacing = 9
+        serverButtonsStack.spacing = 7
 
         scanInnerStack.addArrangedSubview(liveProgressRow)
         scanInnerStack.addArrangedSubview(foundHeaderLabel)
         scanInnerStack.addArrangedSubview(serverButtonsStack)
 
+        let scanBottom = scanInnerStack.bottomAnchor.constraint(equalTo: scanContainerBox.bottomAnchor, constant: -10)
+        scanBottom.priority = UILayoutPriority(999)
+
         NSLayoutConstraint.activate([
-            scanInnerStack.topAnchor.constraint(equalTo: scanContainerBox.topAnchor, constant: 12),
-            scanInnerStack.leadingAnchor.constraint(equalTo: scanContainerBox.leadingAnchor, constant: 12),
-            scanInnerStack.trailingAnchor.constraint(equalTo: scanContainerBox.trailingAnchor, constant: -12),
-            scanInnerStack.bottomAnchor.constraint(equalTo: scanContainerBox.bottomAnchor, constant: -12)
+            scanInnerStack.topAnchor.constraint(equalTo: scanContainerBox.topAnchor, constant: 10),
+            scanInnerStack.leadingAnchor.constraint(equalTo: scanContainerBox.leadingAnchor, constant: 10),
+            scanInnerStack.trailingAnchor.constraint(equalTo: scanContainerBox.trailingAnchor, constant: -10),
+            scanBottom
         ])
 
         specialMessageBox.translatesAutoresizingMaskIntoConstraints = false
-        specialMessageBox.layer.cornerRadius = 14
-        specialMessageBox.layer.borderWidth = 1.2
+        specialMessageBox.layer.cornerRadius = 11
+        specialMessageBox.layer.borderWidth = 1.0
 
         specialMessageLabel.translatesAutoresizingMaskIntoConstraints = false
         specialMessageLabel.numberOfLines = 0
-        specialMessageLabel.font = UIFont.systemFont(ofSize: 13.5, weight: .bold)
+        specialMessageLabel.font = UIFont.monospacedDigitSystemFont(ofSize: 12.8, weight: .bold)
         specialMessageBox.addSubview(specialMessageLabel)
 
+        let msgBottom = specialMessageLabel.bottomAnchor.constraint(equalTo: specialMessageBox.bottomAnchor, constant: -8)
+        msgBottom.priority = UILayoutPriority(999)
+
         NSLayoutConstraint.activate([
-            specialMessageLabel.topAnchor.constraint(equalTo: specialMessageBox.topAnchor, constant: 12),
-            specialMessageLabel.leadingAnchor.constraint(equalTo: specialMessageBox.leadingAnchor, constant: 12),
-            specialMessageLabel.trailingAnchor.constraint(equalTo: specialMessageBox.trailingAnchor, constant: -12),
-            specialMessageLabel.bottomAnchor.constraint(equalTo: specialMessageBox.bottomAnchor, constant: -12)
+            specialMessageLabel.topAnchor.constraint(equalTo: specialMessageBox.topAnchor, constant: 8),
+            specialMessageLabel.leadingAnchor.constraint(equalTo: specialMessageBox.leadingAnchor, constant: 10),
+            specialMessageLabel.trailingAnchor.constraint(equalTo: specialMessageBox.trailingAnchor, constant: -10),
+            msgBottom
         ])
 
-        bodyStack.addArrangedSubview(failedBannerBox)
         bodyStack.addArrangedSubview(scanContainerBox)
         bodyStack.addArrangedSubview(specialMessageBox)
     }
@@ -3140,13 +3337,13 @@ private final class SystemDiagnosticStartupPopupViewController: UIViewController
         }
 
         for (idx, srv) in sortedHealthy.enumerated() {
-            let fastTag = (idx == 0) ? " • Ping thấp nhất" : ""
+            let fastTag = (idx == 0) ? " • Nhanh nhất" : ""
             let btn = makeHealthyServerActionButton(
                 index: idx,
                 server: srv,
                 prefixTitle: "⚡ Chọn",
                 badgeSuffix: fastTag,
-                cornerRadius: 12
+                cornerRadius: 11
             )
             btn.addTarget(self, action: #selector(handleQuickSwitchServer(_:)), for: .touchUpInside)
             serverButtons.append(btn)
@@ -3157,7 +3354,6 @@ private final class SystemDiagnosticStartupPopupViewController: UIViewController
 
     private func renderCurrentSummaryState(animatedLayout: Bool, resetAutoDismissTimer: Bool)
     {
-        headerSubLabel.text = makeHeadlineSummaryText()
         var structuralChanged = false
 
         switch summary
@@ -3166,61 +3362,69 @@ private final class SystemDiagnosticStartupPopupViewController: UIViewController
             liveSpinner.stopAnimating()
             _ = syncHealthyServerButtonsIfNeeded([])
 
-            specialMessageBox.backgroundColor = DiagnosticCSSTheme.green.withAlphaComponent(0.11)
-            specialMessageBox.layer.borderColor = DiagnosticCSSTheme.green.withAlphaComponent(0.38).resolvedColor(with: traitCollection).cgColor
+            specialMessageBox.backgroundColor = DiagnosticCSSTheme.green.withAlphaComponent(0.10)
+            specialMessageBox.layer.borderColor = DiagnosticCSSTheme.green.withAlphaComponent(0.36).resolvedColor(with: traitCollection).cgColor
             specialMessageLabel.textColor = DiagnosticCSSTheme.pureBlack
 
             if let info = healthyBannerInfo {
-                let tokenNote = info.didRecoverAppleToken ? "\n• Đã tự động làm mới phiên đăng nhập Apple ID." : ""
+                let tokenTag = info.didRecoverAppleToken ? " • Đã mới Token" : ""
                 if info.didAutoSwitch {
-                    let prevShort = DiagnosticSerialHelper.conciseServerName(info.previousServerName ?? "Trước đó")
-                    specialMessageLabel.text = "⚡ Đã tự động chuyển sang máy chủ chuẩn V3 tốt nhất!\n• Máy chủ đang dùng: \(info.serverName)\n• Phản hồi: Ping \(info.pingMs)ms • Xác thực Apple \(info.totalMs)ms\n• Đã thay thế máy chủ cũ: \(prevShort)\(tokenNote)"
+                    updateHeaderSymbol("bolt.shield.fill")
+                    headerTitleLabel.text = "Đã Tự Đổi Máy Chủ V3"
+                    let prevShort = DiagnosticSerialHelper.conciseServerName(info.previousServerName ?? "cũ")
+                    specialMessageLabel.text = "⚡ \(info.serverName) • Ping \(info.pingMs)ms (Thay \(prevShort))\(tokenTag)"
                 } else {
-                    specialMessageLabel.text = "✅ Máy chủ Anisette hiện tại đạt chuẩn V3 & hoạt động ổn định!\n• Máy chủ: \(info.serverName)\n• Phản hồi: Ping \(info.pingMs)ms • Xác thực Apple \(info.totalMs)ms\(tokenNote)"
+                    updateHeaderSymbol("checkmark.shield.fill")
+                    headerTitleLabel.text = "Anisette V3 Sẵn Sàng"
+                    specialMessageLabel.text = "✅ \(info.serverName) • Ping \(info.pingMs)ms • Apple \(info.totalMs)ms\(tokenTag)"
                 }
             } else {
-                specialMessageLabel.text = "✅ Máy chủ [\(serverLabel)] đạt chuẩn V3 & hoạt động ổn định (Ping \(pingMs)ms • Xác thực Apple \(totalMs)ms)."
+                updateHeaderSymbol("checkmark.shield.fill")
+                headerTitleLabel.text = "Anisette V3 Sẵn Sàng"
+                specialMessageLabel.text = "✅ \(serverLabel) • Ping \(pingMs)ms • Apple \(totalMs)ms"
             }
 
-            structuralChanged = setView(failedBannerBox, hidden: true) || structuralChanged
+            structuralChanged = setView(headerDoctorBtn, hidden: false) || structuralChanged
+            structuralChanged = setView(headerCloseBtn, hidden: false) || structuralChanged
+            structuralChanged = setView(bodyWrapper, hidden: false) || structuralChanged
             structuralChanged = setView(scanContainerBox, hidden: true) || structuralChanged
             structuralChanged = setView(specialMessageBox, hidden: false) || structuralChanged
-
-            primaryActionBtn.setTitle("Khám Toàn Diện", for: .normal)
-            primaryActionBtn.isEnabled = true
-            primaryActionBtn.alpha = 1.0
-            primaryActionBtn.backgroundColor = DiagnosticCSSTheme.blue
+            structuralChanged = setView(footerWrapper, hidden: true) || structuralChanged
 
             if resetAutoDismissTimer {
                 startFiveSecondAutoDismissTimer()
             } else if autoDismissTask != nil {
+                headerCloseBtn.setTitle("Đóng \(remainingAutoDismissSeconds)s", for: .normal)
                 closeBtn.setTitle("Đóng (\(remainingAutoDismissSeconds)s)", for: .normal)
             }
 
         case .skippedNotSignedIn, .skippedNoNetwork:
             stopAutoDismissTimer()
-            closeBtn.setTitle("Để sau", for: .normal)
+            updateHeaderSymbol("stethoscope")
+            headerTitleLabel.text = "Kiểm Tra Anisette"
+            headerCloseBtn.setTitle("Đóng", for: .normal)
 
-            structuralChanged = setView(failedBannerBox, hidden: true) || structuralChanged
+            structuralChanged = setView(headerDoctorBtn, hidden: false) || structuralChanged
+            structuralChanged = setView(headerCloseBtn, hidden: false) || structuralChanged
+            structuralChanged = setView(bodyWrapper, hidden: true) || structuralChanged
             structuralChanged = setView(scanContainerBox, hidden: true) || structuralChanged
             structuralChanged = setView(specialMessageBox, hidden: true) || structuralChanged
+            structuralChanged = setView(footerWrapper, hidden: true) || structuralChanged
             _ = syncHealthyServerButtonsIfNeeded([])
-
-            primaryActionBtn.setTitle("Khám Toàn Diện", for: .normal)
-            primaryActionBtn.isEnabled = true
-            primaryActionBtn.alpha = 1.0
-            primaryActionBtn.backgroundColor = DiagnosticCSSTheme.blue
 
         case .scanningAlternativesLive(let failedName, _, let progressText, let foundHealthy, _, _):
             stopAutoDismissTimer()
-            closeBtn.setTitle("Để sau", for: .normal)
-
             let shortName = DiagnosticSerialHelper.conciseServerName(failedName)
-            failedBannerLabel.text = "⚠️ Máy chủ hiện tại [\(shortName)] bị lỗi."
+            updateHeaderSymbol("antenna.radiowaves.left.and.right")
+            headerTitleLabel.text = "Máy Chủ \(shortName) Lỗi • Đang Dò"
+            closeBtn.setTitle("Đóng", for: .normal)
 
-            structuralChanged = setView(failedBannerBox, hidden: false) || structuralChanged
+            structuralChanged = setView(headerDoctorBtn, hidden: true) || structuralChanged
+            structuralChanged = setView(headerCloseBtn, hidden: true) || structuralChanged
+            structuralChanged = setView(bodyWrapper, hidden: false) || structuralChanged
             structuralChanged = setView(scanContainerBox, hidden: false) || structuralChanged
             structuralChanged = setView(specialMessageBox, hidden: true) || structuralChanged
+            structuralChanged = setView(footerWrapper, hidden: false) || structuralChanged
 
             scanContainerBox.layer.borderColor = DiagnosticCSSTheme.blue.withAlphaComponent(0.30).resolvedColor(with: traitCollection).cgColor
 
@@ -3240,13 +3444,13 @@ private final class SystemDiagnosticStartupPopupViewController: UIViewController
                 structuralChanged = setView(serverButtonsStack, hidden: true) || structuralChanged
                 _ = syncHealthyServerButtonsIfNeeded([])
 
-                primaryActionBtn.setTitle("Đang dò máy chủ...", for: .normal)
+                primaryActionBtn.setTitle("Đang dò...", for: .normal)
                 primaryActionBtn.isEnabled = false
                 primaryActionBtn.alpha = 0.65
                 primaryActionBtn.backgroundColor = DiagnosticCSSTheme.blue
             } else {
                 foundHeaderLabel.textColor = DiagnosticCSSTheme.green
-                foundHeaderLabel.text = "✅ Đã tìm thấy \(sortedHealthy.count)/3 máy chủ V3 tốt ping thấp (chọn ngay):"
+                foundHeaderLabel.text = "✅ Chọn nhanh máy chủ V3 tốt:"
                 structuralChanged = setView(foundHeaderLabel, hidden: false) || structuralChanged
                 structuralChanged = setView(serverButtonsStack, hidden: false) || structuralChanged
                 if syncHealthyServerButtonsIfNeeded(sortedHealthy) {
@@ -3259,16 +3463,19 @@ private final class SystemDiagnosticStartupPopupViewController: UIViewController
                 primaryActionBtn.backgroundColor = DiagnosticCSSTheme.blue
             }
 
-        case .currentFailedFoundAlternatives(let failedName, _, let healthyList, let scannedCount):
+        case .currentFailedFoundAlternatives(let failedName, _, let healthyList, _):
             stopAutoDismissTimer()
+            let shortName = DiagnosticSerialHelper.conciseServerName(failedName)
+            updateHeaderSymbol("bolt.horizontal.circle.fill")
+            headerTitleLabel.text = "Đổi Máy Chủ V3 Thay Thế"
             closeBtn.setTitle("Để sau", for: .normal)
 
-            let shortName = DiagnosticSerialHelper.conciseServerName(failedName)
-            failedBannerLabel.text = "⚠️ Máy chủ hiện tại [\(shortName)] bị lỗi."
-
-            structuralChanged = setView(failedBannerBox, hidden: false) || structuralChanged
+            structuralChanged = setView(headerDoctorBtn, hidden: true) || structuralChanged
+            structuralChanged = setView(headerCloseBtn, hidden: true) || structuralChanged
+            structuralChanged = setView(bodyWrapper, hidden: false) || structuralChanged
             structuralChanged = setView(scanContainerBox, hidden: false) || structuralChanged
             structuralChanged = setView(specialMessageBox, hidden: true) || structuralChanged
+            structuralChanged = setView(footerWrapper, hidden: false) || structuralChanged
 
             scanContainerBox.layer.borderColor = DiagnosticCSSTheme.innerBorder.resolvedColor(with: traitCollection).cgColor
 
@@ -3281,24 +3488,23 @@ private final class SystemDiagnosticStartupPopupViewController: UIViewController
             }
 
             foundHeaderLabel.textColor = DiagnosticCSSTheme.pureBlack
-            foundHeaderLabel.text = "✅ Đã dò \(scannedCount) máy chủ — Chọn ra \(sortedHealthy.count) máy chủ V3 tốt ping thấp nhất:"
+            foundHeaderLabel.text = "⚠️ \(shortName) lỗi — Chọn máy chủ V3 tốt:"
             structuralChanged = setView(foundHeaderLabel, hidden: false) || structuralChanged
             structuralChanged = setView(serverButtonsStack, hidden: sortedHealthy.isEmpty) || structuralChanged
             if syncHealthyServerButtonsIfNeeded(sortedHealthy) {
                 structuralChanged = true
             }
 
-            primaryActionBtn.setTitle(!sortedHealthy.isEmpty ? "Đổi Máy Chủ" : "Khám Toàn Diện", for: .normal)
+            primaryActionBtn.setTitle(!sortedHealthy.isEmpty ? "Đổi Máy Chủ" : "Khám Bệnh", for: .normal)
             primaryActionBtn.isEnabled = true
             primaryActionBtn.alpha = 1.0
             primaryActionBtn.backgroundColor = DiagnosticCSSTheme.blue
 
-        case .allServersFailed(let failedName, let totalCount, let lastErrorDetail):
+        case .allServersFailed(_, let totalCount, let lastErrorDetail):
             stopAutoDismissTimer()
-            closeBtn.setTitle("Để sau", for: .normal)
-
-            let shortName = DiagnosticSerialHelper.conciseServerName(failedName)
-            failedBannerLabel.text = "⚠️ Máy chủ hiện tại [\(shortName)] bị lỗi."
+            updateHeaderSymbol("exclamationmark.triangle.fill")
+            headerTitleLabel.text = "Máy Chủ Anisette Gián Đoạn"
+            closeBtn.setTitle("Đóng", for: .normal)
 
             liveSpinner.stopAnimating()
             _ = syncHealthyServerButtonsIfNeeded([])
@@ -3306,35 +3512,43 @@ private final class SystemDiagnosticStartupPopupViewController: UIViewController
             specialMessageBox.backgroundColor = DiagnosticCSSTheme.red.withAlphaComponent(0.10)
             specialMessageBox.layer.borderColor = DiagnosticCSSTheme.red.withAlphaComponent(0.38).resolvedColor(with: traitCollection).cgColor
             specialMessageLabel.textColor = DiagnosticCSSTheme.red
-            specialMessageLabel.text = "Đã dò toàn bộ \(totalCount) máy chủ chuẩn V3 nhưng chưa có máy chủ nào phản hồi tốt (\(lastErrorDetail))."
+            specialMessageLabel.text = "⚠️ Cả \(totalCount) máy chủ V3 không phản hồi (\(lastErrorDetail))."
 
-            structuralChanged = setView(failedBannerBox, hidden: false) || structuralChanged
+            structuralChanged = setView(headerDoctorBtn, hidden: true) || structuralChanged
+            structuralChanged = setView(headerCloseBtn, hidden: true) || structuralChanged
+            structuralChanged = setView(bodyWrapper, hidden: false) || structuralChanged
             structuralChanged = setView(scanContainerBox, hidden: true) || structuralChanged
             structuralChanged = setView(specialMessageBox, hidden: false) || structuralChanged
+            structuralChanged = setView(footerWrapper, hidden: false) || structuralChanged
 
-            primaryActionBtn.setTitle("Khám Toàn Diện", for: .normal)
+            primaryActionBtn.setTitle("Khám Bệnh", for: .normal)
             primaryActionBtn.isEnabled = true
             primaryActionBtn.alpha = 1.0
             primaryActionBtn.backgroundColor = DiagnosticCSSTheme.blue
 
         case .appleAccountIssue(let srv, let detail):
             stopAutoDismissTimer()
-            closeBtn.setTitle("Để sau", for: .normal)
-
             let shortName = DiagnosticSerialHelper.conciseServerName(srv)
+            updateHeaderSymbol("person.crop.circle.badge.exclamationmark")
+            headerTitleLabel.text = "Cần Đăng Nhập Lại Apple ID"
+            closeBtn.setTitle("Đóng", for: .normal)
+
             liveSpinner.stopAnimating()
             _ = syncHealthyServerButtonsIfNeeded([])
 
             specialMessageBox.backgroundColor = DiagnosticCSSTheme.orange.withAlphaComponent(0.12)
             specialMessageBox.layer.borderColor = DiagnosticCSSTheme.orange.withAlphaComponent(0.40).resolvedColor(with: traitCollection).cgColor
             specialMessageLabel.textColor = DiagnosticCSSTheme.pureBlack
-            specialMessageLabel.text = "🔑 Máy chủ V3 [\(shortName)] vẫn hoạt động tốt, nhưng Tài khoản Apple ID cần đăng nhập lại: \(detail)"
+            specialMessageLabel.text = "🔑 Máy chủ \(shortName) tốt, nhưng Apple ID lỗi: \(detail)"
 
-            structuralChanged = setView(failedBannerBox, hidden: true) || structuralChanged
+            structuralChanged = setView(headerDoctorBtn, hidden: true) || structuralChanged
+            structuralChanged = setView(headerCloseBtn, hidden: true) || structuralChanged
+            structuralChanged = setView(bodyWrapper, hidden: false) || structuralChanged
             structuralChanged = setView(scanContainerBox, hidden: true) || structuralChanged
             structuralChanged = setView(specialMessageBox, hidden: false) || structuralChanged
+            structuralChanged = setView(footerWrapper, hidden: false) || structuralChanged
 
-            primaryActionBtn.setTitle("Khám Toàn Diện", for: .normal)
+            primaryActionBtn.setTitle("Khám Bệnh", for: .normal)
             primaryActionBtn.isEnabled = true
             primaryActionBtn.alpha = 1.0
             primaryActionBtn.backgroundColor = DiagnosticCSSTheme.blue
@@ -3342,39 +3556,8 @@ private final class SystemDiagnosticStartupPopupViewController: UIViewController
 
         if animatedLayout && structuralChanged {
             UIView.animate(withDuration: 0.18, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction, .curveEaseOut]) {
-                self.cardView.layoutIfNeeded()
+                self.view.layoutIfNeeded()
             }
-        }
-    }
-
-    private func makeHeadlineSummaryText() -> String
-    {
-        switch summary {
-        case .scanningAlternativesLive(let failedLabel, _, _, let foundHealthy, let completed, let total):
-            let shortFailed = DiagnosticSerialHelper.conciseServerName(failedLabel)
-            if let best = foundHealthy.min(by: { $0.pingMs < $1.pingMs }) {
-                return "Đã thấy \(foundHealthy.count)/3 máy chủ V3 tốt • Nhanh nhất: \(best.name) (\(best.pingMs)ms)"
-            }
-            if total > 0 {
-                return "Máy chủ \(shortFailed) lỗi • Đang tự động dò (\(completed)/\(total))..."
-            }
-            return "Máy chủ \(shortFailed) lỗi • Đang dò máy chủ V3..."
-        case .currentFailedFoundAlternatives(_, _, let healthy, _):
-            if let best = healthy.min(by: { $0.pingMs < $1.pingMs }) {
-                return "Gợi ý tốt nhất: \(best.name) (\(best.pingMs)ms)"
-            }
-            return "Tìm thấy \(healthy.count) máy chủ V3 hoạt động ổn định"
-        case .allServersFailed(_, let total, _):
-            return "Cả \(total) máy chủ Anisette đều đang gián đoạn"
-        case .appleAccountIssue:
-            return "Máy chủ V3 tốt • Cần đăng nhập lại Apple ID"
-        case .currentServerHealthy(_, let pingMs, _):
-            if let info = healthyBannerInfo, info.didAutoSwitch {
-                return "Đã tự chuyển sang \(DiagnosticSerialHelper.conciseServerName(info.serverName)) (\(info.pingMs)ms)"
-            }
-            return "Chuẩn V3 sẵn sàng • Ping \(pingMs)ms (Tự đóng sau 5s)"
-        case .skippedNotSignedIn, .skippedNoNetwork:
-            return "Máy chủ Anisette đang hoạt động ổn định"
         }
     }
 
@@ -3392,7 +3575,7 @@ private final class SystemDiagnosticStartupPopupViewController: UIViewController
         onSelectServer(chosen)
 
         if let sender = tappedButton {
-            let selectedText = "✅ Đã đổi sang: \(chosen.name) (\(chosen.pingMs)ms)"
+            let selectedText = "✅ Đã đổi: \(chosen.name) (\(chosen.pingMs)ms)"
             if #available(iOS 15.0, *), var cfg = sender.configuration {
                 var attr = AttributedString(selectedText)
                 attr.font = UIFont.systemFont(ofSize: 13.5, weight: .heavy)
@@ -3410,7 +3593,7 @@ private final class SystemDiagnosticStartupPopupViewController: UIViewController
         }
 
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { [weak self] in
-            self?.dismiss(animated: true)
+            self?.dismissBanner(animated: true)
         }
     }
 
@@ -3426,7 +3609,7 @@ private final class SystemDiagnosticStartupPopupViewController: UIViewController
     {
         stopAutoDismissTimer()
         onDismissCancelScan()
-        self.dismiss(animated: true)
+        self.dismissBanner(animated: true)
     }
 
     @objc private func handlePrimaryActionTapped(_ sender: UIButton)
@@ -3444,7 +3627,7 @@ private final class SystemDiagnosticStartupPopupViewController: UIViewController
             applyServerSwitchAndDismiss(chosen: lowestPingServer, tappedButton: targetBtn)
         } else {
             let action = self.onOpenFullDoctor
-            self.dismiss(animated: true) {
+            self.dismissBanner(animated: true) {
                 action()
             }
         }

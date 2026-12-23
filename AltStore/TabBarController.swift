@@ -2854,8 +2854,10 @@ private final class SystemDiagnosticStartupPopupViewController: UIViewController
     fileprivate private(set) var isDismissingBanner = false
 
     private let shadowWrapper = UIView()
+    private var shadowWrapperTopConstraint: NSLayoutConstraint?
     private let cardView = UIView()
     private let mainVStack = UIStackView()
+    private let headerBox = DiagnosticHeroGradientView()
 
     private let doctorIconView = UIImageView()
     private let headerTitleLabel = UILabel()
@@ -3053,7 +3055,6 @@ private final class SystemDiagnosticStartupPopupViewController: UIViewController
         mainVStack.spacing = 0
         cardView.addSubview(mainVStack)
 
-        let headerBox = DiagnosticHeroGradientView()
         headerBox.translatesAutoresizingMaskIntoConstraints = false
 
         let doctorIconContainer = UIView()
@@ -3167,8 +3168,11 @@ private final class SystemDiagnosticStartupPopupViewController: UIViewController
         let primaryBtnHeight = primaryActionBtn.heightAnchor.constraint(equalToConstant: 36)
         primaryBtnHeight.priority = UILayoutPriority(999)
 
+        let topConstraint = shadowWrapper.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 6)
+        self.shadowWrapperTopConstraint = topConstraint
+
         NSLayoutConstraint.activate([
-            shadowWrapper.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 6),
+            topConstraint,
             shadowWrapper.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 12),
             shadowWrapper.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -12),
             shadowWrapper.heightAnchor.constraint(lessThanOrEqualTo: view.safeAreaLayoutGuide.heightAnchor, multiplier: 0.68),
@@ -3356,13 +3360,38 @@ private final class SystemDiagnosticStartupPopupViewController: UIViewController
     {
         var structuralChanged = false
 
+        let isHealthyCompact: Bool
+        if case .currentServerHealthy = summary {
+            isHealthyCompact = true
+        } else {
+            isHealthyCompact = false
+        }
+
+        if isHealthyCompact {
+            cardView.backgroundColor = .clear
+            cardView.layer.borderWidth = 0
+            shadowWrapperTopConstraint?.constant = 48
+            (self.view as? TopBannerPassthroughView)?.interactiveCardView = specialMessageBox
+        } else {
+            cardView.backgroundColor = DiagnosticCSSTheme.cardBackground
+            cardView.layer.borderWidth = 1.15
+            cardView.layer.borderColor = DiagnosticCSSTheme.popupBorder.resolvedColor(with: traitCollection).cgColor
+            shadowWrapperTopConstraint?.constant = 6
+            (self.view as? TopBannerPassthroughView)?.interactiveCardView = cardView
+        }
+        structuralChanged = setView(headerBox, hidden: isHealthyCompact) || structuralChanged
+
         switch summary
         {
         case .currentServerHealthy(let serverLabel, let pingMs, _):
             liveSpinner.stopAnimating()
             _ = syncHealthyServerButtonsIfNeeded([])
 
-            specialMessageBox.backgroundColor = DiagnosticCSSTheme.green.withAlphaComponent(0.10)
+            specialMessageBox.backgroundColor = UIColor { trait in
+                trait.userInterfaceStyle == .dark
+                    ? UIColor(red: 30/255, green: 49/255, blue: 53/255, alpha: 1.0)
+                    : UIColor(red: 233/255, green: 246/255, blue: 236/255, alpha: 1.0)
+            }
             specialMessageBox.layer.borderColor = DiagnosticCSSTheme.green.withAlphaComponent(0.36).resolvedColor(with: traitCollection).cgColor
             specialMessageLabel.textColor = DiagnosticCSSTheme.pureBlack
             specialMessageLabel.numberOfLines = 2

@@ -3358,30 +3358,32 @@ private final class SystemDiagnosticStartupPopupViewController: UIViewController
 
         switch summary
         {
-        case .currentServerHealthy(let serverLabel, let pingMs, let totalMs):
+        case .currentServerHealthy(let serverLabel, let pingMs, _):
             liveSpinner.stopAnimating()
             _ = syncHealthyServerButtonsIfNeeded([])
 
             specialMessageBox.backgroundColor = DiagnosticCSSTheme.green.withAlphaComponent(0.10)
             specialMessageBox.layer.borderColor = DiagnosticCSSTheme.green.withAlphaComponent(0.36).resolvedColor(with: traitCollection).cgColor
             specialMessageLabel.textColor = DiagnosticCSSTheme.pureBlack
+            specialMessageLabel.numberOfLines = 2
+            specialMessageLabel.lineBreakMode = .byWordWrapping
+            specialMessageLabel.adjustsFontSizeToFitWidth = true
+            specialMessageLabel.minimumScaleFactor = 0.85
 
             if let info = healthyBannerInfo {
-                let tokenTag = info.didRecoverAppleToken ? " • Đã mới Token" : ""
                 if info.didAutoSwitch {
                     updateHeaderSymbol("bolt.shield.fill")
                     headerTitleLabel.text = "Đã Tự Đổi Máy Chủ V3"
-                    let prevShort = DiagnosticSerialHelper.conciseServerName(info.previousServerName ?? "cũ")
-                    specialMessageLabel.text = "⚡ \(info.serverName) • Ping \(info.pingMs)ms (Thay \(prevShort))\(tokenTag)"
+                    specialMessageLabel.text = "Đã tự động đổi máy chủ tốt: \(info.serverName) - Ping \(info.pingMs)ms"
                 } else {
                     updateHeaderSymbol("checkmark.shield.fill")
                     headerTitleLabel.text = "Anisette V3 Sẵn Sàng"
-                    specialMessageLabel.text = "✅ \(info.serverName) • Ping \(info.pingMs)ms • Apple \(info.totalMs)ms\(tokenTag)"
+                    specialMessageLabel.text = "Máy chủ hiện tại tốt: \(info.serverName) - Ping \(info.pingMs)ms"
                 }
             } else {
                 updateHeaderSymbol("checkmark.shield.fill")
                 headerTitleLabel.text = "Anisette V3 Sẵn Sàng"
-                specialMessageLabel.text = "✅ \(serverLabel) • Ping \(pingMs)ms • Apple \(totalMs)ms"
+                specialMessageLabel.text = "Máy chủ hiện tại tốt: \(serverLabel) - Ping \(pingMs)ms"
             }
 
             structuralChanged = setView(headerDoctorBtn, hidden: false) || structuralChanged
@@ -3512,6 +3514,8 @@ private final class SystemDiagnosticStartupPopupViewController: UIViewController
             specialMessageBox.backgroundColor = DiagnosticCSSTheme.red.withAlphaComponent(0.10)
             specialMessageBox.layer.borderColor = DiagnosticCSSTheme.red.withAlphaComponent(0.38).resolvedColor(with: traitCollection).cgColor
             specialMessageLabel.textColor = DiagnosticCSSTheme.red
+            specialMessageLabel.numberOfLines = 0
+            specialMessageLabel.adjustsFontSizeToFitWidth = false
             specialMessageLabel.text = "⚠️ Cả \(totalCount) máy chủ V3 không phản hồi (\(lastErrorDetail))."
 
             structuralChanged = setView(headerDoctorBtn, hidden: true) || structuralChanged
@@ -3539,6 +3543,8 @@ private final class SystemDiagnosticStartupPopupViewController: UIViewController
             specialMessageBox.backgroundColor = DiagnosticCSSTheme.orange.withAlphaComponent(0.12)
             specialMessageBox.layer.borderColor = DiagnosticCSSTheme.orange.withAlphaComponent(0.40).resolvedColor(with: traitCollection).cgColor
             specialMessageLabel.textColor = DiagnosticCSSTheme.pureBlack
+            specialMessageLabel.numberOfLines = 0
+            specialMessageLabel.adjustsFontSizeToFitWidth = false
             specialMessageLabel.text = "🔑 Máy chủ \(shortName) tốt, nhưng Apple ID lỗi: \(detail)"
 
             structuralChanged = setView(headerDoctorBtn, hidden: true) || structuralChanged

@@ -355,8 +355,9 @@ final class InstallAppOperation: BasePipelineOperation<InstallAppOperationContex
                                         provisioningProfiles: [String: ALTProvisioningProfile],
                                         in backgroundContext: NSManagedObjectContext
     ){
-        if let sideloadedAppsLimit = UserDefaults.standard.activeAppsLimit,
-               provisioningProfiles.contains(where: { $1.isFreeProvisioningProfile == true })
+        if !UserDefaults.standard.isAppLimitDisabled,
+           let sideloadedAppsLimit = UserDefaults.standard.activeAppsLimit,
+           provisioningProfiles.contains(where: { $1.isFreeProvisioningProfile == true })
         {
             // When installing these new profiles, AltServer will remove all non-active profiles to ensure we remain under limit.
             let fetchRequest = InstalledApp.activeAppsFetchRequest()

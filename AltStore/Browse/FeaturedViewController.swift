@@ -3374,6 +3374,7 @@ class FeaturedViewController: UICollectionViewController, UICollectionViewDelega
 
     private var currentFilter: HubFilterSelection = .allEnabled
     private var allLoadedHubApps: [FeaturedAppItem] = []
+    private let launchShuffleSeed: UInt64 = UInt64.random(in: 1...UInt64.max)
     private var filteredHubApps: [FeaturedAppItem] = []
     private var displayedHubApps: [FeaturedAppItem] = []
     private let pageSize: Int = 60
@@ -3795,6 +3796,34 @@ private extension FeaturedViewController
         loadAppsForCurrentFilter(forceRefresh: true)
     }
 
+    func shuffledForLaunch(_ apps: [FeaturedAppItem]) -> [FeaturedAppItem]
+    {
+        guard apps.count > 1 else { return apps }
+        let seed = self.launchShuffleSeed
+        var indexed: [(key: UInt64, index: Int)] = []
+        indexed.reserveCapacity(apps.count)
+        for (index, item) in apps.enumerated() {
+            var hash: UInt64 = 14695981039346656037 ^ seed
+            for byte in item.uniqueKey.utf8 {
+                hash ^= UInt64(byte)
+                hash &*= 1099511628211
+            }
+            hash ^= hash >> 30
+            hash &*= 0xbf58476d1ce4e5b9
+            hash ^= hash >> 27
+            hash &*= 0x94d049bb133111eb
+            hash ^= hash >> 31
+            indexed.append((hash, index))
+        }
+        indexed.sort { $0.key != $1.key ? $0.key < $1.key : $0.index < $1.index }
+        var result: [FeaturedAppItem] = []
+        result.reserveCapacity(apps.count)
+        for entry in indexed {
+            result.append(apps[entry.index])
+        }
+        return result
+    }
+
     func loadAppsForCurrentFilter(forceRefresh: Bool)
     {
         backgroundSyncTask?.cancel()
@@ -3804,7 +3833,7 @@ private extension FeaturedViewController
         case .allEnabled:
             let instantApps = FeaturedSmartRepoStoreManager.shared.instantCachedAppsForEnabledSources()
             if !instantApps.isEmpty {
-                self.allLoadedHubApps = instantApps
+                self.allLoadedHubApps = self.shuffledForLaunch(instantApps)
                 self.applySearchAndPagination(immediate: true)
             }
 
@@ -3832,7 +3861,7 @@ private extension FeaturedViewController
                     if Task.isCancelled { return }
                     let preloadedApps = FeaturedSmartRepoStoreManager.shared.instantCachedAppsForEnabledSources()
                     if !preloadedApps.isEmpty {
-                        self.allLoadedHubApps = preloadedApps
+                        self.allLoadedHubApps = self.shuffledForLaunch(preloadedApps)
                         self.applySearchAndPagination(immediate: false)
                     }
                 }
@@ -3907,7 +3936,7 @@ private extension FeaturedViewController
                                 }
                             }
                             if !combined.isEmpty {
-                                self.allLoadedHubApps = combined
+                                self.allLoadedHubApps = self.shuffledForLaunch(combined)
                                 self.applySearchAndPagination(immediate: false)
                             }
                         }
@@ -3925,7 +3954,7 @@ private extension FeaturedViewController
                     }
                 }
                 if !finalCombined.isEmpty {
-                    self.allLoadedHubApps = finalCombined
+                    self.allLoadedHubApps = self.shuffledForLaunch(finalCombined)
                 }
 
                 self.isFetchingSources = false

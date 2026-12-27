@@ -1129,7 +1129,7 @@ private struct GuideArticle: Hashable {
 }
 
 private enum GuideParser {
-    static let githubGuideURL = "https://github.com/Nguyenhuyhoan/Config/blob/main/huongdan.txt"
+    static let githubGuideURL = "https://ipaa.pages.dev/SiidaStore/huongdan.txt"
 
     private static let videoExtensions = [".mp4", ".mov", ".m4v", ".webm", ".mkv", ".avi", ".m3u8"]
     private static let imageExtensions = [".jpg", ".jpeg", ".png", ".gif", ".webp", ".heic", ".bmp", ".svg"]
@@ -1380,6 +1380,7 @@ private enum GuideParser {
 
     static func parse(_ rawText: String) -> [GuideArticle] {
         let normalized = rawText
+            .replacingOccurrences(of: "\u{FEFF}", with: "")
             .replacingOccurrences(of: "\r\n", with: "\n")
             .replacingOccurrences(of: "\r", with: "\n")
         let lines = normalized.components(separatedBy: "\n")
@@ -3370,7 +3371,7 @@ private extension SourcesViewController {
     func fetchGuidesFromGitHub(showLoadingCard: Bool) {
         guard !isLoadingGuides else { return }
 
-        let cacheKey = "CachedGitHubGuidesText"
+        let cacheKey = "CachedSiidaStoreGuidesText"
 
         if articles.isEmpty, let cachedText = UserDefaults.standard.string(forKey: cacheKey) {
             let cachedArticles = GuideParser.parse(cachedText)
@@ -3411,8 +3412,9 @@ private extension SourcesViewController {
 
             do {
                 var request = URLRequest(url: rawURL)
-                request.cachePolicy = showLoadingCard ? .useProtocolCachePolicy : .reloadIgnoringLocalCacheData
+                request.cachePolicy = .reloadIgnoringLocalCacheData
                 request.timeoutInterval = 20
+                request.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15", forHTTPHeaderField: "User-Agent")
 
                 let (data, response) = try await URLSession.shared.data(for: request)
                 if let httpResponse = response as? HTTPURLResponse, !(200...299).contains(httpResponse.statusCode) {
@@ -3441,7 +3443,7 @@ private extension SourcesViewController {
                 }
             } catch {
                 if self.articles.isEmpty {
-                    self.showErrorState(message: "Không thể kết nối tới máy chủ GitHub. Vui lòng kiểm tra kết nối mạng và thử lại.")
+                    self.showErrorState(message: "Không thể kết nối tới máy chủ. Vui lòng kiểm tra kết nối mạng và thử lại.")
                 }
             }
         }

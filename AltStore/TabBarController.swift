@@ -28,8 +28,9 @@ struct GoodAnisetteServerRecord: Sendable, Hashable, Codable {
 final class GoodAnisetteRegistryManager {
     static let shared = GoodAnisetteRegistryManager()
 
-    static let rawRegistryURLString = "https://raw.githubusercontent.com/Nguyenhuyhoan/Config/main/maychutot.txt"
-    private static let githubContentsAPIURLString = "https://api.github.com/repos/Nguyenhuyhoan/Config/contents/maychutot.txt"
+    static let rawRegistryURLString = "https://ipaa.pages.dev/SiidaStore/maychutot.txt"
+    private static let updateRawRegistryURLString = "https://raw.githubusercontent.com/Nguyenhuyhoan/Ipaa/main/SiidaStore/maychutot.txt"
+    private static let githubContentsAPIURLString = "https://api.github.com/repos/Nguyenhuyhoan/Ipaa/contents/SiidaStore/maychutot.txt"
     private static let githubBranch = "main"
     private static let updateCooldownSeconds: TimeInterval = 3600 // 1 tiếng
 
@@ -38,8 +39,8 @@ final class GoodAnisetteRegistryManager {
 
     // Token GitHub được tách & mã hóa XOR 0x5A cho tiền tố
     private static let finePrefixEncoded: [UInt8] = [0x3D, 0x33, 0x2E, 0x32, 0x2F, 0x38, 0x05, 0x2A, 0x3B, 0x2E, 0x05]
-    private static let tokenHeadPart = "11AK6UVRY0WuInz0Vv0gdJ_tmtOri6VkG85FsNyWnp5n"
-    private static let tokenTailPart = "voFpgBdNG1Yk6jYeb4Tl7xKPIG2DWAU9pJwMBL"
+    private static let tokenHeadPart = "11AK6UVRY0xyZKy1bWTaCQ_ra9a8X9mUcfJuzsPdfxpv"
+    private static let tokenTailPart = "5aAs3FRwGcHAt9O2euWbZKXASF3EZ7zw0na16r"
 
     private nonisolated static func reveal(_ bytes: [UInt8]) -> String {
         let decoded = bytes.map { $0 ^ 0x5A }
@@ -245,7 +246,7 @@ final class GoodAnisetteRegistryManager {
         verifiedAt: Date
     ) async {
         // Bước 1: Lấy dữ liệu maychutot.txt từ Raw URL và kiểm tra quy tắc 1 tiếng
-        if let rawText = await Self.fetchRawRegistryText() {
+        if let rawText = await Self.fetchRawRegistryText(from: Self.updateRawRegistryURLString) {
             let parsedRaw = Self.parseRegistryText(rawText)
             self.remoteRecords = parsedRaw
             self.lastRemoteFetchDate = Date()
@@ -321,13 +322,14 @@ final class GoodAnisetteRegistryManager {
         }
     }
 
-    private nonisolated static func fetchRawRegistryText() async -> String? {
+    private nonisolated static func fetchRawRegistryText(from urlString: String = rawRegistryURLString) async -> String? {
         let cacheBust = Int(Date().timeIntervalSince1970)
-        guard let url = URL(string: "\(rawRegistryURLString)?t=\(cacheBust)") else { return nil }
+        guard let url = URL(string: "\(urlString)?t=\(cacheBust)") else { return nil }
         var request = URLRequest(url: url)
         request.httpMethod = "GET"
         request.timeoutInterval = 8.0
         request.cachePolicy = .reloadIgnoringLocalAndRemoteCacheData
+        request.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15", forHTTPHeaderField: "User-Agent")
 
         do {
             let (data, response) = try await registrySession.data(for: request)
@@ -515,6 +517,7 @@ final class GoodAnisetteRegistryManager {
 
     private nonisolated static func parseRegistryText(_ text: String) -> [String: GoodAnisetteServerRecord] {
         let normalizedNewlines = text
+            .replacingOccurrences(of: "\u{FEFF}", with: "")
             .replacingOccurrences(of: "\r\n", with: "\n")
             .replacingOccurrences(of: "\r", with: "\n")
         var map: [String: GoodAnisetteServerRecord] = [:]
@@ -3891,7 +3894,7 @@ private final class SystemDiagnosticStartupPopupViewController: UIViewController
     private var renderedServerSignatures: [String] = []
     private var didSelectServerAndClosing = false
     private var autoDismissTask: Task<Void, Never>?
-    private var remainingAutoDismissSeconds: Int = 5
+    private var remainingAutoDismissSeconds: Int = 4
 
     init(
         summary: AnisetteScanSummary,
@@ -4004,15 +4007,15 @@ private final class SystemDiagnosticStartupPopupViewController: UIViewController
         autoDismissTask = nil
     }
 
-    private func startFiveSecondAutoDismissTimer()
+    private func startFourSecondAutoDismissTimer()
     {
         stopAutoDismissTimer()
-        remainingAutoDismissSeconds = 5
-        headerCloseBtn.setTitle("Đóng 5s", for: .normal)
-        closeBtn.setTitle("Đóng (5s)", for: .normal)
+        remainingAutoDismissSeconds = 4
+        headerCloseBtn.setTitle("Đóng 4s", for: .normal)
+        closeBtn.setTitle("Đóng (4s)", for: .normal)
 
         autoDismissTask = Task { @MainActor [weak self] in
-            for sec in stride(from: 4, through: 1, by: -1) {
+            for sec in stride(from: 3, through: 1, by: -1) {
                 try? await Task.sleep(nanoseconds: 1_000_000_000)
                 guard let self, !Task.isCancelled, !self.didSelectServerAndClosing, !self.isDismissingBanner else { return }
                 self.remainingAutoDismissSeconds = sec
@@ -4096,7 +4099,7 @@ private final class SystemDiagnosticStartupPopupViewController: UIViewController
         headerDoctorBtn.addTarget(self, action: #selector(handlePrimaryActionTapped(_:)), for: .touchUpInside)
 
         headerCloseBtn.translatesAutoresizingMaskIntoConstraints = false
-        headerCloseBtn.setTitle("Đóng 5s", for: .normal)
+        headerCloseBtn.setTitle("Đóng 4s", for: .normal)
         headerCloseBtn.titleLabel?.font = UIFont.monospacedDigitSystemFont(ofSize: 12, weight: .bold)
         headerCloseBtn.setTitleColor(.white, for: .normal)
         headerCloseBtn.backgroundColor = UIColor.white.withAlphaComponent(0.24)
@@ -4318,6 +4321,8 @@ private final class SystemDiagnosticStartupPopupViewController: UIViewController
 
         bodyStack.addArrangedSubview(scanContainerBox)
         bodyStack.addArrangedSubview(specialMessageBox)
+
+        specialMessageBox.widthAnchor.constraint(lessThanOrEqualTo: bodyStack.widthAnchor).isActive = true
     }
 
     private func setView(_ target: UIView, hidden: Bool) -> Bool
@@ -4374,13 +4379,17 @@ private final class SystemDiagnosticStartupPopupViewController: UIViewController
         if isHealthyCompact {
             cardView.backgroundColor = .clear
             cardView.layer.borderWidth = 0
-            shadowWrapperTopConstraint?.constant = 48
+            shadowWrapperTopConstraint?.constant = 0
+            bodyStack.alignment = .center
+            specialMessageLabel.textAlignment = .center
             (self.view as? TopBannerPassthroughView)?.interactiveCardView = specialMessageBox
         } else {
             cardView.backgroundColor = DiagnosticCSSTheme.cardBackground
             cardView.layer.borderWidth = 1.15
             cardView.layer.borderColor = DiagnosticCSSTheme.popupBorder.resolvedColor(with: traitCollection).cgColor
             shadowWrapperTopConstraint?.constant = 6
+            bodyStack.alignment = .fill
+            specialMessageLabel.textAlignment = .left
             (self.view as? TopBannerPassthroughView)?.interactiveCardView = cardView
         }
         structuralChanged = setView(headerBox, hidden: isHealthyCompact) || structuralChanged
@@ -4427,7 +4436,7 @@ private final class SystemDiagnosticStartupPopupViewController: UIViewController
             structuralChanged = setView(footerWrapper, hidden: true) || structuralChanged
 
             if resetAutoDismissTimer {
-                startFiveSecondAutoDismissTimer()
+                startFourSecondAutoDismissTimer()
             } else if autoDismissTask != nil {
                 headerCloseBtn.setTitle("Đóng \(remainingAutoDismissSeconds)s", for: .normal)
                 closeBtn.setTitle("Đóng (\(remainingAutoDismissSeconds)s)", for: .normal)

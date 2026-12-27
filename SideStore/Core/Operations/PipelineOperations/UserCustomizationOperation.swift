@@ -86,108 +86,23 @@ final class UserCustomizationOperation: BasePipelineOperation<InstallAppOperatio
             throw OperationError.invalidParameters("Active developer team identifier is missing.")
         }
 
-        // Luôn bật cờ gộp chung 1 Provisioning Profile của App chính cho mọi phần mở rộng
+        let hostBundleIDs = Self.currentHostBundleIDs()
+
+        // 1. CHỈ khi gói IPA đang cài là chính LC+SS / LiveContainer / SideStore / AltStore thì tự cập nhật thẳng, không hỏi
+        if Self.isSelfCoreAppBundle(targetAppBundle, hostBundleIDs: hostBundleIDs, teamID: teamID) {
+            self.setProgress(100)
+            return context.customBundleIdentifier != nil ? context.targetBundleIdentifier : nil
+        }
+
+        // Luôn bật cờ gộp chung 1 Provisioning Profile của App chính cho mọi phần mở rộng của các app ngoài
         self.context.useMainProfile = true
 
-        // Nếu chính gói IPA đang cài là SideStore / AltStore thì cài luôn không hỏi
-        if targetAppBundle.isAltStoreApp || targetAppBundle.bundleIdentifier.isAltStoreAppID {
-            self.setProgress(100)
-            return context.customBundleIdentifier != nil ? context.targetBundleIdentifier : nil
-        }
-
-        // Lấy tất cả các biến thể Tên và ID gốc thật sự của file IPA đang đưa vào
+        // 2. MỌI IPA KHÁC ĐỀU HIỆN BẢNG HỎI (chỉ quan tâm Bundle ID, không quan tâm tên app)
         let trueOriginalBundleID = targetAppBundle.bundleIdentifier.trimmingCharacters(in: .whitespacesAndNewlines)
-        let incomingOrigBaseLower = Self.stripTrailingTeamID(from: trueOriginalBundleID, teamID: teamID).lowercased()
-        let incomingNamesLower = Self.extractNormalizedAppNames(from: targetAppBundle)
+        let installedSnap = fetchInstalledAppSnapshots(teamID: teamID, hostBundleIDs: hostBundleIDs)
 
-        // 1. Quét danh sách App ĐANG SỐNG THẬT SỰ trên máy
-        let installedSnap = fetchInstalledAppSnapshots(teamID: teamID, teamType: authTeam.type)
-
-        // =========================================================================
-        // THUẬT TOÁN NHẬN DIỆN TỰ ĐỘNG:
-        // - Nếu IPA đang cài có CÙNG TÊN APP + CÙNG ID -> Tự động cài đè luôn, không hiện bảng hỏi.
-        // - Nếu chỉ trùng Tên App duy nhất trên máy (nhưng khác ID) hoặc chỉ trùng ID (nhưng khác Tên App)
-        //   -> Vẫn hiện bảng hỏi!
-        // =========================================================================
-        if !context.isStoreUpdate {
-            var matchedLiveObjectID: NSManagedObjectID? = nil
-
-            // Ưu tiên 1: Tìm App đang sống có CÙNG TÊN APP và CÙNG ID
-            for nameLower in incomingNamesLower {
-                if let exactMatch = installedSnap.objectIDByExactNameAndBaseID["\(nameLower)|\(incomingOrigBaseLower)"] {
-                    matchedLiveObjectID = exactMatch
-                    break
-                }
-            }
-
-            // Ưu tiên 2: Nếu context.installedApp đã được bước trước gán sẵn, kiểm tra xem nó có đang sống và CÙNG TÊN + CÙNG ID không
-            if matchedLiveObjectID == nil, let preMatchedApp = context.installedApp {
-                let isValidExactSameApp: Bool = context.dbBackgroundContext.performAndWait {
-                    guard Self.isTrulyLiveInstalledApp(preMatchedApp) else { return false }
-                    let existingName = Self.normalizeAppName(preMatchedApp.name)
-                    let existingBaseID = Self.stripTrailingTeamID(from: preMatchedApp.bundleIdentifier, teamID: teamID).lowercased()
-                    let existingResignedBaseID = Self.stripTrailingTeamID(from: preMatchedApp.resignedBundleIdentifier, teamID: teamID).lowercased()
-                    let existingCustomBaseID = Self.stripTrailingTeamID(from: preMatchedApp.customBundleIdentifier ?? "", teamID: teamID).lowercased()
-
-                    let hasMatchingID = (existingBaseID == incomingOrigBaseLower) ||
-                                        (existingResignedBaseID == incomingOrigBaseLower) ||
-                                        (!existingCustomBaseID.isEmpty && existingCustomBaseID == incomingOrigBaseLower)
-                    let hasMatchingName = !existingName.isEmpty && incomingNamesLower.contains(existingName)
-
-                    // Bắt buộc phải khớp CẢ Tên App LẪN ID
-                    return hasMatchingName && hasMatchingID
-                }
-                if isValidExactSameApp {
-                    matchedLiveObjectID = preMatchedApp.objectID
-                } else {
-                    debugLog("[UserCustomizationOperation] Cleared non-exact preMatchedApp for '\(targetAppBundle.name)' so user will be prompted.")
-                    context.installedApp = nil
-                    context.customBundleIdentifier = nil
-                }
-            }
-
-            // Gán lại chính xác context.installedApp chỉ khi tìm thấy App đang sống trùng CẢ Tên lẫn ID
-            if let matchedLiveObjectID {
-                context.dbBackgroundContext.performAndWait {
-                    if let liveApp = try? context.dbBackgroundContext.existingObject(with: matchedLiveObjectID) as? InstalledApp {
-                        self.context.installedApp = liveApp
-                    }
-                }
-            } else {
-                context.installedApp = nil
-            }
-        }
-
-        // 2. NẾU ĐÃ KHỚP APP ĐANG SỐNG (CÙNG TÊN + CÙNG ID / CẬP NHẬT STORE) -> CÀI ĐÈ LUÔN, KHÔNG HIỆN BẢNG HỎI!
-        if context.isStoreUpdate || context.installedApp != nil {
-            let existingEffectiveID: String? = context.dbBackgroundContext.performAndWait {
-                guard let app = self.context.installedApp else { return nil }
-                let custom = (app.customBundleIdentifier ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-                if !custom.isEmpty { return custom }
-                let resigned = app.resignedBundleIdentifier.trimmingCharacters(in: .whitespacesAndNewlines)
-                if !resigned.isEmpty { return resigned }
-                let raw = app.bundleIdentifier.trimmingCharacters(in: .whitespacesAndNewlines)
-                return raw.isEmpty ? nil : raw
-            }
-
-            if let existingID = existingEffectiveID, !existingID.isEmpty {
-                let cleanBase = Self.stripTrailingTeamID(from: existingID, teamID: teamID)
-                let lowerTeam = teamID.lowercased()
-                if existingID.lowercased().hasSuffix(".\(lowerTeam)") {
-                    context.customBundleIdentifier = existingID
-                } else {
-                    context.customBundleIdentifier = "\(cleanBase).\(teamID)"
-                }
-                context.appendTeamID = false
-            }
-
-            debugLog("[UserCustomizationOperation] Matched live app with same Name + ID ('\(targetAppBundle.name)'); auto-installing with ID '\(context.customBundleIdentifier ?? context.targetBundleIdentifier)' without prompting.")
-            self.setProgress(100)
-            return context.customBundleIdentifier != nil ? context.targetBundleIdentifier : nil
-        }
-
-        // 3. NẾU LÀ APP MỚI HOÀN TOÀN (HOẶC TRÙNG TÊN DUY NHẤT NHƯNG KHÁC ID / TRÙNG ID NHƯNG KHÁC TÊN):
-        // Xóa sạch customBundleIdentifier cũ để hiện bảng hỏi với ID gốc sạch sẽ của IPA!
+        // Reset trạng thái cũ trước khi hỏi người dùng
+        context.installedApp = nil
         context.customBundleIdentifier = nil
 
         let handler = context.handler.userCustomizationHandler
@@ -225,27 +140,40 @@ final class UserCustomizationOperation: BasePipelineOperation<InstallAppOperatio
             }
 
             let mainModifiedPlist = result.modifiedPlists[initialBundleID] ?? [:]
-            let customID = InfoPlistParser(dictionary: mainModifiedPlist).bundleIdentifier
-            let resolvedBaseID = Self.stripTrailingTeamID(
-                from: (customID?.isEmpty == false ? customID! : initialBundleID),
-                teamID: teamID
+            let customID = (InfoPlistParser(dictionary: mainModifiedPlist).bundleIdentifier ?? "")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+
+            if customID.isEmpty || customID.caseInsensitiveCompare(initialBundleID) == .orderedSame {
+                let alreadyHasTeamID = initialBundleID.lowercased().hasSuffix(".\(teamID.lowercased())")
+                context.customBundleIdentifier = nil
+                context.appendTeamID = !alreadyHasTeamID
+                didCustomizeBundleID = false
+            } else {
+                let resolvedBaseID = Self.stripTrailingTeamID(from: customID, teamID: teamID)
+                context.appendTeamID = false
+                context.customBundleIdentifier = "\(resolvedBaseID).\(teamID)"
+                didCustomizeBundleID = true
+            }
+
+            // Chặn tuyệt đối không cho cài đè nhầm ứng dụng chủ (LC+SS / SideStore)
+            try ensureFinalBundleIDDoesNotTargetProtectedHost(
+                teamID: teamID,
+                hostBundleIDs: hostBundleIDs,
+                installedSnap: installedSnap
             )
-            context.appendTeamID = false
-            context.customBundleIdentifier = "\(resolvedBaseID).\(teamID)"
-            didCustomizeBundleID = true
 
             for (targetID, plist) in result.modifiedPlists {
                 let key = (targetID == initialBundleID) ? context.targetBundleIdentifier : targetID
                 context.customInfoPlistByBundleID[key] = plist
             }
 
-            // Hậu kiểm: Chỉ gán installedApp (để ghi đè) nếu ID cuối cùng người dùng chốt trùng với một app đang sống trên máy
             syncInstalledAppWithFinalChosenBundleID(teamID: teamID, installedSnap: installedSnap)
         } else {
             self.setProgress(35)
             let reusableCandidates = await fetchReusableAppIDCandidates(
                 authTeam: authTeam,
                 teamID: teamID,
+                hostBundleIDs: hostBundleIDs,
                 excludedBaseOrFullIDsLowercased: installedSnap.activeAndProtectedIDsLowercased
             )
 
@@ -264,37 +192,48 @@ final class UserCustomizationOperation: BasePipelineOperation<InstallAppOperatio
 
             let chosenRawID = result.customID.trimmingCharacters(in: .whitespacesAndNewlines)
 
-            if let matchedOverwrite = installedSnap.overwritableCandidates.first(where: {
+            if chosenRawID.isEmpty || chosenRawID.caseInsensitiveCompare(initialBundleID) == .orderedSame {
+                // 1. DÙNG BUNDLE ID GỐC CỦA IPA: cài thẳng, không mod Bundle ID
+                let alreadyHasTeamID = initialBundleID.lowercased().hasSuffix(".\(teamID.lowercased())")
+                context.customBundleIdentifier = nil
+                context.appendTeamID = !alreadyHasTeamID
+                didCustomizeBundleID = false
+            } else if let matchedOverwrite = installedSnap.overwritableCandidates.first(where: {
                 $0.fullBundleIdentifier.caseInsensitiveCompare(chosenRawID) == .orderedSame ||
                 $0.baseBundleIdentifier.caseInsensitiveCompare(chosenRawID) == .orderedSame
             }) {
-                // KHI CHỌN "CÀI ĐÈ LÊN APP":
-                // Lấy chính xác Bundle ID đã ký của App bị cài đè gán cho IPA mới (và mở rộng của IPA mới sẽ tự nối theo ID này)
+                // 2. CÀI ĐÈ APP ĐANG SỐNG: lấy nguyên Bundle ID đã ký của app đó mod vào IPA và cài
                 context.appendTeamID = false
                 context.customBundleIdentifier = matchedOverwrite.fullBundleIdentifier
                 didCustomizeBundleID = true
-            } else if let matchedCandidate = reusableCandidates.first(where: {
+            } else if let matchedReusable = reusableCandidates.first(where: {
                 $0.fullBundleIdentifier.caseInsensitiveCompare(chosenRawID) == .orderedSame ||
                 $0.baseBundleIdentifier.caseInsensitiveCompare(chosenRawID) == .orderedSame
             }) {
-                // KHI CHỌN "DÙNG LẠI ID CŨ":
+                // 3. DÙNG LẠI ID CŨ: lấy nguyên Bundle ID cũ trên Apple Portal mod vào IPA và cài
                 context.appendTeamID = false
-                context.customBundleIdentifier = matchedCandidate.fullBundleIdentifier
+                context.customBundleIdentifier = matchedReusable.fullBundleIdentifier
                 didCustomizeBundleID = true
             } else {
-                // KHI DÙNG ID GỐC CỦA IPA HOẶC TỰ GÕ ID MỚI:
-                let cleanCustomID = Self.stripTrailingTeamID(
-                    from: chosenRawID.isEmpty ? initialBundleID : chosenRawID,
-                    teamID: teamID
-                )
+                // 4. THAY BUNDLE ID MỚI: cắt dấu chấm thừa + chuẩn hóa gắn đúng 1 lần .TeamID, mod vào IPA và cài
+                let cleanCustomID = Self.stripTrailingTeamID(from: chosenRawID, teamID: teamID)
+                    .trimmingCharacters(in: CharacterSet(charactersIn: ". "))
+                guard !cleanCustomID.isEmpty else {
+                    throw OperationError.invalidParameters("Bundle ID không hợp lệ.")
+                }
                 context.appendTeamID = false
                 context.customBundleIdentifier = "\(cleanCustomID).\(teamID)"
                 didCustomizeBundleID = true
             }
 
-            // Hậu kiểm:
-            // - Nếu chọn "Cài đè lên App" (hoặc gõ đúng ID của App đang sống): Gán context.installedApp = App đó để ghi đè và dùng lại ID cho cả IPA mới + phần mở rộng.
-            // - Nếu chọn "Dùng lại ID cũ" đang rảnh hoặc ID mới: context.installedApp = nil (cài thành App mới độc lập).
+            // Chặn tuyệt đối không cho cài đè nhầm lên ứng dụng chủ (LC+SS / SideStore)
+            try ensureFinalBundleIDDoesNotTargetProtectedHost(
+                teamID: teamID,
+                hostBundleIDs: hostBundleIDs,
+                installedSnap: installedSnap
+            )
+
+            // Đồng bộ installedApp theo đúng Bundle ID cuối cùng (chỉ gắn khi trùng app thường đang sống, không bao giờ gắn app chủ)
             syncInstalledAppWithFinalChosenBundleID(teamID: teamID, installedSnap: installedSnap)
         }
 
@@ -371,30 +310,47 @@ final class UserCustomizationOperation: BasePipelineOperation<InstallAppOperatio
         }
     }
 
-    // MARK: - Helpers: Đồng bộ & Nhận diện Thông minh
+    // MARK: - Helpers: Chỉ xử lý theo Bundle ID & Bảo vệ App chủ (LC+SS / SideStore)
 
-    /// Chuẩn hóa tên App để so sánh chính xác (bỏ khoảng trắng thừa, gộp khoảng trắng, chữ thường)
-    private static func normalizeAppName(_ raw: String) -> String {
-        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        let components = trimmed.components(separatedBy: .whitespacesAndNewlines).filter { !$0.isEmpty }
-        return components.joined(separator: " ")
+    /// Lấy toàn bộ Bundle ID của ứng dụng chủ đang chạy (hỗ trợ cả SideStore độc lập lẫn LC+SS)
+    private static func currentHostBundleIDs() -> Set<String> {
+        var ids = Set<String>()
+        if let mainID = Bundle.main.bundleIdentifier?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+           !mainID.isEmpty {
+            ids.insert(mainID)
+        }
+        if let activeBundle = Bundle(url: Bundle.Info.activeBundleURL),
+           let activeID = activeBundle.bundleIdentifier?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+           !activeID.isEmpty {
+            ids.insert(activeID)
+        }
+        return ids
     }
 
-    /// Lấy tất cả các biến thể tên của gói IPA đang cài (name, CFBundleDisplayName, CFBundleName)
-    private static func extractNormalizedAppNames(from bundle: ALTApplication) -> Set<String> {
-        var names = Set<String>()
-        let n1 = normalizeAppName(bundle.name)
-        if !n1.isEmpty { names.insert(n1) }
+    /// Kiểm tra gói IPA đang cài có phải chính LC+SS / LiveContainer / SideStore / AltStore không (chỉ kiểm tra bằng Bundle ID)
+    private static func isSelfCoreAppBundle(
+        _ bundle: ALTApplication,
+        hostBundleIDs: Set<String>,
+        teamID: String
+    ) -> Bool {
+        if bundle.isAltStoreApp || bundle.bundleIdentifier.isAltStoreAppID {
+            return true
+        }
 
-        if let displayName = bundle.infoPlist["CFBundleDisplayName"] as? String {
-            let n2 = normalizeAppName(displayName)
-            if !n2.isEmpty { names.insert(n2) }
+        if isProtectedHostOrCoreBundleID(bundle.bundleIdentifier, hostBundleIDs: hostBundleIDs, teamID: teamID) {
+            return true
         }
-        if let bundleName = bundle.infoPlist["CFBundleName"] as? String {
-            let n3 = normalizeAppName(bundleName)
-            if !n3.isEmpty { names.insert(n3) }
+
+        // Kiểm tra các Extension (.appex) bên trong IPA:
+        // LC+SS nhúng SideStore dưới dạng Extension -> nhận diện chuẩn 100% kể cả khi đổi ID chính
+        for ext in bundle.allAppBundles where ext.isExtension {
+            if ext.bundleIdentifier.isAltStoreAppID ||
+               isProtectedHostOrCoreBundleID(ext.bundleIdentifier, hostBundleIDs: hostBundleIDs, teamID: teamID) {
+                return true
+            }
         }
-        return names
+
+        return false
     }
 
     /// Kiểm tra một bản ghi `InstalledApp` trong Database có phải là App ĐANG SỐNG THỰC SỰ trên thiết bị hay không
@@ -403,7 +359,6 @@ final class UserCustomizationOperation: BasePipelineOperation<InstallAppOperatio
         guard app.isActive else { return false }
         let resigned = app.resignedBundleIdentifier.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !resigned.isEmpty else { return false }
-        // Không lấy các app đã bị thu hồi hoặc hết hạn hoàn toàn mà không còn file
         if app.certificateStatus == .revoked { return false }
         if !FileManager.default.fileExists(atPath: app.directoryURL.path) &&
            !FileManager.default.fileExists(atPath: app.fileURL.path) {
@@ -412,13 +367,12 @@ final class UserCustomizationOperation: BasePipelineOperation<InstallAppOperatio
         return true
     }
 
-    /// Kiểm tra xem một `InstalledApp` có phải là SideStore, AltStore hoặc LiveContainer (LC+SS) không
+    /// Kiểm tra xem một `InstalledApp` có phải là SideStore, AltStore hoặc LiveContainer (LC+SS) không (chỉ kiểm tra bằng Bundle ID & Extension)
     private static func isProtectedInstalledApp(
         _ app: InstalledApp,
-        hostMainID: String,
+        hostBundleIDs: Set<String>,
         teamID: String
     ) -> Bool {
-        // 1. Kiểm tra bằng thuộc tính chuẩn của SideStore (StoreApp.altstoreAppID & .isAltStoreAppID)
         if app.bundleIdentifier == StoreApp.altstoreAppID ||
            app.bundleIdentifier.isAltStoreAppID ||
            app.resignedBundleIdentifier.isAltStoreAppID ||
@@ -426,35 +380,27 @@ final class UserCustomizationOperation: BasePipelineOperation<InstallAppOperatio
             return true
         }
 
-        // 2. Kiểm tra đường dẫn bundle trùng với activeBundleURL đang chạy
         if app.fileURL.standardizedFileURL == Bundle.Info.activeBundleURL.standardizedFileURL {
             return true
         }
 
-        let rawID = app.bundleIdentifier.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        let resignedID = app.resignedBundleIdentifier.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        let customID = (app.customBundleIdentifier ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        let appNameLower = normalizeAppName(app.name)
+        let rawID = app.bundleIdentifier.trimmingCharacters(in: .whitespacesAndNewlines)
+        let resignedID = app.resignedBundleIdentifier.trimmingCharacters(in: .whitespacesAndNewlines)
+        let customID = (app.customBundleIdentifier ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
 
-        // 3. Kiểm tra theo ID chính và Tên App (bao gồm cả LiveContainer / LC+SS)
-        if isProtectedHostOrCoreApp(lowerFull: rawID, appNameLower: appNameLower, hostMainID: hostMainID, teamID: teamID) ||
-           isProtectedHostOrCoreApp(lowerFull: resignedID, appNameLower: appNameLower, hostMainID: hostMainID, teamID: teamID) ||
-           (!customID.isEmpty && isProtectedHostOrCoreApp(lowerFull: customID, appNameLower: appNameLower, hostMainID: hostMainID, teamID: teamID)) {
+        if isProtectedHostOrCoreBundleID(rawID, hostBundleIDs: hostBundleIDs, teamID: teamID) ||
+           isProtectedHostOrCoreBundleID(resignedID, hostBundleIDs: hostBundleIDs, teamID: teamID) ||
+           (!customID.isEmpty && isProtectedHostOrCoreBundleID(customID, hostBundleIDs: hostBundleIDs, teamID: teamID)) {
             return true
         }
 
-        // 4. Kiểm tra các App Extension (.appex) bên trong:
-        // Bản LC+SS (LiveContainer + SideStore) nhúng SideStore dưới dạng Extension -> bắt dính 100% dù người dùng đổi tên hay đổi ID!
+        // Kiểm tra các App Extension (.appex) bên trong (nhận diện LC+SS nhúng SideStore)
         for ext in app.appExtensions {
             if ext.bundleIdentifier.isAltStoreAppID || ext.resignedBundleIdentifier.isAltStoreAppID {
                 return true
             }
-            let extRaw = ext.bundleIdentifier.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-            let extResigned = ext.resignedBundleIdentifier.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-            let extName = normalizeAppName(ext.name)
-
-            if isProtectedHostOrCoreApp(lowerFull: extRaw, appNameLower: extName, hostMainID: hostMainID, teamID: teamID) ||
-               isProtectedHostOrCoreApp(lowerFull: extResigned, appNameLower: extName, hostMainID: hostMainID, teamID: teamID) {
+            if isProtectedHostOrCoreBundleID(ext.bundleIdentifier, hostBundleIDs: hostBundleIDs, teamID: teamID) ||
+               isProtectedHostOrCoreBundleID(ext.resignedBundleIdentifier, hostBundleIDs: hostBundleIDs, teamID: teamID) {
                 return true
             }
         }
@@ -462,19 +408,47 @@ final class UserCustomizationOperation: BasePipelineOperation<InstallAppOperatio
         return false
     }
 
-    /// Kiểm tra ID cuối cùng sau khi người dùng đã chọn trên bảng hỏi.
-    /// Đảm bảo nếu chọn ID rảnh thì cài mới độc lập (`installedApp = nil`),
-    /// còn nếu chọn "Cài đè lên App" (hoặc chọn trùng ID với một app đang sống) thì gán đúng vào slot `installedApp` đó.
-    private func syncInstalledAppWithFinalChosenBundleID(teamID: String, installedSnap: InstalledAppSnapshot) {
+    /// Tính ra Bundle ID cuối cùng sẽ dùng để ký IPA
+    private func resolvedFinalBundleID(teamID: String) -> String {
         let baseChosen = (context.customBundleIdentifier ?? context.targetBundleIdentifier)
             .trimmingCharacters(in: .whitespacesAndNewlines)
-        let finalFullID: String
-        if context.appendTeamID && !teamID.isEmpty && !baseChosen.lowercased().hasSuffix(".\(teamID.lowercased())") {
-            finalFullID = "\(baseChosen).\(teamID)"
-        } else {
-            finalFullID = baseChosen
+        let cleanTeamID = teamID.trimmingCharacters(in: .whitespacesAndNewlines)
+        if context.appendTeamID && !cleanTeamID.isEmpty && !baseChosen.lowercased().hasSuffix(".\(cleanTeamID.lowercased())") {
+            return "\(baseChosen).\(cleanTeamID)"
+        }
+        return baseChosen
+    }
+
+    /// Chặn tuyệt đối không cho bất kỳ lựa chọn nào (cài đè / ID cũ / ID gốc / nhập ID mới) cài đè nhầm lên app chủ (LC+SS / SideStore)
+    private func ensureFinalBundleIDDoesNotTargetProtectedHost(
+        teamID: String,
+        hostBundleIDs: Set<String>,
+        installedSnap: InstalledAppSnapshot
+    ) throws {
+        let finalFullID = resolvedFinalBundleID(teamID: teamID)
+        let lowerFinal = finalFullID.lowercased()
+        let lowerBase = Self.stripTrailingTeamID(from: finalFullID, teamID: teamID).lowercased()
+
+        let hitsProtectedSet = installedSnap.protectedHostIDsLowercased.contains { protectedID in
+            lowerFinal == protectedID ||
+            lowerFinal.hasPrefix(protectedID + ".") ||
+            lowerBase == protectedID ||
+            lowerBase.hasPrefix(protectedID + ".")
         }
 
+        if hitsProtectedSet ||
+           Self.isProtectedHostOrCoreBundleID(lowerFinal, hostBundleIDs: hostBundleIDs, teamID: teamID) ||
+           Self.isProtectedHostOrCoreBundleID(lowerBase, hostBundleIDs: hostBundleIDs, teamID: teamID) {
+            throw OperationError.invalidParameters(
+                "Không được phép sử dụng Bundle ID '\(finalFullID)' vì trùng với ứng dụng chủ (LiveContainer / SideStore)."
+            )
+        }
+    }
+
+    /// Đồng bộ `context.installedApp` với Bundle ID cuối cùng sau khi người dùng chọn trên bảng hỏi.
+    /// Chỉ gán khi trùng 1 app thường đang sống; nếu chọn ID rảnh hoặc ID mới thì để `nil`.
+    private func syncInstalledAppWithFinalChosenBundleID(teamID: String, installedSnap: InstalledAppSnapshot) {
+        let finalFullID = resolvedFinalBundleID(teamID: teamID)
         let lowerFinal = finalFullID.lowercased()
         let lowerBase = Self.stripTrailingTeamID(from: finalFullID, teamID: teamID).lowercased()
 
@@ -488,75 +462,72 @@ final class UserCustomizationOperation: BasePipelineOperation<InstallAppOperatio
     }
 
     private struct InstalledAppSnapshot {
-        /// Toàn bộ ID (cả base lẫn có đuôi TeamID) của các App đang sống + SideStore + LC+SS -> dùng để trừ cả ID chính lẫn ID mở rộng khỏi "Dùng lại ID cũ"
+        /// Toàn bộ ID của ứng dụng chủ (SideStore / AltStore / LC+SS) và các extension của nó -> dùng để chặn tuyệt đối cài đè nhầm
+        let protectedHostIDsLowercased: Set<String>
+        /// Toàn bộ ID của các App đang sống + ứng dụng chủ -> dùng để loại trừ khỏi "Dùng lại ID cũ"
         let activeAndProtectedIDsLowercased: Set<String>
-        /// Danh sách các App đang sống thực sự có thể cài đè (đã trừ SideStore, LC+SS và các app đã xóa/không active)
+        /// Danh sách các App thường đang sống có thể cài đè (đã loại trừ tuyệt đối app chủ)
         let overwritableCandidates: [OverwritableAppCandidate]
-        /// Khóa kép "tên_app|base_id" -> Nhận diện chuẩn xác 100% cùng Tên và cùng ID
-        let objectIDByExactNameAndBaseID: [String: NSManagedObjectID]
-        /// Bản đồ ID đang hoạt động -> ObjectID (dùng cho bước Hậu kiểm & Cài đè)
+        /// Bản đồ Bundle ID của App thường đang sống -> ObjectID
         let objectIDByActiveBundleID: [String: NSManagedObjectID]
     }
 
-    private func fetchInstalledAppSnapshots(teamID: String, teamType: ALTTeamType) -> InstalledAppSnapshot {
+    private func fetchInstalledAppSnapshots(teamID: String, hostBundleIDs: Set<String>) -> InstalledAppSnapshot {
         context.dbBackgroundContext.performAndWait {
             let allFetchedApps = InstalledApp.fetchActiveApps(in: context.dbBackgroundContext)
 
+            var protectedHostIDs = Set<String>()
             var activeAndProtectedIDs = Set<String>()
             var overwritableList: [OverwritableAppCandidate] = []
             var seenOverwritableBaseIDs = Set<String>()
-            var mapByNameAndBaseID: [String: NSManagedObjectID] = [:]
             var mapByActiveBundleID: [String: NSManagedObjectID] = [:]
 
-            let hostMainBundleID = (Bundle.main.bundleIdentifier ?? "").lowercased()
             let lowerTeam = teamID.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
 
-            // Helper thêm cả bản gốc (không TeamID) và bản có TeamID vào tập hợp loại trừ để chặn sạch cả .appex
-            let insertAllForms: (String) -> Void = { raw in
+            let insertForms: (String, inout Set<String>) -> Void = { raw, target in
                 let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
                 guard !trimmed.isEmpty else { return }
                 let lower = trimmed.lowercased()
                 let baseLower = Self.stripTrailingTeamID(from: trimmed, teamID: teamID).lowercased()
 
-                activeAndProtectedIDs.insert(lower)
-                activeAndProtectedIDs.insert(baseLower)
+                target.insert(lower)
+                target.insert(baseLower)
                 if !lowerTeam.isEmpty {
-                    activeAndProtectedIDs.insert("\(baseLower).\(lowerTeam)")
+                    target.insert("\(baseLower).\(lowerTeam)")
                 }
             }
 
-            // Luôn bảo vệ StoreApp.altstoreAppID và ứng dụng chủ đang chạy (SideStore / LC+SS) cùng các App Extension của nó
-            insertAllForms(StoreApp.altstoreAppID)
-            if !hostMainBundleID.isEmpty {
-                insertAllForms(hostMainBundleID)
+            let insertProtected: (String) -> Void = { raw in
+                insertForms(raw, &protectedHostIDs)
+                insertForms(raw, &activeAndProtectedIDs)
             }
-            if let activeBundle = Bundle(url: Bundle.Info.activeBundleURL),
-               let activeID = activeBundle.bundleIdentifier {
-                insertAllForms(activeID)
+
+            // Luôn bảo vệ StoreApp.altstoreAppID và ứng dụng chủ đang chạy (SideStore / LC+SS) cùng các App Extension của nó
+            insertProtected(StoreApp.altstoreAppID)
+            for hostID in hostBundleIDs {
+                insertProtected(hostID)
             }
             if let plugInsURL = Bundle.main.builtInPlugInsURL,
                let pluginURLs = try? FileManager.default.contentsOfDirectory(at: plugInsURL, includingPropertiesForKeys: nil) {
                 for url in pluginURLs where url.pathExtension.lowercased() == "appex" {
                     if let extBundle = Bundle(url: url), let extID = extBundle.bundleIdentifier {
-                        insertAllForms(extID)
+                        insertProtected(extID)
                     }
                 }
             }
 
-            // Bảo vệ cả bản ghi AltStore/SideStore trong DB nếu có
             if let altStoreApp = InstalledApp.fetchAltStore(in: context.dbBackgroundContext) {
-                insertAllForms(altStoreApp.bundleIdentifier)
-                insertAllForms(altStoreApp.resignedBundleIdentifier)
+                insertProtected(altStoreApp.bundleIdentifier)
+                insertProtected(altStoreApp.resignedBundleIdentifier)
                 if let custom = altStoreApp.customBundleIdentifier {
-                    insertAllForms(custom)
+                    insertProtected(custom)
                 }
                 for ext in altStoreApp.appExtensions {
-                    insertAllForms(ext.bundleIdentifier)
-                    insertAllForms(ext.resignedBundleIdentifier)
+                    insertProtected(ext.bundleIdentifier)
+                    insertProtected(ext.resignedBundleIdentifier)
                 }
             }
 
-            // Phân loại: Bảo vệ SideStore / LC+SS trước, sau đó lọc các App thường đang sống
             var liveUserApps: [InstalledApp] = []
 
             for app in allFetchedApps {
@@ -564,19 +535,19 @@ final class UserCustomizationOperation: BasePipelineOperation<InstallAppOperatio
                 let resignedID = app.resignedBundleIdentifier.trimmingCharacters(in: .whitespacesAndNewlines)
                 let customID = (app.customBundleIdentifier ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
 
-                // 1. Nếu là SideStore hoặc LC+SS -> Đưa toàn bộ ID chính + Extension vào danh sách bảo vệ tuyệt đối, và KHÔNG BAO GIỜ đưa vào danh sách cài đè!
-                if Self.isProtectedInstalledApp(app, hostMainID: hostMainBundleID, teamID: teamID) {
+                // 1. Nếu là app chủ (SideStore / AltStore / LC+SS) -> bảo vệ tuyệt đối, KHÔNG BAO GIỜ đưa vào danh sách cài đè
+                if Self.isProtectedInstalledApp(app, hostBundleIDs: hostBundleIDs, teamID: teamID) {
                     for idVariant in [rawID, resignedID, customID] where !idVariant.isEmpty {
-                        insertAllForms(idVariant)
+                        insertProtected(idVariant)
                     }
                     for ext in app.appExtensions {
-                        insertAllForms(ext.bundleIdentifier)
-                        insertAllForms(ext.resignedBundleIdentifier)
+                        insertProtected(ext.bundleIdentifier)
+                        insertProtected(ext.resignedBundleIdentifier)
                     }
                     continue
                 }
 
-                // 2. Chỉ giữ lại những App đang sống thực sự trên máy
+                // 2. Chỉ giữ lại những App thường đang sống thực sự trên máy
                 guard Self.isTrulyLiveInstalledApp(app) else {
                     continue
                 }
@@ -584,9 +555,6 @@ final class UserCustomizationOperation: BasePipelineOperation<InstallAppOperatio
                 liveUserApps.append(app)
             }
 
-            // Sắp xếp các App đang sống theo ngày làm mới/cài đặt mới nhất trước.
-            // Trên tài khoản Free (InstalledApp.freeAccountActiveAppsLimit == 3, trừ 1 slot của SideStore/LC+SS còn tối đa 2 App ngoài),
-            // nếu chưa bật MacDirtyCow (isAppLimitDisabled == false) thì chỉ giữ đúng tối đa (freeAccountActiveAppsLimit - 1) = 2 App đang sống!
             liveUserApps.sort { lhs, rhs in
                 if lhs.refreshedDate != rhs.refreshedDate {
                     return lhs.refreshedDate > rhs.refreshedDate
@@ -594,83 +562,48 @@ final class UserCustomizationOperation: BasePipelineOperation<InstallAppOperatio
                 return lhs.installedDate > rhs.installedDate
             }
 
-            if teamType == .free {
-                let maxUserAppsOnDevice = max(1, InstalledApp.freeAccountActiveAppsLimit - 1)
-                if liveUserApps.count > maxUserAppsOnDevice {
-                    liveUserApps = Array(liveUserApps.prefix(maxUserAppsOnDevice))
-                }
-            }
-
             for app in liveUserApps {
                 let rawID = app.bundleIdentifier.trimmingCharacters(in: .whitespacesAndNewlines)
                 let resignedID = app.resignedBundleIdentifier.trimmingCharacters(in: .whitespacesAndNewlines)
                 let customID = (app.customBundleIdentifier ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
                 let appName = app.name.trimmingCharacters(in: .whitespacesAndNewlines)
-                let nameKey = Self.normalizeAppName(appName)
 
-                // Đưa ID chính + các ID mở rộng (.appex) của App đang sống vào danh sách loại trừ khỏi "Dùng lại ID cũ"
-                for idVariant in [rawID, resignedID, customID] where !idVariant.isEmpty {
-                    insertAllForms(idVariant)
-                }
+                // Chỉ lấy đúng Bundle ID thực tế đang sống trên iOS (không lấy rawID cũ kẻo ẩn nhầm ID rảnh & đè nhầm bản ghi DB)
+                let effectiveIDSource = !resignedID.isEmpty ? resignedID : (!customID.isEmpty ? customID : rawID)
+                guard !effectiveIDSource.isEmpty else { continue }
+
+                // Loại trừ ID thực tế đang sống + các ID mở rộng (.appex) đã ký khỏi "Dùng lại ID cũ"
+                insertForms(effectiveIDSource, &activeAndProtectedIDs)
                 for ext in app.appExtensions {
-                    insertAllForms(ext.bundleIdentifier)
-                    insertAllForms(ext.resignedBundleIdentifier)
-                }
-
-                // Ghi nhận vào bảng tra cứu tự động cập nhật (Cùng Tên + Cùng ID) và bảng Cài đè
-                for idVariant in [rawID, resignedID, customID] where !idVariant.isEmpty {
-                    let lower = idVariant.lowercased()
-                    let baseLower = Self.stripTrailingTeamID(from: idVariant, teamID: teamID).lowercased()
-
-                    mapByActiveBundleID[lower] = app.objectID
-                    mapByActiveBundleID[baseLower] = app.objectID
-                    if !lowerTeam.isEmpty {
-                        mapByActiveBundleID["\(baseLower).\(lowerTeam)"] = app.objectID
-                    }
-
-                    if !nameKey.isEmpty {
-                        mapByNameAndBaseID["\(nameKey)|\(baseLower)"] = app.objectID
-                        mapByNameAndBaseID["\(nameKey)|\(lower)"] = app.objectID
+                    let extLiveID = ext.resignedBundleIdentifier.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let extEffectiveID = !extLiveID.isEmpty ? extLiveID : ext.bundleIdentifier.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !extEffectiveID.isEmpty {
+                        insertForms(extEffectiveID, &activeAndProtectedIDs)
                     }
                 }
 
-                // Cũng đọc thêm CFBundleDisplayName / CFBundleName từ fileURL của App đang sống (nếu có) để khớp Tên App + ID chính xác 100%
-                if let installedBundle = ALTApplication(fileURL: app.fileURL) {
-                    let extraNames = Self.extractNormalizedAppNames(from: installedBundle)
-                    for extraName in extraNames {
-                        for idVariant in [rawID, resignedID, customID] where !idVariant.isEmpty {
-                            let lower = idVariant.lowercased()
-                            let baseLower = Self.stripTrailingTeamID(from: idVariant, teamID: teamID).lowercased()
-                            mapByNameAndBaseID["\(extraName)|\(baseLower)"] = app.objectID
-                            mapByNameAndBaseID["\(extraName)|\(lower)"] = app.objectID
-                        }
-                    }
+                // Ghi nhận bảng tra cứu theo đúng Bundle ID thực tế đang sống cho bước đồng bộ cài đè
+                let lowerEffective = effectiveIDSource.lowercased()
+                let cleanBase = Self.stripTrailingTeamID(from: effectiveIDSource, teamID: teamID)
+                let lowerBaseKey = cleanBase.lowercased()
+
+                mapByActiveBundleID[lowerEffective] = app.objectID
+                mapByActiveBundleID[lowerBaseKey] = app.objectID
+                if !lowerTeam.isEmpty {
+                    mapByActiveBundleID["\(lowerBaseKey).\(lowerTeam)"] = app.objectID
                 }
 
-                // Tạo ứng viên cho mục "Cài đè lên App"
-                let effectiveIDSource = !customID.isEmpty ? customID : (!resignedID.isEmpty ? resignedID : rawID)
-                if !effectiveIDSource.isEmpty {
-                    let cleanBase = Self.stripTrailingTeamID(from: effectiveIDSource, teamID: teamID)
-                    let fullWithTeam: String
-                    if !teamID.isEmpty && !effectiveIDSource.lowercased().hasSuffix(".\(lowerTeam)") {
-                        fullWithTeam = "\(cleanBase).\(teamID)"
-                    } else {
-                        fullWithTeam = effectiveIDSource
-                    }
-
-                    let lowerBaseKey = cleanBase.lowercased()
-                    if !seenOverwritableBaseIDs.contains(lowerBaseKey) {
-                        seenOverwritableBaseIDs.insert(lowerBaseKey)
-                        overwritableList.append(
-                            OverwritableAppCandidate(
-                                name: appName.isEmpty ? cleanBase : appName,
-                                fullBundleIdentifier: fullWithTeam,
-                                baseBundleIdentifier: cleanBase,
-                                version: app.version,
-                                expirationDate: app.expirationDate
-                            )
+                if !seenOverwritableBaseIDs.contains(lowerBaseKey) {
+                    seenOverwritableBaseIDs.insert(lowerBaseKey)
+                    overwritableList.append(
+                        OverwritableAppCandidate(
+                            name: appName.isEmpty ? cleanBase : appName,
+                            fullBundleIdentifier: effectiveIDSource,
+                            baseBundleIdentifier: cleanBase,
+                            version: app.version,
+                            expirationDate: app.expirationDate
                         )
-                    }
+                    )
                 }
             }
 
@@ -679,20 +612,19 @@ final class UserCustomizationOperation: BasePipelineOperation<InstallAppOperatio
             }
 
             return InstalledAppSnapshot(
+                protectedHostIDsLowercased: protectedHostIDs,
                 activeAndProtectedIDsLowercased: activeAndProtectedIDs,
                 overwritableCandidates: overwritableList,
-                objectIDByExactNameAndBaseID: mapByNameAndBaseID,
                 objectIDByActiveBundleID: mapByActiveBundleID
             )
         }
     }
 
-    /// Hỏi Apple danh sách các App ID (tối đa 10 ID trên tài khoản Free), sau đó:
-    /// - Trừ đi toàn bộ ID chính + các ID mở rộng (.appex) của các App còn sống trên máy
-    /// - Trừ đi toàn bộ ID chính + các ID mở rộng (.appex) của SideStore và LC+SS (LiveContainer + SideStore)
+    /// Lấy danh sách App ID rảnh trên Apple Portal để tái sử dụng (đã trừ sạch ID app chủ & ID app đang sống cùng các extension)
     private func fetchReusableAppIDCandidates(
         authTeam: ALTTeam,
         teamID: String,
+        hostBundleIDs: Set<String>,
         excludedBaseOrFullIDsLowercased: Set<String>
     ) async -> [ReusableAppIDCandidate] {
         var portalSnapshots: [(name: String, bundleID: String, expirationDate: Date?)] = []
@@ -714,9 +646,7 @@ final class UserCustomizationOperation: BasePipelineOperation<InstallAppOperatio
             }
         }
 
-        let hostMainBundleID = (Bundle.main.bundleIdentifier ?? "").lowercased()
         let now = Date()
-
         var seenBaseIDs = Set<String>()
         var candidates: [ReusableAppIDCandidate] = []
 
@@ -731,21 +661,11 @@ final class UserCustomizationOperation: BasePipelineOperation<InstallAppOperatio
             let lowerFull = fullID.lowercased()
             let shortDisplayID = Self.stripTrailingTeamID(from: fullID, teamID: teamID)
             let lowerBase = shortDisplayID.lowercased()
-            let lowerItemName = Self.normalizeAppName(item.name)
 
-            // 1. Trừ sạch ID chính và mọi ID mở rộng (.appex) của SideStore, AltStore và LC+SS (LiveContainer)
+            // 1. Trừ sạch ID chính và mọi ID mở rộng (.appex) của SideStore, AltStore và LC+SS
             if fullID.isAltStoreAppID || shortDisplayID.isAltStoreAppID ||
-               Self.isProtectedHostOrCoreApp(
-                lowerFull: lowerFull,
-                appNameLower: lowerItemName,
-                hostMainID: hostMainBundleID,
-                teamID: teamID
-               ) || Self.isProtectedHostOrCoreApp(
-                lowerFull: lowerBase,
-                appNameLower: lowerItemName,
-                hostMainID: hostMainBundleID,
-                teamID: teamID
-               ) {
+               Self.isProtectedHostOrCoreBundleID(lowerFull, hostBundleIDs: hostBundleIDs, teamID: teamID) ||
+               Self.isProtectedHostOrCoreBundleID(lowerBase, hostBundleIDs: hostBundleIDs, teamID: teamID) {
                 continue
             }
 
@@ -788,20 +708,21 @@ final class UserCustomizationOperation: BasePipelineOperation<InstallAppOperatio
             }
         }
 
-        // Giới hạn tối đa trong phạm vi 10 ID của Apple
         if candidates.count > 10 {
             return Array(candidates.prefix(10))
         }
         return candidates
     }
 
-    /// Nhận diện chuẩn xác SideStore, AltStore và LC+SS (LiveContainer + SideStore) cùng toàn bộ tiện ích mở rộng của chúng
-    private static func isProtectedHostOrCoreApp(
-        lowerFull: String,
-        appNameLower: String = "",
-        hostMainID: String,
+    /// Nhận diện chuẩn xác SideStore, AltStore và LC+SS (LiveContainer + SideStore) cùng toàn bộ extension của chúng — chỉ dựa vào Bundle ID
+    private static func isProtectedHostOrCoreBundleID(
+        _ rawBundleID: String,
+        hostBundleIDs: Set<String>,
         teamID: String
     ) -> Bool {
+        let lowerFull = rawBundleID.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !lowerFull.isEmpty else { return false }
+
         let lowerTeam = teamID.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let lowerBase = Self.stripTrailingTeamID(from: lowerFull, teamID: teamID).lowercased()
 
@@ -809,14 +730,12 @@ final class UserCustomizationOperation: BasePipelineOperation<InstallAppOperatio
             return true
         }
 
-        // 1. Bảo vệ chính ứng dụng chủ đang chạy (SideStore hoặc LC+SS) và mọi mở rộng của nó
-        if !hostMainID.isEmpty {
-            let hostBase = Self.stripTrailingTeamID(from: hostMainID, teamID: teamID).lowercased()
-            if !hostBase.isEmpty {
-                if lowerFull == hostMainID || lowerFull.hasPrefix(hostMainID + ".") ||
-                   lowerBase == hostBase || lowerBase.hasPrefix(hostBase + ".") {
-                    return true
-                }
+        // 1. Bảo vệ chính ứng dụng chủ đang chạy (SideStore hoặc LC+SS) và mọi extension của nó
+        for hostID in hostBundleIDs where !hostID.isEmpty {
+            let hostBase = Self.stripTrailingTeamID(from: hostID, teamID: teamID).lowercased()
+            if lowerFull == hostID || lowerFull.hasPrefix(hostID + ".") ||
+               lowerBase == hostBase || lowerBase.hasPrefix(hostBase + ".") {
+                return true
             }
         }
 
@@ -841,21 +760,6 @@ final class UserCustomizationOperation: BasePipelineOperation<InstallAppOperatio
             }
         }
 
-        // 3. Nhận diện theo từ khóa định danh trong Bundle ID hoặc Tên App của SideStore / LC+SS / LiveContainer
-        let protectedTokens = [
-            "sidestore",
-            "altstore",
-            "livecontainer",
-            "lc+ss",
-            "lcss"
-        ]
-
-        for token in protectedTokens {
-            if lowerBase.contains(token) || appNameLower.contains(token) {
-                return true
-            }
-        }
-
         return false
     }
 
@@ -863,11 +767,6 @@ final class UserCustomizationOperation: BasePipelineOperation<InstallAppOperatio
         let trimmed = bundleID.trimmingCharacters(in: .whitespacesAndNewlines)
         let cleanTeamID = teamID.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cleanTeamID.isEmpty else { return trimmed }
-
-        let middleToken = ".\(cleanTeamID)."
-        if let range = trimmed.range(of: middleToken, options: .caseInsensitive) {
-            return trimmed.replacingCharacters(in: range, with: ".")
-        }
 
         let suffix = ".\(cleanTeamID)"
         if trimmed.lowercased().hasSuffix(suffix.lowercased()), trimmed.count > suffix.count {

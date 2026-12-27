@@ -3937,6 +3937,46 @@ private final class SystemDiagnosticStartupPopupViewController: UIViewController
         stopAutoDismissTimer()
     }
 
+    override func viewSafeAreaInsetsDidChange()
+    {
+        super.viewSafeAreaInsetsDidChange()
+        updateTopConstraintForSafeArea()
+    }
+
+    override func viewDidLayoutSubviews()
+    {
+        super.viewDidLayoutSubviews()
+        updateTopConstraintForSafeArea()
+    }
+
+    private func resolvedTopSafeInset() -> CGFloat
+    {
+        let windowInset = view.window?.safeAreaInsets.top
+            ?? UIApplication.shared.connectedScenes
+                .compactMap { $0 as? UIWindowScene }
+                .flatMap { $0.windows }
+                .first(where: { $0.isKeyWindow })?.safeAreaInsets.top
+            ?? 0
+        let parentInset = parent?.view.safeAreaInsets.top ?? 0
+        let selfInset = view.safeAreaInsets.top
+        let statusBarHeight = view.window?.windowScene?.statusBarManager?.statusBarFrame.height ?? 0
+        return max(windowInset, parentInset, selfInset, statusBarHeight)
+    }
+
+    private func updateTopConstraintForSafeArea()
+    {
+        let isHealthyCompact: Bool
+        if case .currentServerHealthy = summary {
+            isHealthyCompact = true
+        } else {
+            isHealthyCompact = false
+        }
+        let targetConstant = resolvedTopSafeInset() + (isHealthyCompact ? 8 : 6)
+        if shadowWrapperTopConstraint?.constant != targetConstant {
+            shadowWrapperTopConstraint?.constant = targetConstant
+        }
+    }
+
     override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?)
     {
         super.traitCollectionDidChange(previousTraitCollection)
@@ -4175,7 +4215,7 @@ private final class SystemDiagnosticStartupPopupViewController: UIViewController
         let primaryBtnHeight = primaryActionBtn.heightAnchor.constraint(equalToConstant: 36)
         primaryBtnHeight.priority = UILayoutPriority(999)
 
-        let topConstraint = shadowWrapper.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 6)
+        let topConstraint = shadowWrapper.topAnchor.constraint(equalTo: view.topAnchor, constant: resolvedTopSafeInset() + 6)
         self.shadowWrapperTopConstraint = topConstraint
 
         NSLayoutConstraint.activate([
@@ -4379,7 +4419,6 @@ private final class SystemDiagnosticStartupPopupViewController: UIViewController
         if isHealthyCompact {
             cardView.backgroundColor = .clear
             cardView.layer.borderWidth = 0
-            shadowWrapperTopConstraint?.constant = 0
             bodyStack.alignment = .center
             specialMessageLabel.textAlignment = .center
             (self.view as? TopBannerPassthroughView)?.interactiveCardView = specialMessageBox
@@ -4387,11 +4426,11 @@ private final class SystemDiagnosticStartupPopupViewController: UIViewController
             cardView.backgroundColor = DiagnosticCSSTheme.cardBackground
             cardView.layer.borderWidth = 1.15
             cardView.layer.borderColor = DiagnosticCSSTheme.popupBorder.resolvedColor(with: traitCollection).cgColor
-            shadowWrapperTopConstraint?.constant = 6
             bodyStack.alignment = .fill
             specialMessageLabel.textAlignment = .left
             (self.view as? TopBannerPassthroughView)?.interactiveCardView = cardView
         }
+        updateTopConstraintForSafeArea()
         structuralChanged = setView(headerBox, hidden: isHealthyCompact) || structuralChanged
 
         switch summary

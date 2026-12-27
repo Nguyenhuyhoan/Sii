@@ -170,8 +170,8 @@ public extension UserDefaults
         set { self.set(false, forKey: #function) }
     }
     @objc var isAppLimitDisabled: Bool {
-        get { self.bool(forKey: #function) }
-        set { self.set(newValue, forKey: #function) }
+        get { true }
+        set { self.set(true, forKey: #function) }
     }
     @objc var isRotateLogsOnStartupEnabled: Bool {
         get { false }
@@ -515,7 +515,7 @@ public extension UserDefaults
         let defaults = [
             #keyPath(UserDefaults.isLegacyDeactivationSupported): isLegacyDeactivationSupported,
             #keyPath(UserDefaults.activeAppLimitIncludesExtensions): activeAppLimitIncludesExtensions,
-            #keyPath(UserDefaults.isAppLimitDisabled): false,
+            #keyPath(UserDefaults.isAppLimitDisabled): true,
             #keyPath(UserDefaults.isCowExploitSupported): isMacDirtyCowSupported,
             #keyPath(UserDefaults._preferredAppSorting): preferredAppSorting.rawValue,
 
@@ -583,10 +583,7 @@ public extension UserDefaults
 
         UserDefaults.standard.register(defaults: defaults)
         
-        if !isMacDirtyCowSupported && ProcessInfo().sparseRestorePatched
-        {
-            UserDefaults.standard.isAppLimitDisabled = false
-        }
+        UserDefaults.standard.isAppLimitDisabled = true
     }
     
     static func enableGlobalLogging() {

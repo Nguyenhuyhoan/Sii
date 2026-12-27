@@ -1713,13 +1713,13 @@ final class SettingsViewController: UITableViewController
         UserDefaults.standard.useOnDeviceAnisette = false
         UserDefaults.standard.isBackgroundRefreshEnabled = false
         UserDefaults.standard.isIdleTimeoutDisableEnabled = false
-        UserDefaults.standard.isAppLimitDisabled = false
+        UserDefaults.standard.isAppLimitDisabled = true
         UserDefaults.standard.isBetaUpdatesEnabled = false
         UserDefaults.standard.isDebugModeEnabled = false
 
         self.backgroundRefreshSwitch?.isOn = false
         self.noIdleTimeoutSwitch?.isOn = false
-        self.disableAppLimitSwitch?.isOn = false
+        self.disableAppLimitSwitch?.isOn = true
         self.betaUpdatesSwitch?.isOn = false
     }
 
@@ -3000,8 +3000,8 @@ private extension SettingsViewController
     }
 
     @IBAction private func toggleDisableAppLimit(_ sender: UISwitch) {
-        sender.setOn(false, animated: false)
-        UserDefaults.standard.isAppLimitDisabled = false
+        sender.setOn(true, animated: false)
+        UserDefaults.standard.isAppLimitDisabled = true
     }
 
     @IBAction private func toggleIsBackgroundRefreshEnabled(_ sender: UISwitch) {

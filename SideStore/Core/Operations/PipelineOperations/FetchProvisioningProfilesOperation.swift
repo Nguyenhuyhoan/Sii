@@ -99,6 +99,24 @@ class FetchProvisioningProfilesOperation: BasePipelineOperation<InstallAppOperat
 
 
     private func getPreferredBundleID(for targetAppBundle: ALTApplication, team: ALTTeam) async -> String? {
+        let teamSuffix = ".\(team.identifier)"
+
+        // 1. Khi người dùng (hoặc PatchInfoPlist) đã chỉ định rõ customBundleIdentifier
+        // (Dùng lại ID cũ / Thay ID mới / Cài đè App đã chọn), PHẢI tôn trọng tuyệt đối ID này,
+        // tuyệt đối không tự tra CoreData rồi lấy nhầm resignedBundleIdentifier của app khác đang sống.
+        if let explicitCustomID = self.context.customBundleIdentifier?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !explicitCustomID.isEmpty {
+            let result: String
+            if self.context.appendTeamID && !explicitCustomID.lowercased().hasSuffix(teamSuffix.lowercased()) {
+                result = "\(explicitCustomID)\(teamSuffix)"
+            } else {
+                result = explicitCustomID
+            }
+            self.debugLog("[FetchProvisioningProfiles] preferredBundleID from explicit customBundleIdentifier: \(result)")
+            return result
+        }
+
+        // 2. Nếu context đã gắn sẵn installedApp (refresh / cập nhật / cài đè đã khớp sẵn) thì lấy đúng resignedBundleIdentifier của app đó.
         if let currentInstalledApp = self.context.installedApp {
             let appObjectID = currentInstalledApp.objectID
             let bgContext = self.context.dbBackgroundContext
@@ -111,27 +129,42 @@ class FetchProvisioningProfilesOperation: BasePipelineOperation<InstallAppOperat
                 return resigned
             }
             if let directResigned {
-                let result = directResigned.localizedCaseInsensitiveContains(team.identifier)
+                let result = directResigned.lowercased().hasSuffix(teamSuffix.lowercased())
                     ? directResigned
-                    : "\(directResigned).\(team.identifier)"
+                    : "\(directResigned)\(teamSuffix)"
                 self.debugLog("[FetchProvisioningProfiles] preferredBundleID from context.installedApp: \(result)")
                 return result
             }
         }
 
+        // 3. Fallback CoreData (chỉ chạy khi không có customBundleIdentifier và không có context.installedApp):
+        // CHỈ khớp theo đúng resignedBundleIdentifier đang sống (isActive == YES) — tuyệt đối không khớp theo origBundleID
+        // kẻo đè nhầm lên một app khác cùng IPA gốc nhưng đang sống ở custom Bundle ID khác.
+        let isCoreSelfApp = targetAppBundle.isAltStoreApp || targetAppBundle.bundleIdentifier.isAltStoreAppID
         return await DatabaseManager.shared.persistentContainer.performBackgroundTask { [weak self] (context) -> String? in
             guard let self else { return nil }
             let target = self.context.targetBundleIdentifier.trimmingCharacters(in: .whitespacesAndNewlines)
-            let origBundleID = self.context.bundleIdentifier.trimmingCharacters(in: .whitespacesAndNewlines)
-            let predicate = NSPredicate(
-                format: "(%K ==[c] %@) OR (%K ==[c] %@) OR (%K ==[c] %@) OR (%K ==[c] %@)",
-                #keyPath(InstalledApp.bundleIdentifier), target,
-                #keyPath(InstalledApp.bundleIdentifier), origBundleID,
-                #keyPath(InstalledApp.customBundleIdentifier), target,
-                #keyPath(InstalledApp.resignedBundleIdentifier), target
-            )
-            guard let installedApp = InstalledApp.first(satisfying: predicate, in: context) else {
-                self.verboseLog("[FetchProvisioningProfiles] No existing InstalledApp found for target: \(target)")
+            guard !target.isEmpty else { return nil }
+
+            let targetWithTeam = target.lowercased().hasSuffix(teamSuffix.lowercased())
+                ? target
+                : "\(target)\(teamSuffix)"
+
+            let matchedApp: InstalledApp?
+            if isCoreSelfApp, let altStore = InstalledApp.fetchAltStore(in: context) {
+                matchedApp = altStore
+            } else {
+                let predicate = NSPredicate(
+                    format: "(%K == YES) AND ((%K ==[c] %@) OR (%K ==[c] %@))",
+                    #keyPath(InstalledApp.isActive),
+                    #keyPath(InstalledApp.resignedBundleIdentifier), target,
+                    #keyPath(InstalledApp.resignedBundleIdentifier), targetWithTeam
+                )
+                matchedApp = InstalledApp.first(satisfying: predicate, in: context)
+            }
+
+            guard let installedApp = matchedApp else {
+                self.verboseLog("[FetchProvisioningProfiles] No active InstalledApp matched resignedBundleIdentifier for target: \(target)")
                 return nil
             }
             
@@ -139,11 +172,11 @@ class FetchProvisioningProfilesOperation: BasePipelineOperation<InstallAppOperat
             guard !resigned.isEmpty else { return nil }
 
             let teamsMatch = (installedApp.team?.identifier == team.identifier || installedApp.team == nil)
-                             && resigned.localizedCaseInsensitiveContains(team.identifier)
+                             && resigned.lowercased().hasSuffix(teamSuffix.lowercased())
             
             self.verboseLog("[FetchProvisioningProfiles] preferredBundleID check: app=\(targetAppBundle.bundleIdentifier), installedResignedID=\(resigned), installedTeam=\(installedApp.team?.identifier ?? "nil"), targetTeam=\(team.identifier), teamsMatch=\(teamsMatch)")
 
-            let result = teamsMatch ? resigned : "\(resigned).\(team.identifier)"
+            let result = teamsMatch ? resigned : "\(resigned)\(teamSuffix)"
             self.debugLog("[FetchProvisioningProfiles] preferredBundleID result: \(result)")
             return result
         }

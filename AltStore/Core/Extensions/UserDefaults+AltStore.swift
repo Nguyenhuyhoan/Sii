@@ -467,14 +467,8 @@ public extension UserDefaults
     }
     
     @nonobjc var activeAppsLimit: Int? {
-        get { return self._activeAppsLimit?.intValue }
-        set {
-            if let value = newValue {
-                self._activeAppsLimit = NSNumber(value: value)
-            } else {
-                self._activeAppsLimit = nil
-            }
-        }
+        get { return nil }
+        set { self._activeAppsLimit = nil }
     }
     
     @objc var isCellularRefreshEnabled: Bool {

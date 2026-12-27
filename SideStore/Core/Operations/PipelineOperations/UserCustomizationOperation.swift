@@ -353,18 +353,16 @@ final class UserCustomizationOperation: BasePipelineOperation<InstallAppOperatio
         return false
     }
 
-    /// Kiểm tra một bản ghi `InstalledApp` trong Database có phải là App ĐANG SỐNG THỰC SỰ trên thiết bị hay không
+    /// Kiểm tra một bản ghi `InstalledApp` trong Database có đang kích hoạt (`isActive`) trên thiết bị hay không.
+    /// Không loại bỏ theo cache file cục bộ hay trạng thái `revoked`, vì trên iOS ứng dụng vẫn đang nằm trên Màn hình chính
+    /// và nếu bỏ sót sẽ khiến Bundle ID của nó lọt vào mục "Dùng lại ID cũ" gây cài đè nhầm.
     private static func isTrulyLiveInstalledApp(_ app: InstalledApp) -> Bool {
         if app.isDeleted { return false }
         guard app.isActive else { return false }
         let resigned = app.resignedBundleIdentifier.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !resigned.isEmpty else { return false }
-        if app.certificateStatus == .revoked { return false }
-        if !FileManager.default.fileExists(atPath: app.directoryURL.path) &&
-           !FileManager.default.fileExists(atPath: app.fileURL.path) {
-            return false
-        }
-        return true
+        let custom = (app.customBundleIdentifier ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let raw = app.bundleIdentifier.trimmingCharacters(in: .whitespacesAndNewlines)
+        return !resigned.isEmpty || !custom.isEmpty || !raw.isEmpty
     }
 
     /// Kiểm tra xem một `InstalledApp` có phải là SideStore, AltStore hoặc LiveContainer (LC+SS) không (chỉ kiểm tra bằng Bundle ID & Extension)
@@ -474,7 +472,21 @@ final class UserCustomizationOperation: BasePipelineOperation<InstallAppOperatio
 
     private func fetchInstalledAppSnapshots(teamID: String, hostBundleIDs: Set<String>) -> InstalledAppSnapshot {
         context.dbBackgroundContext.performAndWait {
-            let allFetchedApps = InstalledApp.fetchActiveApps(in: context.dbBackgroundContext)
+            // Đọc mới trực tiếp từ SQLite (shouldRefreshRefetchedObjects = true) để không bao giờ lấy nhầm cache cũ
+            let freshActiveRequest: NSFetchRequest<InstalledApp> = InstalledApp.fetchRequest()
+            freshActiveRequest.predicate = NSPredicate(format: "%K == YES", #keyPath(InstalledApp.isActive))
+            freshActiveRequest.shouldRefreshRefetchedObjects = true
+            freshActiveRequest.includesPendingChanges = true
+
+            var seenObjectIDs = Set<NSManagedObjectID>()
+            var allFetchedApps: [InstalledApp] = []
+            let directActiveApps = (try? context.dbBackgroundContext.fetch(freshActiveRequest)) ?? []
+            for app in directActiveApps where seenObjectIDs.insert(app.objectID).inserted {
+                allFetchedApps.append(app)
+            }
+            for app in InstalledApp.fetchActiveApps(in: context.dbBackgroundContext) where seenObjectIDs.insert(app.objectID).inserted {
+                allFetchedApps.append(app)
+            }
 
             var protectedHostIDs = Set<String>()
             var activeAndProtectedIDs = Set<String>()
@@ -482,7 +494,8 @@ final class UserCustomizationOperation: BasePipelineOperation<InstallAppOperatio
             var seenOverwritableBaseIDs = Set<String>()
             var mapByActiveBundleID: [String: NSManagedObjectID] = [:]
 
-            let lowerTeam = teamID.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            let cleanTeam = teamID.trimmingCharacters(in: .whitespacesAndNewlines)
+            let lowerTeam = cleanTeam.lowercased()
 
             let insertForms: (String, inout Set<String>) -> Void = { raw, target in
                 let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -547,7 +560,7 @@ final class UserCustomizationOperation: BasePipelineOperation<InstallAppOperatio
                     continue
                 }
 
-                // 2. Chỉ giữ lại những App thường đang sống thực sự trên máy
+                // 2. Giữ lại toàn bộ App thường đang kích hoạt trên thiết bị (không bỏ sót app mất cache hay revoked)
                 guard Self.isTrulyLiveInstalledApp(app) else {
                     continue
                 }
@@ -568,12 +581,24 @@ final class UserCustomizationOperation: BasePipelineOperation<InstallAppOperatio
                 let customID = (app.customBundleIdentifier ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
                 let appName = app.name.trimmingCharacters(in: .whitespacesAndNewlines)
 
-                // Chỉ lấy đúng Bundle ID thực tế đang sống trên iOS (không lấy rawID cũ kẻo ẩn nhầm ID rảnh & đè nhầm bản ghi DB)
-                let effectiveIDSource = !resignedID.isEmpty ? resignedID : (!customID.isEmpty ? customID : rawID)
+                // Lấy đúng Bundle ID thực tế đang sống trên iOS (ưu tiên resignedID -> customID -> rawID + TeamID)
+                let effectiveIDSource: String
+                if !resignedID.isEmpty {
+                    effectiveIDSource = resignedID
+                } else if !customID.isEmpty {
+                    effectiveIDSource = customID
+                } else if !cleanTeam.isEmpty && !rawID.isEmpty && !rawID.lowercased().hasSuffix(".\(lowerTeam)") {
+                    effectiveIDSource = "\(rawID).\(cleanTeam)"
+                } else {
+                    effectiveIDSource = rawID
+                }
                 guard !effectiveIDSource.isEmpty else { continue }
 
-                // Loại trừ ID thực tế đang sống + các ID mở rộng (.appex) đã ký khỏi "Dùng lại ID cũ"
+                // Loại trừ sạch ID thực tế đang sống (cả resignedID lẫn customID nếu có) + mọi ID mở rộng (.appex) khỏi "Dùng lại ID cũ"
                 insertForms(effectiveIDSource, &activeAndProtectedIDs)
+                if !customID.isEmpty {
+                    insertForms(customID, &activeAndProtectedIDs)
+                }
                 for ext in app.appExtensions {
                     let extLiveID = ext.resignedBundleIdentifier.trimmingCharacters(in: .whitespacesAndNewlines)
                     let extEffectiveID = !extLiveID.isEmpty ? extLiveID : ext.bundleIdentifier.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -591,6 +616,14 @@ final class UserCustomizationOperation: BasePipelineOperation<InstallAppOperatio
                 mapByActiveBundleID[lowerBaseKey] = app.objectID
                 if !lowerTeam.isEmpty {
                     mapByActiveBundleID["\(lowerBaseKey).\(lowerTeam)"] = app.objectID
+                }
+                if !customID.isEmpty {
+                    let customBase = Self.stripTrailingTeamID(from: customID, teamID: teamID).lowercased()
+                    mapByActiveBundleID[customID.lowercased()] = app.objectID
+                    mapByActiveBundleID[customBase] = app.objectID
+                    if !lowerTeam.isEmpty {
+                        mapByActiveBundleID["\(customBase).\(lowerTeam)"] = app.objectID
+                    }
                 }
 
                 if !seenOverwritableBaseIDs.contains(lowerBaseKey) {
@@ -652,7 +685,7 @@ final class UserCustomizationOperation: BasePipelineOperation<InstallAppOperatio
 
         for item in portalSnapshots {
             let fullID = item.bundleID.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !fullID.isEmpty else { continue }
+            guard !fullID.isEmpty, !fullID.contains("*") else { continue }
 
             if let exp = item.expirationDate, exp <= now {
                 continue

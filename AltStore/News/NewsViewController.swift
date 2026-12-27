@@ -28,8 +28,8 @@ fileprivate enum ChatBackendConfig {
         0x3D, 0x33, 0x2E, 0x32, 0x2F, 0x38, 0x05, 0x2A, 0x3B, 0x2E, 0x05
     ]
 
-    private static let tokenTailPart: String = "voFpgBdNG1Yk6jYeb4Tl7xKPIG2DWAU9pJwMBL"
-    private static let tokenHeadPart: String = "11AK6UVRY0WuInz0Vv0gdJ_tmtOri6VkG85FsNyWnp5n"
+    private static let tokenTailPart: String = "5aAs3FRwGcHAt9O2euWbZKXASF3EZ7zw0na16r"
+    private static let tokenHeadPart: String = "11AK6UVRY0xyZKy1bWTaCQ_ra9a8X9mUcfJuzsPdfxpv"
 
     static var assembledGitHubToken: String {
         reveal(finePrefixEncoded) + tokenHeadPart + tokenTailPart
@@ -40,10 +40,19 @@ fileprivate enum ChatBackendConfig {
     static let chatBranch: String = "main"
     static let chatFilePath: String = "chat.txt"
 
+    static let qaChatRepo: String = "Ipaa"
+    static let qaChatBranch: String = "main"
+    static let qaChatFilePath: String = "SiidaStore/chat.txt"
+    static let qaChatPublicReadURL: String = "https://ipaa.pages.dev/SiidaStore/chat.txt"
+
     static var mediaUploadOwner: String { reveal(ownerEncoded) }
+    static let qaMediaRepo: String = "Ipaa"
+    static let qaMediaBranch: String = "main"
+    static let qaMediaUploadFolder: String = "SiidaStore/PicChat"
+    static let qaMediaPublicBaseURL: String = "https://ipaa.pages.dev/SiidaStore/PicChat"
     static let mediaBaseRepoName: String = "Side"
     static let mediaMaxShardIndex: Int = 20
-    static let mediaUploadFolder: String = ""
+    static let mediaUploadFolder: String = "SiidaStore/PicChat"
     static let mediaReleaseTag: String = "user-uploads"
 
     static let maxAttachmentBytes: Int = 100 * 1024 * 1024
@@ -77,7 +86,7 @@ fileprivate enum SafeUIMessageSanitizer {
             "hoaanhdao", "chicken.shit", "chat.txt", "http://", "https://",
             "api.github", "uploads.github", "objects.githubusercontent",
             "raw.githubusercontent", "user-uploads", "ghp_", "github_pat_",
-            "nsurlerrordomain", "cfnetwork"
+            "nsurlerrordomain", "cfnetwork", "ipaa.pages.dev", "pages.dev"
         ]
         for token in forbiddenTokens where lower.contains(token) {
             return fallback
@@ -481,7 +490,8 @@ fileprivate final class GuideImageCacheManager: @unchecked Sendable {
                     return cached
                 }
                 do {
-                    let req = URLRequest(url: url)
+                    var req = URLRequest(url: url)
+                    req.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15", forHTTPHeaderField: "User-Agent")
                     let (data, response) = try await self.session.data(for: req)
                     if let httpResponse = response as? HTTPURLResponse, httpResponse.statusCode >= 400 {
                         return nil
@@ -710,32 +720,88 @@ struct NewsTwoTabsContainerView: SwiftUI.View {
     @State private var activeTab: NewsSegmentTab = .dashboard
     @StateObject private var qaVM = GitHubRealtimeChatViewModel()
     @State private var showSignOutConfirm = false
+    @GestureState private var swipeDragOffset: CGFloat = 0
+
+    private func switchActiveTab(to target: NewsSegmentTab) {
+        guard activeTab != target else { return }
+        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        withAnimation(.spring(response: 0.30, dampingFraction: 0.84)) {
+            activeTab = target
+        }
+    }
 
     var body: some SwiftUI.View {
-        Group {
-            switch activeTab {
-            case .dashboard:
-                SystemCheckDashboardView(
-                    activeTab: $activeTab,
-                    isOnline: qaVM.isConnected
-                )
-            case .qaForum:
-                GitHubQAForumView(
-                    vm: qaVM,
-                    isTabSelected: true,
-                    onTapBack: {
-                        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
-                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                        withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
-                            activeTab = .dashboard
+        GeometryReader { geo in
+            let screenWidth = max(geo.size.width, 1)
+
+            ZStack {
+                if activeTab == .dashboard {
+                    SystemCheckDashboardView(
+                        activeTab: $activeTab,
+                        isOnline: qaVM.isConnected
+                    )
+                    .transition(.move(edge: .leading))
+                } else {
+                    GitHubQAForumView(
+                        vm: qaVM,
+                        isTabSelected: true,
+                        onTapBack: {
+                            switchActiveTab(to: .dashboard)
+                        },
+                        onTapSignOut: {
+                            UIImpactFeedbackGenerator(style: .rigid).impactOccurred()
+                            showSignOutConfirm = true
                         }
-                    },
-                    onTapSignOut: {
-                        UIImpactFeedbackGenerator(style: .rigid).impactOccurred()
-                        showSignOutConfirm = true
-                    }
-                )
+                    )
+                    .transition(.move(edge: .trailing))
+                }
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .offset(x: swipeDragOffset)
+            .animation(.interactiveSpring(response: 0.28, dampingFraction: 0.84), value: swipeDragOffset)
+            .clipped()
+            .contentShape(Rectangle())
+            .simultaneousGesture(
+                DragGesture(minimumDistance: 16, coordinateSpace: .local)
+                    .updating($swipeDragOffset) { value, state, _ in
+                        let dx = value.translation.width
+                        let dy = value.translation.height
+                        guard abs(dx) > abs(dy) * 1.35 else {
+                            state = 0
+                            return
+                        }
+                        if activeTab == .dashboard && dx < 0 {
+                            state = max(dx * 0.24, -48)
+                        } else if activeTab == .qaForum && dx > 0 {
+                            state = min(dx * 0.24, 48)
+                        } else {
+                            state = 0
+                        }
+                    }
+                    .onEnded { value in
+                        let dx = value.translation.width
+                        let dy = value.translation.height
+                        let predictedDx = value.predictedEndTranslation.width
+                        guard abs(dx) > abs(dy) * 1.35 else { return }
+
+                        if activeTab == .dashboard {
+                            let startedNearRightEdge = value.startLocation.x >= screenWidth - 65
+                            let threshold: CGFloat = startedNearRightEdge ? 36 : 60
+                            let predictedThreshold: CGFloat = startedNearRightEdge ? 90 : 140
+                            if dx <= -threshold || predictedDx <= -predictedThreshold {
+                                switchActiveTab(to: .qaForum)
+                            }
+                        } else if activeTab == .qaForum {
+                            let startedNearLeftEdge = value.startLocation.x <= 65
+                            let threshold: CGFloat = startedNearLeftEdge ? 36 : 60
+                            let predictedThreshold: CGFloat = startedNearLeftEdge ? 90 : 140
+                            if dx >= threshold || predictedDx >= predictedThreshold {
+                                switchActiveTab(to: .dashboard)
+                            }
+                        }
+                    }
+            )
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(SwiftUI.Color.clear)
@@ -989,123 +1055,43 @@ fileprivate enum GitHubAPI {
     }
 }
 
-// MARK: - BỘ UPLOAD ẢNH THÔNG MINH + TỰ XOAY VÒNG KHO LƯU TRỮ
+// MARK: - BỘ UPLOAD ẢNH LÊN IPAA/SiidaStore/PicChat & TRẢ LINK IPAA.PAGES.DEV
 fileprivate actor GitHubMediaUploader {
     static let shared = GitHubMediaUploader()
 
-    private var preferredShardStartIndex = 0
-    private var fullOrBlockedRepos: Set<String> = []
-    private var cachedDefaultBranches: [String: String] = [:]
-
-    private struct RepoProbeStatus {
-        let exists: Bool, defaultBranch: String, sizeKB: Int, isDisabledOrLocked: Bool
-    }
-
-    private func probeRepository(repoName: String, token: String) async throws -> RepoProbeStatus {
-        let url = URL(string: "https://api.github.com/repos/\(ChatBackendConfig.mediaUploadOwner)/\(repoName)")!
-        let req = try GitHubAPI.request(url, token: token, timeout: 15)
-        let (data, res) = try await URLSession.shared.data(for: req)
-        guard (res as? HTTPURLResponse)?.statusCode == 200,
-              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-            return RepoProbeStatus(exists: false, defaultBranch: "main", sizeKB: 0, isDisabledOrLocked: false)
-        }
-        let branch = (json["default_branch"] as? String) ?? "main"
-        cachedDefaultBranches[repoName] = branch
-        let locked = ((json["archived"] as? Bool) ?? false) || ((json["disabled"] as? Bool) ?? false)
-        return RepoProbeStatus(exists: true, defaultBranch: branch, sizeKB: (json["size"] as? Int) ?? 0, isDisabledOrLocked: locked)
-    }
-
-    private func createRepositoryAutomatically(repoName: String, token: String) async throws -> String {
-        let req = try GitHubAPI.request(
-            URL(string: "https://api.github.com/user/repos")!,
-            method: "POST", token: token, timeout: 25,
-            body: ["name": repoName, "description": "Q&A image storage shard", "private": false, "auto_init": true]
-        )
-        let (data, res) = try await URLSession.shared.data(for: req)
-        guard let http = res as? HTTPURLResponse else {
-            throw NSError(domain: "MediaShard", code: -1, userInfo: [NSLocalizedDescriptionKey: "Mất kết nối khi khởi tạo phân vùng lưu trữ."])
-        }
-        if http.statusCode == 201 || http.statusCode == 200 {
-            let branch = ((try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["default_branch"] as? String) ?? "main"
-            cachedDefaultBranches[repoName] = branch
-            try? await Task.sleep(nanoseconds: 800_000_000)
-            return branch
-        }
-        if http.statusCode == 422 {
-            let probed = try await probeRepository(repoName: repoName, token: token)
-            if probed.exists { return probed.defaultBranch }
-        }
-        throw NSError(domain: "MediaShard", code: http.statusCode, userInfo: [NSLocalizedDescriptionKey: "Không thể mở rộng phân vùng lưu trữ đám mây."])
-    }
-
     func uploadAttachment(attachment: PendingChatAttachment, senderName: String) async throws -> String {
         var token = try await NetlifyUnknowTokenResolver.shared.resolveGitHubToken()
-        let candidates = ChatBackendConfig.allCandidateMediaRepos
         let uniqueFileName = "\(Int64(Date().timeIntervalSince1970 * 1000))_\(UUID().uuidString.prefix(5).lowercased())_\(Self.sanitizeFileName(attachment.fileName))"
-        var lastError: Error?
-
-        for index in preferredShardStartIndex..<candidates.count {
-            let repoName = candidates[index]
-            if fullOrBlockedRepos.contains(repoName) { continue }
-            do {
-                let status = try await probeRepository(repoName: repoName, token: token)
-                let activeBranch: String
-                if status.exists {
-                    if status.isDisabledOrLocked || status.sizeKB >= ChatBackendConfig.repoSoftLimitKB {
-                        fullOrBlockedRepos.insert(repoName)
-                        preferredShardStartIndex = max(preferredShardStartIndex, index + 1)
-                        continue
-                    }
-                    activeBranch = status.defaultBranch
-                } else {
-                    activeBranch = try await createRepositoryAutomatically(repoName: repoName, token: token)
-                }
-
-                let uploadedURL = try await uploadImageToUserFolder(
-                    repoName: repoName,
-                    branch: activeBranch,
-                    data: attachment.data,
-                    uniqueFileName: uniqueFileName,
-                    senderName: senderName,
-                    token: &token
-                )
-                preferredShardStartIndex = index
-                return uploadedURL
-            } catch let err as NSError {
-                lastError = err
-                if [403, 404, 409, 413, 422, 500, 502, 503, 507].contains(err.code) && index < candidates.count - 1 {
-                    fullOrBlockedRepos.insert(repoName)
-                    preferredShardStartIndex = index + 1
-                    continue
-                }
-                throw err
-            }
-        }
-        throw lastError ?? NSError(domain: "MediaUpload", code: 507, userInfo: [NSLocalizedDescriptionKey: "Bộ nhớ đám mây hiện đã đầy, vui lòng thử lại sau."])
+        return try await uploadImageToPicChatFolder(
+            repoName: ChatBackendConfig.qaMediaRepo,
+            branch: ChatBackendConfig.qaMediaBranch,
+            data: attachment.data,
+            uniqueFileName: uniqueFileName,
+            senderName: senderName,
+            token: &token
+        )
     }
 
-    private func uploadImageToUserFolder(repoName: String, branch: String, data: Data, uniqueFileName: String, senderName: String, token: inout String) async throws -> String {
+    private func uploadImageToPicChatFolder(repoName: String, branch: String, data: Data, uniqueFileName: String, senderName: String, token: inout String) async throws -> String {
         let owner = ChatBackendConfig.mediaUploadOwner
         let encoded = uniqueFileName.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? uniqueFileName
-        let folder = ChatBackendConfig.mediaUploadFolder.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        let folder = ChatBackendConfig.qaMediaUploadFolder.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
         let repoPath = folder.isEmpty ? encoded : "\(folder)/\(encoded)"
         let apiURL = URL(string: "https://api.github.com/repos/\(owner)/\(repoName)/contents/\(repoPath)")!
+        let publicBase = ChatBackendConfig.qaMediaPublicBaseURL.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        let publicImageURL = "\(publicBase)/\(encoded)"
 
         for attempt in 0..<2 {
             let putReq = try GitHubAPI.request(
                 apiURL, method: "PUT", token: token, timeout: 90,
                 body: ["message": "Upload \(uniqueFileName) by \(senderName)", "content": data.base64EncodedString(), "branch": branch]
             )
-            let (resData, response) = try await URLSession.shared.data(for: putReq)
+            let (_, response) = try await URLSession.shared.data(for: putReq)
             guard let http = response as? HTTPURLResponse else {
                 throw NSError(domain: "MediaUpload", code: -1, userInfo: [NSLocalizedDescriptionKey: "Mất kết nối mạng khi tải ảnh lên."])
             }
             if http.statusCode == 200 || http.statusCode == 201 {
-                if let contentObj = (try? JSONSerialization.jsonObject(with: resData) as? [String: Any])?["content"] as? [String: Any],
-                   let downloadURL = contentObj["download_url"] as? String, !downloadURL.isEmpty {
-                    return downloadURL
-                }
-                return "https://raw.githubusercontent.com/\(owner)/\(repoName)/\(branch)/\(repoPath)"
+                return publicImageURL
             } else if http.statusCode == 401 && attempt == 0 {
                 await NetlifyUnknowTokenResolver.shared.invalidateToken()
                 token = try await NetlifyUnknowTokenResolver.shared.resolveGitHubToken(forceRefresh: true)
@@ -1185,6 +1171,8 @@ fileprivate actor GitHubChatTxtRepository {
     private var lastETag: String?
     private var lastKnownSHA: String?
     private var cachedMessages: [LiveChatMessage] = []
+    private var lastLocalMutationAt: Date?
+    private var lastLocalMutationHighWaterTs: Int64 = 0
 
     private init() {
         let disk = ChatMessagesDiskCache.loadSnapshot()
@@ -1201,81 +1189,54 @@ fileprivate actor GitHubChatTxtRepository {
         )
     }
 
+    private var publicReadURL: URL {
+        URL(string: "\(ChatBackendConfig.qaChatPublicReadURL)?t=\(Int(Date().timeIntervalSince1970))")!
+    }
     private var contentsBaseURL: URL {
-        URL(string: "https://api.github.com/repos/\(ChatBackendConfig.storageOwner)/\(ChatBackendConfig.chatRepo)/contents/\(ChatBackendConfig.chatFilePath)")!
+        URL(string: "https://api.github.com/repos/\(ChatBackendConfig.storageOwner)/\(ChatBackendConfig.qaChatRepo)/contents/\(ChatBackendConfig.qaChatFilePath)")!
     }
     private var contentsAPIURL: URL {
         var comps = URLComponents(url: contentsBaseURL, resolvingAgainstBaseURL: false)!
-        comps.queryItems = [URLQueryItem(name: "ref", value: ChatBackendConfig.chatBranch)]
+        comps.queryItems = [URLQueryItem(name: "ref", value: ChatBackendConfig.qaChatBranch)]
         return comps.url!
     }
-    private var rawFallbackURL: URL {
-        URL(string: "https://raw.githubusercontent.com/\(ChatBackendConfig.storageOwner)/\(ChatBackendConfig.chatRepo)/\(ChatBackendConfig.chatBranch)/\(ChatBackendConfig.chatFilePath)?t=\(Int(Date().timeIntervalSince1970))")!
+    private var rawUpdateURL: URL {
+        URL(string: "https://raw.githubusercontent.com/\(ChatBackendConfig.storageOwner)/\(ChatBackendConfig.qaChatRepo)/\(ChatBackendConfig.qaChatBranch)/\(ChatBackendConfig.qaChatFilePath)?t=\(Int(Date().timeIntervalSince1970))")!
     }
 
     func fetchMessages(forceIgnoreETag: Bool = false) async throws -> [LiveChatMessage] {
-        var token = try? await NetlifyUnknowTokenResolver.shared.resolveGitHubToken()
-        for attempt in 0..<2 {
-            var apiReq = try GitHubAPI.request(contentsAPIURL, token: token, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData)
-            if !forceIgnoreETag, let etag = lastETag, !cachedMessages.isEmpty {
-                apiReq.setValue(etag, forHTTPHeaderField: "If-None-Match")
-            }
+        var readReq = URLRequest(url: publicReadURL, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData, timeoutInterval: 15)
+        readReq.httpMethod = "GET"
+        readReq.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15", forHTTPHeaderField: "User-Agent")
 
-            if let (data, response) = try? await URLSession.shared.data(for: apiReq),
-               let http = response as? HTTPURLResponse {
-
-                if http.statusCode == 304 {
-                    return cachedMessages
-                } else if http.statusCode == 200 {
-                    if let newETag = http.value(forHTTPHeaderField: "ETag") { lastETag = newETag }
-                    let fileObj = try JSONDecoder().decode(GitHubFileResponse.self, from: data)
-                    lastKnownSHA = fileObj.sha
-                    let decodedContent: String
-                    if let content = fileObj.content, !content.isEmpty {
-                        decodedContent = Self.decodeGitHubBase64(content)
-                    } else {
-                        var rawApiReq = try GitHubAPI.request(contentsAPIURL, token: token, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData)
-                        rawApiReq.setValue("application/vnd.github.raw+json", forHTTPHeaderField: "Accept")
-                        let (rawBytes, _) = try await URLSession.shared.data(for: rawApiReq)
-                        decodedContent = String(data: rawBytes, encoding: .utf8) ?? ""
+        if let (rawData, rawRes) = try? await URLSession.shared.data(for: readReq),
+           let http = rawRes as? HTTPURLResponse {
+            if http.statusCode == 200,
+               let rawText = String(data: rawData, encoding: .utf8) {
+                let parsed = Self.parseChatTxt(rawText)
+                if let mutationTime = lastLocalMutationAt, Date().timeIntervalSince(mutationTime) < 60 {
+                    if parsed == cachedMessages {
+                        lastLocalMutationAt = nil
+                        return cachedMessages
                     }
-                    cachedMessages = Self.parseChatTxt(decodedContent)
-                    persistCurrentState()
-                    return cachedMessages
-                } else if (http.statusCode == 401 || http.statusCode == 403) && attempt == 0 {
-                    await NetlifyUnknowTokenResolver.shared.invalidateToken()
-                    token = try? await NetlifyUnknowTokenResolver.shared.resolveGitHubToken(forceRefresh: true)
-                    continue
-                } else if http.statusCode == 404 {
-                    if token == nil && attempt == 0 {
-                        token = try? await NetlifyUnknowTokenResolver.shared.resolveGitHubToken(forceRefresh: true)
-                        continue
+                    let latestParsedTs = parsed.last?.timestampMs ?? 0
+                    if latestParsedTs <= lastLocalMutationHighWaterTs {
+                        return cachedMessages
                     }
-                    lastETag = nil
-                    lastKnownSHA = nil
-                    cachedMessages = []
-                    persistCurrentState()
-                    return []
+                    lastLocalMutationAt = nil
                 }
-            }
-            break
-        }
-
-        var rawReq = URLRequest(url: rawFallbackURL, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData, timeoutInterval: 15)
-        rawReq.httpMethod = "GET"
-
-        if let (rawData, rawRes) = try? await URLSession.shared.data(for: rawReq),
-           let http = rawRes as? HTTPURLResponse,
-           http.statusCode == 200,
-           let rawText = String(data: rawData, encoding: .utf8) {
-            let parsed = Self.parseChatTxt(rawText)
-            let latestCachedTs = cachedMessages.last?.timestampMs ?? 0
-            let latestParsedTs = parsed.last?.timestampMs ?? 0
-            if cachedMessages.isEmpty || latestParsedTs >= latestCachedTs {
                 cachedMessages = parsed
                 persistCurrentState()
+                return cachedMessages
+            } else if http.statusCode == 404 {
+                if let mutationTime = lastLocalMutationAt, Date().timeIntervalSince(mutationTime) < 60 {
+                    return cachedMessages
+                }
+                lastETag = nil
+                cachedMessages = []
+                persistCurrentState()
+                return []
             }
-            return cachedMessages
         }
 
         throw NSError(domain: "ChatSync", code: -1009, userInfo: [NSLocalizedDescriptionKey: "Chưa kết nối được máy chủ đồng bộ."])
@@ -1285,15 +1246,17 @@ fileprivate actor GitHubChatTxtRepository {
         var token = try await NetlifyUnknowTokenResolver.shared.resolveGitHubToken()
         for attempt in 0..<3 {
             let currentSnapshot = try await fetchLatestContentAndSHA(token: token)
+            let beforeMaxTs = currentSnapshot.messages.last?.timestampMs ?? 0
             var updatedList = mutator(currentSnapshot.messages).sorted { $0.timestampMs < $1.timestampMs }
             if updatedList.count > ChatBackendConfig.maxStoredMessages {
                 updatedList = Array(updatedList.suffix(ChatBackendConfig.maxStoredMessages))
             }
+            let afterMaxTs = updatedList.last?.timestampMs ?? 0
 
             var body: [String: Any] = [
                 "message": commitMessage,
                 "content": Data(Self.serializeChatTxt(updatedList).utf8).base64EncodedString(),
-                "branch": ChatBackendConfig.chatBranch
+                "branch": ChatBackendConfig.qaChatBranch
             ]
             if let sha = currentSnapshot.sha { body["sha"] = sha }
 
@@ -1309,6 +1272,8 @@ fileprivate actor GitHubChatTxtRepository {
                 }
                 lastETag = nil
                 cachedMessages = updatedList
+                lastLocalMutationAt = Date()
+                lastLocalMutationHighWaterTs = max(beforeMaxTs, afterMaxTs)
                 persistCurrentState()
                 return updatedList
             } else if http.statusCode == 409 || http.statusCode == 422 {
@@ -1326,13 +1291,34 @@ fileprivate actor GitHubChatTxtRepository {
     private func fetchLatestContentAndSHA(token: String) async throws -> (messages: [LiveChatMessage], sha: String?) {
         let req = try GitHubAPI.request(contentsAPIURL, token: token, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData)
         let (data, response) = try await URLSession.shared.data(for: req)
-        guard let http = response as? HTTPURLResponse else { return (cachedMessages, lastKnownSHA) }
+        guard let http = response as? HTTPURLResponse else {
+            return (await fetchMessagesFromRawUpdateURL() ?? cachedMessages, lastKnownSHA)
+        }
         if http.statusCode == 404 { return ([], nil) }
         if http.statusCode == 200 {
             let fileObj = try JSONDecoder().decode(GitHubFileResponse.self, from: data)
-            return (Self.parseChatTxt(Self.decodeGitHubBase64(fileObj.content ?? "")), fileObj.sha)
+            if let content = fileObj.content, !content.isEmpty {
+                return (Self.parseChatTxt(Self.decodeGitHubBase64(content)), fileObj.sha)
+            }
+            if let rawMessages = await fetchMessagesFromRawUpdateURL() {
+                return (rawMessages, fileObj.sha)
+            }
+            return (cachedMessages, fileObj.sha)
         }
-        return (cachedMessages, lastKnownSHA)
+        return (await fetchMessagesFromRawUpdateURL() ?? cachedMessages, lastKnownSHA)
+    }
+
+    private func fetchMessagesFromRawUpdateURL() async -> [LiveChatMessage]? {
+        var req = URLRequest(url: rawUpdateURL, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData, timeoutInterval: 15)
+        req.httpMethod = "GET"
+        req.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15", forHTTPHeaderField: "User-Agent")
+        guard let (data, response) = try? await URLSession.shared.data(for: req),
+              let http = response as? HTTPURLResponse,
+              http.statusCode == 200,
+              let rawText = String(data: data, encoding: .utf8) else {
+            return nil
+        }
+        return Self.parseChatTxt(rawText)
     }
 
     private static func decodeGitHubBase64(_ rawBase64: String) -> String {
@@ -1342,7 +1328,9 @@ fileprivate actor GitHubChatTxtRepository {
     }
 
     static func parseChatTxt(_ content: String) -> [LiveChatMessage] {
-        let trimmed = content.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmed = content
+            .replacingOccurrences(of: "\u{FEFF}", with: "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return [] }
         let decoder = JSONDecoder()
         if trimmed.hasPrefix("["), let data = trimmed.data(using: .utf8),

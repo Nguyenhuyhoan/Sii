@@ -248,6 +248,220 @@ private struct OverviewBounceButtonStyle: ButtonStyle {
     }
 }
 
+private final class OverviewDirectVideoCacheManager: @unchecked Sendable {
+    static let shared = OverviewDirectVideoCacheManager()
+
+    static let standardHTTPHeaders: [String: String] = [
+        "User-Agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1",
+        "Accept": "video/mp4,video/*;q=0.9,*/*;q=0.8",
+        "Accept-Encoding": "identity"
+    ]
+
+    private let session: URLSession
+    private let lock = NSLock()
+    private var inFlightDownloads: [String: Task<URL?, Never>] = [:]
+    private let cacheDirectoryURL: URL
+    private let thumbDirectoryURL: URL
+    private let supportedExtensions = ["mp4", "mov", "m4v"]
+
+    private init() {
+        let config = URLSessionConfiguration.default
+        config.timeoutIntervalForRequest = 60
+        config.timeoutIntervalForResource = 180
+        config.requestCachePolicy = .reloadIgnoringLocalCacheData
+        session = URLSession(configuration: config)
+
+        let cachesRoot = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
+            ?? FileManager.default.temporaryDirectory
+        cacheDirectoryURL = cachesRoot.appendingPathComponent("SiidaGuideVideoCache", isDirectory: true)
+        thumbDirectoryURL = cacheDirectoryURL.appendingPathComponent("thumbs", isDirectory: true)
+
+        try? FileManager.default.createDirectory(at: cacheDirectoryURL, withIntermediateDirectories: true)
+        try? FileManager.default.createDirectory(at: thumbDirectoryURL, withIntermediateDirectories: true)
+    }
+
+    static func isStreamingPlaylist(_ url: URL) -> Bool {
+        let lower = url.absoluteString.lowercased()
+        return url.pathExtension.lowercased() == "m3u8"
+            || lower.contains(".m3u8?")
+            || lower.contains(".m3u8#")
+            || lower.contains(".m3u8&")
+    }
+
+    func stableHash(for string: String) -> String {
+        var hash: UInt64 = 14695981039346656037
+        for byte in string.utf8 {
+            hash ^= UInt64(byte)
+            hash = hash &* 1099511628211
+        }
+        return String(format: "%016llx", hash)
+    }
+
+    func thumbnailFileURL(for url: URL) -> URL {
+        thumbDirectoryURL.appendingPathComponent("\(stableHash(for: url.absoluteString)).jpg")
+    }
+
+    func cachedLocalFileURL(for url: URL) -> URL? {
+        guard !Self.isStreamingPlaylist(url) else { return nil }
+        let hash = stableHash(for: url.absoluteString)
+        let preferredExt = url.pathExtension.lowercased()
+        var candidates: [String] = []
+        if supportedExtensions.contains(preferredExt) {
+            candidates.append(preferredExt)
+        }
+        for ext in supportedExtensions where !candidates.contains(ext) {
+            candidates.append(ext)
+        }
+
+        let fm = FileManager.default
+        for ext in candidates {
+            let fileURL = cacheDirectoryURL.appendingPathComponent("\(hash).\(ext)")
+            if fm.fileExists(atPath: fileURL.path),
+               let attrs = try? fm.attributesOfItem(atPath: fileURL.path),
+               let size = attrs[.size] as? NSNumber,
+               size.int64Value > 1024 {
+                return fileURL
+            }
+        }
+        return nil
+    }
+
+    func invalidateCache(for url: URL) {
+        let hash = stableHash(for: url.absoluteString)
+        let fm = FileManager.default
+        for ext in supportedExtensions {
+            let fileURL = cacheDirectoryURL.appendingPathComponent("\(hash).\(ext)")
+            try? fm.removeItem(at: fileURL)
+        }
+        let thumbURL = thumbnailFileURL(for: url)
+        try? fm.removeItem(at: thumbURL)
+    }
+
+    func localFileURL(for url: URL) async -> URL? {
+        if url.isFileURL {
+            return url
+        }
+        if Self.isStreamingPlaylist(url) {
+            return nil
+        }
+        if let existing = cachedLocalFileURL(for: url) {
+            return existing
+        }
+
+        let key = url.absoluteString
+        let task: Task<URL?, Never> = lock.withLock {
+            if let existingTask = inFlightDownloads[key] {
+                return existingTask
+            }
+            let newTask = Task.detached(priority: .userInitiated) { [weak self] () -> URL? in
+                guard let self = self else { return nil }
+                defer {
+                    self.lock.withLock {
+                        _ = self.inFlightDownloads.removeValue(forKey: key)
+                    }
+                }
+                if let cached = self.cachedLocalFileURL(for: url) {
+                    return cached
+                }
+
+                var request = URLRequest(url: url)
+                request.timeoutInterval = 90
+                request.cachePolicy = .reloadIgnoringLocalCacheData
+                for (header, value) in Self.standardHTTPHeaders {
+                    request.setValue(value, forHTTPHeaderField: header)
+                }
+
+                do {
+                    let (tempURL, response) = try await self.session.download(for: request)
+                    let fm = FileManager.default
+
+                    if let httpResp = response as? HTTPURLResponse,
+                       !(200...299).contains(httpResp.statusCode) {
+                        try? fm.removeItem(at: tempURL)
+                        return nil
+                    }
+
+                    if let mime = response.mimeType?.lowercased(),
+                       mime.contains("text/html") || mime.contains("application/json") || mime.contains("text/plain") {
+                        try? fm.removeItem(at: tempURL)
+                        return nil
+                    }
+
+                    if let attrs = try? fm.attributesOfItem(atPath: tempURL.path),
+                       let size = attrs[.size] as? NSNumber,
+                       size.int64Value <= 1024 {
+                        try? fm.removeItem(at: tempURL)
+                        return nil
+                    }
+
+                    let resolvedExt = self.resolveFileExtension(for: url, mimeType: response.mimeType)
+                    let hash = self.stableHash(for: key)
+                    let destinationURL = self.cacheDirectoryURL.appendingPathComponent("\(hash).\(resolvedExt)")
+
+                    if fm.fileExists(atPath: destinationURL.path) {
+                        try? fm.removeItem(at: destinationURL)
+                    }
+                    try fm.moveItem(at: tempURL, to: destinationURL)
+                    self.cleanupOldCacheIfNeeded(keeping: destinationURL, maxTotalBytes: 180 * 1024 * 1024)
+                    return destinationURL
+                } catch {
+                    return nil
+                }
+            }
+            inFlightDownloads[key] = newTask
+            return newTask
+        }
+
+        return await task.value
+    }
+
+    private func resolveFileExtension(for url: URL, mimeType: String?) -> String {
+        let ext = url.pathExtension.lowercased()
+        if supportedExtensions.contains(ext) {
+            return ext
+        }
+        if let mime = mimeType?.lowercased() {
+            if mime.contains("quicktime") {
+                return "mov"
+            }
+            if mime.contains("x-m4v") {
+                return "m4v"
+            }
+        }
+        return "mp4"
+    }
+
+    private func cleanupOldCacheIfNeeded(keeping protectedURL: URL, maxTotalBytes: Int64) {
+        let fm = FileManager.default
+        guard let urls = try? fm.contentsOfDirectory(
+            at: cacheDirectoryURL,
+            includingPropertiesForKeys: [.fileSizeKey, .contentModificationDateKey, .isRegularFileKey],
+            options: [.skipsHiddenFiles]
+        ) else { return }
+
+        var entries: [(url: URL, size: Int64, date: Date)] = []
+        var totalSize: Int64 = 0
+
+        for fileURL in urls {
+            guard let values = try? fileURL.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey, .isRegularFileKey]),
+                  values.isRegularFile == true else { continue }
+            let size = Int64(values.fileSize ?? 0)
+            let date = values.contentModificationDate ?? .distantPast
+            entries.append((fileURL, size, date))
+            totalSize += size
+        }
+
+        guard totalSize > maxTotalBytes else { return }
+        let sortedOldestFirst = entries.sorted { $0.date < $1.date }
+        for entry in sortedOldestFirst {
+            if totalSize <= maxTotalBytes { break }
+            if entry.url == protectedURL { continue }
+            try? fm.removeItem(at: entry.url)
+            totalSize -= entry.size
+        }
+    }
+}
+
 private final class OverviewVideoPosterCacheManager: @unchecked Sendable {
     static let shared = OverviewVideoPosterCacheManager()
     private let cache = NSCache<NSString, UIImage>()
@@ -266,6 +480,19 @@ private final class OverviewVideoPosterCacheManager: @unchecked Sendable {
 
     func cachedImage(for urlString: String) -> UIImage? {
         cache.object(forKey: urlString as NSString)
+    }
+
+    func warmCachedDiskPosters(for videoURLs: [URL]) {
+        for url in videoURLs where cachedImage(for: url.absoluteString) == nil {
+            Task.detached(priority: .utility) {
+                let key = url.absoluteString
+                let thumbURL = OverviewDirectVideoCacheManager.shared.thumbnailFileURL(for: url)
+                if let data = try? Data(contentsOf: thumbURL),
+                   let image = UIImage(data: data) {
+                    Self.shared.cache.setObject(image, forKey: key as NSString)
+                }
+            }
+        }
     }
 
     func prefetchThumbnails(for videoIDs: [String]) {
@@ -311,22 +538,49 @@ private final class OverviewVideoPosterCacheManager: @unchecked Sendable {
                     return cached
                 }
 
-                let asset = AVURLAsset(url: videoURL)
-                let generator = AVAssetImageGenerator(asset: asset)
-                generator.appliesPreferredTrackTransform = true
-                generator.maximumSize = CGSize(width: 1080, height: 1920)
+                // 1. Ưu tiên nạp ảnh thumbnail đã lưu sẵn trên đĩa (0ms)
+                let diskThumbURL = OverviewDirectVideoCacheManager.shared.thumbnailFileURL(for: videoURL)
+                if let data = try? Data(contentsOf: diskThumbURL),
+                   let diskImage = UIImage(data: data) {
+                    self.cache.setObject(diskImage, forKey: key as NSString)
+                    return diskImage
+                }
 
-                let candidateTimes = [
-                    CMTime(seconds: 0.5, preferredTimescale: 600),
-                    CMTime(seconds: 0.0, preferredTimescale: 600)
-                ]
+                var generatedImage: UIImage? = nil
 
-                for time in candidateTimes {
-                    if let cgImage = try? generator.copyCGImage(at: time, actualTime: nil) {
-                        let image = UIImage(cgImage: cgImage)
-                        self.cache.setObject(image, forKey: key as NSString)
-                        return image
+                // 2. Nếu là Cloudflare Stream (.m3u8), thử tải trực tiếp ảnh poster chính chủ trước
+                if OverviewDirectVideoCacheManager.isStreamingPlaylist(videoURL),
+                   let streamThumbURLString = Self.cloudflareStreamThumbnailURLString(from: videoURL) {
+                    generatedImage = await self.loadAndDecodeImage(urlString: streamThumbURLString)
+                }
+
+                // 3. Với video file trực tiếp (.mp4/.mov/.m4v trên Cloudflare Pages, GitHub...):
+                // Tải về local cache bằng URLSession (Safari User-Agent) rồi trích xuất frame đầu tiên để tránh lỗi byte-range của AVFoundation
+                if generatedImage == nil && !OverviewDirectVideoCacheManager.isStreamingPlaylist(videoURL) {
+                    if let localURL = await OverviewDirectVideoCacheManager.shared.localFileURL(for: videoURL) {
+                        let localAsset = AVURLAsset(url: localURL)
+                        generatedImage = await Self.extractThumbnailImage(from: localAsset)
+                        if generatedImage == nil {
+                            OverviewDirectVideoCacheManager.shared.invalidateCache(for: videoURL)
+                        }
                     }
+                }
+
+                // 4. Dự phòng: thử trích xuất trực tiếp từ remote AVURLAsset kèm HTTP headers chuẩn
+                if generatedImage == nil {
+                    let remoteAsset = AVURLAsset(
+                        url: videoURL,
+                        options: ["AVURLAssetHTTPHeaderFieldsKey": OverviewDirectVideoCacheManager.standardHTTPHeaders]
+                    )
+                    generatedImage = await Self.extractThumbnailImage(from: remoteAsset)
+                }
+
+                if let image = generatedImage {
+                    self.cache.setObject(image, forKey: key as NSString)
+                    if let jpegData = image.jpegData(compressionQuality: 0.82) {
+                        try? jpegData.write(to: diskThumbURL, options: .atomic)
+                    }
+                    return image
                 }
                 return nil
             }
@@ -335,6 +589,44 @@ private final class OverviewVideoPosterCacheManager: @unchecked Sendable {
         }
 
         return await task.value
+    }
+
+    private static func cloudflareStreamThumbnailURLString(from url: URL) -> String? {
+        guard let host = url.host?.lowercased(),
+              host.contains("cloudflarestream.com") || host.contains("videodelivery.net") else {
+            return nil
+        }
+        let comps = url.pathComponents.filter { $0 != "/" && !$0.isEmpty }
+        guard let videoID = comps.first, videoID.count >= 16 else { return nil }
+        return "https://\(host)/\(videoID)/thumbnails/thumbnail.jpg?time=1s"
+    }
+
+    private static func extractThumbnailImage(from asset: AVURLAsset) async -> UIImage? {
+        let generator = AVAssetImageGenerator(asset: asset)
+        generator.appliesPreferredTrackTransform = true
+        generator.maximumSize = CGSize(width: 1080, height: 1920)
+        generator.requestedTimeToleranceBefore = .positiveInfinity
+        generator.requestedTimeToleranceAfter = .positiveInfinity
+
+        let candidateTimes = [
+            CMTime(seconds: 0.1, preferredTimescale: 600),
+            CMTime(seconds: 0.5, preferredTimescale: 600),
+            CMTime(seconds: 0.0, preferredTimescale: 600),
+            CMTime(seconds: 1.0, preferredTimescale: 600)
+        ]
+
+        for time in candidateTimes {
+            if #available(iOS 16.0, tvOS 16.0, *) {
+                if let result = try? await generator.image(at: time) {
+                    return UIImage(cgImage: result.image)
+                }
+            } else {
+                if let cgImage = try? generator.copyCGImage(at: time, actualTime: nil) {
+                    return UIImage(cgImage: cgImage)
+                }
+            }
+        }
+        return nil
     }
 
     func loadAndDecodeImage(urlString: String, maxDimension: CGFloat = 1080) async -> UIImage? {
@@ -406,14 +698,26 @@ private final class OverviewWebKitWarmupPool {
     private init() {}
 }
 
-// MARK: - 🎬 TRÌNH PHÁT VIDEO TRỰC TIẾP CHO GITHUB VIDEO (AVPlayerViewController INLINE)
+// MARK: - 🎬 TRÌNH PHÁT VIDEO TRỰC TIẾP CHO CLOUDFLARE / GITHUB VIDEO (AVPlayerViewController INLINE)
 private struct OverviewDirectVideoPlayerView: UIViewControllerRepresentable {
     let videoURL: URL
     let isVisibleOnScreen: Bool
     var autoplay: Bool = true
+    var onPlaybackFailed: (() -> Void)? = nil
 
     func makeCoordinator() -> Coordinator {
         Coordinator()
+    }
+
+    private func makePlayerItem(for url: URL) -> AVPlayerItem {
+        if url.isFileURL {
+            return AVPlayerItem(asset: AVURLAsset(url: url))
+        }
+        let asset = AVURLAsset(
+            url: url,
+            options: ["AVURLAssetHTTPHeaderFieldsKey": OverviewDirectVideoCacheManager.standardHTTPHeaders]
+        )
+        return AVPlayerItem(asset: asset)
     }
 
     func makeUIViewController(context: Context) -> AVPlayerViewController {
@@ -427,14 +731,19 @@ private struct OverviewDirectVideoPlayerView: UIViewControllerRepresentable {
         controller.exitsFullScreenWhenPlaybackEnds = false
         #endif
 
-        try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback, options: [.mixWithOthers])
+        try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback, options: [])
+        try? AVAudioSession.sharedInstance().setActive(true)
 
-        let player = AVPlayer(url: videoURL)
+        let item = makePlayerItem(for: videoURL)
+        let player = AVPlayer(playerItem: item)
+        player.automaticallyWaitsToMinimizeStalling = true
         controller.player = player
+
         context.coordinator.player = player
         context.coordinator.loadedURL = videoURL
+        context.coordinator.observe(item: item, onFailed: onPlaybackFailed)
 
-        if autoplay {
+        if autoplay && isVisibleOnScreen {
             player.play()
         }
         return controller
@@ -443,7 +752,9 @@ private struct OverviewDirectVideoPlayerView: UIViewControllerRepresentable {
     func updateUIViewController(_ uiViewController: AVPlayerViewController, context: Context) {
         if context.coordinator.loadedURL != videoURL {
             context.coordinator.loadedURL = videoURL
-            let newItem = AVPlayerItem(url: videoURL)
+            let newItem = makePlayerItem(for: videoURL)
+            context.coordinator.observe(item: newItem, onFailed: onPlaybackFailed)
+
             if let existingPlayer = context.coordinator.player {
                 existingPlayer.replaceCurrentItem(with: newItem)
                 if autoplay && isVisibleOnScreen {
@@ -451,6 +762,7 @@ private struct OverviewDirectVideoPlayerView: UIViewControllerRepresentable {
                 }
             } else {
                 let player = AVPlayer(playerItem: newItem)
+                player.automaticallyWaitsToMinimizeStalling = true
                 uiViewController.player = player
                 context.coordinator.player = player
                 if autoplay && isVisibleOnScreen {
@@ -465,6 +777,8 @@ private struct OverviewDirectVideoPlayerView: UIViewControllerRepresentable {
     }
 
     static func dismantleUIViewController(_ uiViewController: AVPlayerViewController, coordinator: Coordinator) {
+        coordinator.statusObservation?.invalidate()
+        coordinator.statusObservation = nil
         coordinator.player?.pause()
         uiViewController.player = nil
         coordinator.player = nil
@@ -473,6 +787,141 @@ private struct OverviewDirectVideoPlayerView: UIViewControllerRepresentable {
     final class Coordinator {
         var player: AVPlayer?
         var loadedURL: URL?
+        var statusObservation: NSKeyValueObservation?
+
+        func observe(item: AVPlayerItem, onFailed: (() -> Void)?) {
+            statusObservation?.invalidate()
+            statusObservation = item.observe(\.status, options: [.new]) { observedItem, _ in
+                if observedItem.status == .failed {
+                    DispatchQueue.main.async {
+                        onFailed?()
+                    }
+                }
+            }
+        }
+
+        deinit {
+            statusObservation?.invalidate()
+        }
+    }
+}
+
+private struct OverviewDirectVideoContainerView: SwiftUI.View {
+    let videoURL: URL
+    let isVisibleOnScreen: Bool
+    let posterImage: UIImage?
+    var autoplay: Bool = true
+
+    @State private var resolvedPlaybackURL: URL? = nil
+    @State private var isResolving: Bool = false
+    @State private var hasFailed: Bool = false
+    @State private var reloadToken: Int = 0
+
+    var body: some SwiftUI.View {
+        ZStack {
+            SwiftUI.Color.black
+
+            if let playbackURL = resolvedPlaybackURL, !hasFailed {
+                OverviewDirectVideoPlayerView(
+                    videoURL: playbackURL,
+                    isVisibleOnScreen: isVisibleOnScreen,
+                    autoplay: autoplay,
+                    onPlaybackFailed: {
+                        if playbackURL.isFileURL {
+                            OverviewDirectVideoCacheManager.shared.invalidateCache(for: videoURL)
+                        }
+                        hasFailed = true
+                    }
+                )
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                if let poster = posterImage {
+                    GeometryReader { geo in
+                        SwiftUI.Image(uiImage: poster)
+                            .resizable()
+                            .scaledToFill()
+                            .frame(width: geo.size.width, height: geo.size.height)
+                            .clipped()
+                            .opacity(0.35)
+                    }
+                }
+
+                if hasFailed {
+                    VStack(spacing: 12) {
+                        SwiftUI.Image(systemName: "exclamationmark.triangle.fill")
+                            .font(.system(size: 30, weight: .bold))
+                            .foregroundColor(.yellow)
+
+                        SwiftUI.Text("Không thể phát video này")
+                            .font(.system(size: 14.5, weight: .bold))
+                            .foregroundColor(.white)
+
+                        SwiftUI.Button {
+                            OverviewDirectVideoCacheManager.shared.invalidateCache(for: videoURL)
+                            hasFailed = false
+                            resolvedPlaybackURL = nil
+                            reloadToken += 1
+                        } label: {
+                            HStack(spacing: 6) {
+                                SwiftUI.Image(systemName: "arrow.clockwise")
+                                    .font(.system(size: 13, weight: .bold))
+                                SwiftUI.Text("Thử tải lại")
+                                    .font(.system(size: 13.5, weight: .bold))
+                            }
+                            .foregroundColor(.white)
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 9)
+                            .background(OverviewVideoCSSTheme.heroGradient)
+                            .clipShape(Capsule())
+                        }
+                        .buttonStyle(OverviewBounceButtonStyle())
+                    }
+                    .padding(16)
+                } else {
+                    VStack(spacing: 12) {
+                        ProgressView()
+                            .progressViewStyle(CircularProgressViewStyle(tint: .white))
+                            .scaleEffect(1.25)
+
+                        SwiftUI.Text("Đang tải video...")
+                            .font(.system(size: 13.5, weight: .bold))
+                            .foregroundColor(.white)
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 7)
+                            .background(SwiftUI.Color.black.opacity(0.6))
+                            .clipShape(Capsule())
+                    }
+                }
+            }
+        }
+        .task(id: "\(videoURL.absoluteString)_\(reloadToken)") {
+            if OverviewDirectVideoCacheManager.isStreamingPlaylist(videoURL) {
+                resolvedPlaybackURL = videoURL
+                isResolving = false
+                hasFailed = false
+                return
+            }
+
+            if let cached = OverviewDirectVideoCacheManager.shared.cachedLocalFileURL(for: videoURL) {
+                resolvedPlaybackURL = cached
+                isResolving = false
+                hasFailed = false
+                return
+            }
+
+            isResolving = true
+            hasFailed = false
+            resolvedPlaybackURL = nil
+
+            if let downloadedURL = await OverviewDirectVideoCacheManager.shared.localFileURL(for: videoURL) {
+                resolvedPlaybackURL = downloadedURL
+                isResolving = false
+            } else {
+                // Dự phòng: thử stream trực tiếp kèm HTTP headers nếu không tải local được
+                resolvedPlaybackURL = videoURL
+                isResolving = false
+            }
+        }
     }
 }
 
@@ -480,7 +929,7 @@ private struct OverviewDirectVideoPlayerView: UIViewControllerRepresentable {
 private struct OverviewIPhone14VerticalVideoFrameView: SwiftUI.View {
     let source: OverviewVideoSource
     @State private var isPlayerActive: Bool = false
-    @State private var isVisibleOnScreen: Bool = false
+    @State private var isVisibleOnScreen: Bool = true
     @State private var posterImage: UIImage? = nil
     @State private var videoAspectRatio: CGFloat = 9.0 / 19.5
 
@@ -504,9 +953,10 @@ private struct OverviewIPhone14VerticalVideoFrameView: SwiftUI.View {
                     .transition(.opacity)
 
                 case .directVideo(let videoURL):
-                    OverviewDirectVideoPlayerView(
+                    OverviewDirectVideoContainerView(
                         videoURL: videoURL,
                         isVisibleOnScreen: isVisibleOnScreen,
+                        posterImage: posterImage,
                         autoplay: true
                     )
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -1295,8 +1745,9 @@ private enum GuideParser {
            let url = URL(string: cleaned) {
             let comps = url.pathComponents.filter { $0 != "/" && !$0.isEmpty }
             if let videoID = comps.first, videoID.count >= 16, !lower.contains(".m3u8") {
-                let host = url.host ?? "videodelivery.net"
-                return URL(string: "https://\(host)/\(videoID)/manifest/video.m3u8")
+                let rawHost = (url.host ?? "videodelivery.net").lowercased()
+                let manifestHost = rawHost.hasPrefix("customer-") ? rawHost : "videodelivery.net"
+                return URL(string: "https://\(manifestHost)/\(videoID)/manifest/video.m3u8")
             }
         }
 
@@ -3232,7 +3683,7 @@ private extension SourcesViewController {
             }
         }
         if !allGitHubVideoURLs.isEmpty {
-            OverviewVideoPosterCacheManager.shared.prefetchVideoPosters(for: allGitHubVideoURLs)
+            OverviewVideoPosterCacheManager.shared.warmCachedDiskPosters(for: allGitHubVideoURLs)
         }
     }
 

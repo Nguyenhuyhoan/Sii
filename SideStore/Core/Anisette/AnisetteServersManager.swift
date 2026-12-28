@@ -22,6 +22,7 @@ public struct AnisetteServerItem: Codable, Identifiable, Hashable {
 public actor AnisetteServersManager {
     public static let shared = AnisetteServersManager()
     public static let defaultSource = AppConstants.Anisette.Servers.defaultSource
+    public static let customSource = AppConstants.Anisette.Servers.customSource
     public static let githubCanonicalSource = "https://raw.githubusercontent.com/SideStore/anisette-servers/main/servers.json"
 
     private var inMemoryServersCache: [AnisetteServerItem]?
@@ -307,7 +308,7 @@ public actor AnisetteServersManager {
         } else {
             inMemoryServersCache = nil
             let sourceURL = UserDefaults.standard.menuAnisetteList.isEmpty ? AnisetteServersManager.defaultSource : UserDefaults.standard.menuAnisetteList
-            let remoteServers = try await fetchRemoteServers(serverSource: sourceURL)
+            let remoteServers = try await fetchMergedRemoteServers(primarySource: sourceURL)
             let rawItems = remoteServers.map { AnisetteServerItem(name: $0.name, address: $0.address, isHidden: false) }
             saveLocalServers(rawItems)
             return rawItems
@@ -361,7 +362,119 @@ public actor AnisetteServersManager {
                 }
             }
         }
+        if let rawText = String(data: data, encoding: .utf8) {
+            let cleanedText = rawText.replacingOccurrences(of: "\u{FEFF}", with: "")
+            let lines = cleanedText.components(separatedBy: .newlines)
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty }
+            var parsed: [Server] = []
+            var pendingName: String?
+            for line in lines {
+                let lower = line.lowercased()
+                if (lower.hasPrefix("https://") || lower.hasPrefix("http://")),
+                   let url = URL(string: line),
+                   let host = url.host {
+                    let name = pendingName ?? host
+                    parsed.append(Server(name: name, address: line))
+                    pendingName = nil
+                } else {
+                    pendingName = line
+                }
+            }
+            if !parsed.isEmpty {
+                return parsed
+            }
+        }
         throw NSError(domain: "AnisetteServersManager", code: -1, userInfo: [NSLocalizedDescriptionKey: "Invalid JSON format returned from '\(sourceDescription)'."])
+    }
+
+    private func fetchRemoteServersResult(
+        serverSource: String,
+        timeoutInterval: TimeInterval,
+        useEphemeralSession: Bool
+    ) async -> Result<[Server], Error> {
+        do {
+            let servers = try await fetchRemoteServers(
+                serverSource: serverSource,
+                timeoutInterval: timeoutInterval,
+                useEphemeralSession: useEphemeralSession
+            )
+            return .success(servers)
+        } catch {
+            debugLog("[AnisetteServersManager] Server source failed ('\(serverSource)'): \(error.localizedDescription)")
+            return .failure(error)
+        }
+    }
+
+    private func fetchOptionalRemoteServersResult(
+        serverSource: String?,
+        timeoutInterval: TimeInterval,
+        useEphemeralSession: Bool
+    ) async -> Result<[Server], Error>? {
+        guard let serverSource else { return nil }
+        return await fetchRemoteServersResult(
+            serverSource: serverSource,
+            timeoutInterval: timeoutInterval,
+            useEphemeralSession: useEphemeralSession
+        )
+    }
+
+    private func fetchMergedRemoteServers(
+        primarySource: String,
+        timeoutInterval: TimeInterval = 4.0,
+        useEphemeralSession: Bool = false
+    ) async throws -> [Server] {
+        let secondarySource = AnisetteServersManager.customSource
+        let shouldFetchSecondary = Self.normalizeServerURLString(primarySource) != Self.normalizeServerURLString(secondarySource)
+        let effectiveTimeout = min(timeoutInterval, 4.0)
+
+        async let primaryResult = fetchRemoteServersResult(
+            serverSource: primarySource,
+            timeoutInterval: effectiveTimeout,
+            useEphemeralSession: useEphemeralSession
+        )
+        async let secondaryResult = fetchOptionalRemoteServersResult(
+            serverSource: shouldFetchSecondary ? secondarySource : nil,
+            timeoutInterval: effectiveTimeout,
+            useEphemeralSession: useEphemeralSession
+        )
+
+        let resolvedPrimary = await primaryResult
+        let resolvedSecondary = await secondaryResult
+
+        var primaryServers: [Server] = []
+        var primaryError: Error?
+        switch resolvedPrimary {
+        case .success(let servers): primaryServers = servers
+        case .failure(let error): primaryError = error
+        }
+
+        var secondaryServers: [Server] = []
+        var secondaryError: Error?
+        if let resolvedSecondary {
+            switch resolvedSecondary {
+            case .success(let servers): secondaryServers = servers
+            case .failure(let error): secondaryError = error
+            }
+        }
+
+        var merged: [Server] = []
+        var seen = Set<String>()
+        for server in primaryServers + secondaryServers {
+            let trimmedAddress = server.address.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmedAddress.isEmpty else { continue }
+            let key = Self.normalizeServerURLString(trimmedAddress)
+            if seen.insert(key).inserted {
+                merged.append(Server(name: server.name, address: trimmedAddress))
+            }
+        }
+
+        if merged.isEmpty {
+            if let error = primaryError ?? secondaryError {
+                throw error
+            }
+        }
+        return merged
     }
 
     func fetchRemoteServers(serverSource: String, timeoutInterval: TimeInterval = 8.0, useEphemeralSession: Bool = false) async throws -> [Server] {
@@ -439,14 +552,15 @@ public actor AnisetteServersManager {
 
         let sourceURL = sourceURLString ?? (UserDefaults.standard.menuAnisetteList.isEmpty ? AnisetteServersManager.defaultSource : UserDefaults.standard.menuAnisetteList)
 
-        let remoteServers = try await fetchRemoteServers(serverSource: sourceURL)
+        let remoteServers = try await fetchMergedRemoteServers(primarySource: sourceURL)
         let localItems = loadLocalServers()
 
         var mergedItems: [AnisetteServerItem] = []
         var remainingRemote = remoteServers
 
         for local in localItems {
-            if let remoteIndex = remainingRemote.firstIndex(where: { $0.address == local.address }) {
+            let normalizedLocal = Self.normalizeServerURLString(local.address)
+            if let remoteIndex = remainingRemote.firstIndex(where: { Self.normalizeServerURLString($0.address) == normalizedLocal }) {
                 let remote = remainingRemote.remove(at: remoteIndex)
                 var updated = local
                 updated.name = remote.name

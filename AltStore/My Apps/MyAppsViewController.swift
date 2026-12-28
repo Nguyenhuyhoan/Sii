@@ -34,129 +34,103 @@ private struct CSSTheme {
     static let pureWhite = UIColor.white
     
     static let white = dynamic(
-        light: UIColor(white: 1.0, alpha: 0.78),
-        dark: UIColor(red: 28/255, green: 34/255, blue: 56/255, alpha: 0.68)
+        light: .white,
+        dark: UIColor(red: 27/255, green: 31/255, blue: 48/255, alpha: 1.0)
     )
     static let light = dynamic(
-        light: UIColor(red: 244/255, green: 248/255, blue: 255/255, alpha: 0.85),
-        dark: UIColor(red: 40/255, green: 48/255, blue: 74/255, alpha: 0.80)
+        light: UIColor(red: 248/255, green: 249/255, blue: 250/255, alpha: 1.0),
+        dark: UIColor(red: 36/255, green: 42/255, blue: 62/255, alpha: 1.0)
     )
     static let border = dynamic(
-        light: UIColor(white: 1.0, alpha: 0.72),
-        dark: UIColor(white: 1.0, alpha: 0.16)
-    )
-    static let iconGlassBorder = dynamic(
-        light: UIColor(white: 1.0, alpha: 0.85),
-        dark: UIColor(white: 1.0, alpha: 0.22)
+        light: UIColor(red: 230/255, green: 235/255, blue: 242/255, alpha: 1.0),
+        dark: UIColor(white: 1.0, alpha: 0.11)
     )
     static let blue = dynamic(
-        light: UIColor(red: 0/255, green: 118/255, blue: 255/255, alpha: 1.0),
-        dark: UIColor(red: 82/255, green: 170/255, blue: 255/255, alpha: 1.0)
-    )
-    static let sectionTitle = dynamic(
-        light: UIColor(red: 18/255, green: 68/255, blue: 168/255, alpha: 1.0),
-        dark: UIColor(red: 214/255, green: 232/255, blue: 255/255, alpha: 1.0)
+        light: UIColor(red: 0/255, green: 122/255, blue: 255/255, alpha: 1.0),
+        dark: UIColor(red: 64/255, green: 156/255, blue: 255/255, alpha: 1.0)
     )
     static let pillSolidBlue = dynamic(
-        light: UIColor(red: 10/255, green: 122/255, blue: 255/255, alpha: 0.94),
-        dark: UIColor(red: 36/255, green: 132/255, blue: 255/255, alpha: 0.92)
+        light: UIColor(red: 0/255, green: 122/255, blue: 255/255, alpha: 1.0),
+        dark: UIColor(red: 24/255, green: 119/255, blue: 242/255, alpha: 1.0)
     )
     static let pillBg = dynamic(
-        light: UIColor(red: 236/255, green: 245/255, blue: 255/255, alpha: 0.65),
-        dark: UIColor(red: 64/255, green: 156/255, blue: 255/255, alpha: 0.18)
+        light: UIColor(red: 238/255, green: 245/255, blue: 255/255, alpha: 1.0),
+        dark: UIColor(red: 64/255, green: 156/255, blue: 255/255, alpha: 0.16)
     )
     static let pillBorder = dynamic(
-        light: UIColor(red: 0/255, green: 122/255, blue: 255/255, alpha: 0.24),
-        dark: UIColor(red: 82/255, green: 170/255, blue: 255/255, alpha: 0.34)
+        light: UIColor(red: 0/255, green: 122/255, blue: 255/255, alpha: 0.22),
+        dark: UIColor(red: 64/255, green: 156/255, blue: 255/255, alpha: 0.34)
     )
     static let purple = dynamic(
-        light: UIColor(red: 108/255, green: 64/255, blue: 204/255, alpha: 1.0),
-        dark: UIColor(red: 180/255, green: 142/255, blue: 255/255, alpha: 1.0)
+        light: UIColor(red: 111/255, green: 66/255, blue: 193/255, alpha: 1.0),
+        dark: UIColor(red: 162/255, green: 120/255, blue: 248/255, alpha: 1.0)
     )
     static let purplePillBg = dynamic(
-        light: UIColor(red: 244/255, green: 238/255, blue: 255/255, alpha: 0.68),
-        dark: UIColor(red: 168/255, green: 128/255, blue: 252/255, alpha: 0.18)
+        light: UIColor(red: 244/255, green: 238/255, blue: 255/255, alpha: 1.0),
+        dark: UIColor(red: 162/255, green: 120/255, blue: 248/255, alpha: 0.16)
     )
     static let purplePillBorder = dynamic(
         light: UIColor(red: 111/255, green: 66/255, blue: 193/255, alpha: 0.28),
-        dark: UIColor(red: 180/255, green: 142/255, blue: 255/255, alpha: 0.36)
+        dark: UIColor(red: 162/255, green: 120/255, blue: 248/255, alpha: 0.36)
     )
     static let green = dynamic(
-        light: UIColor(red: 36/255, green: 188/255, blue: 88/255, alpha: 1.0),
-        dark: UIColor(red: 64/255, green: 224/255, blue: 114/255, alpha: 1.0)
+        light: UIColor(red: 36/255, green: 162/255, blue: 68/255, alpha: 1.0),
+        dark: UIColor(red: 56/255, green: 212/255, blue: 96/255, alpha: 1.0)
     )
     static let red = dynamic(
-        light: UIColor(red: 232/255, green: 56/255, blue: 76/255, alpha: 0.94),
-        dark: UIColor(red: 255/255, green: 84/255, blue: 104/255, alpha: 0.92)
+        light: UIColor(red: 220/255, green: 53/255, blue: 69/255, alpha: 1.0),
+        dark: UIColor(red: 255/255, green: 88/255, blue: 104/255, alpha: 1.0)
     )
     static let redBg = dynamic(
-        light: UIColor(red: 255/255, green: 240/255, blue: 242/255, alpha: 0.85),
-        dark: UIColor(red: 255/255, green: 88/255, blue: 104/255, alpha: 0.18)
+        light: UIColor(red: 255/255, green: 240/255, blue: 242/255, alpha: 1.0),
+        dark: UIColor(red: 255/255, green: 88/255, blue: 104/255, alpha: 0.16)
     )
     static let magenta = dynamic(
-        light: UIColor(red: 234/255, green: 42/255, blue: 110/255, alpha: 1.0),
-        dark: UIColor(red: 255/255, green: 92/255, blue: 152/255, alpha: 1.0)
+        light: UIColor(red: 228/255, green: 30/255, blue: 99/255, alpha: 1.0),
+        dark: UIColor(red: 255/255, green: 82/255, blue: 142/255, alpha: 1.0)
     )
     static let textPrimary = dynamic(
-        light: UIColor(red: 14/255, green: 20/255, blue: 36/255, alpha: 1.0),
-        dark: UIColor(red: 245/255, green: 248/255, blue: 255/255, alpha: 1.0)
+        light: UIColor(red: 15/255, green: 20/255, blue: 32/255, alpha: 1.0),
+        dark: UIColor(red: 243/255, green: 246/255, blue: 252/255, alpha: 1.0)
     )
     static let textSecondary = dynamic(
-        light: UIColor(red: 76/255, green: 88/255, blue: 112/255, alpha: 1.0),
-        dark: UIColor(red: 176/255, green: 190/255, blue: 218/255, alpha: 1.0)
+        light: UIColor(red: 82/255, green: 92/255, blue: 112/255, alpha: 1.0),
+        dark: UIColor(red: 175/255, green: 186/255, blue: 210/255, alpha: 1.0)
     )
     
     static let bgGradientStartColor = dynamic(
-        light: UIColor(red: 240/255, green: 234/255, blue: 255/255, alpha: 1.0),
-        dark: UIColor(red: 10/255, green: 13/255, blue: 24/255, alpha: 1.0)
-    )
-    static let bgGradientMidColor = dynamic(
-        light: UIColor(red: 232/255, green: 244/255, blue: 255/255, alpha: 1.0),
-        dark: UIColor(red: 13/255, green: 19/255, blue: 36/255, alpha: 1.0)
+        light: UIColor(red: 243/255, green: 226/255, blue: 255/255, alpha: 1.0),
+        dark: UIColor(red: 17/255, green: 19/255, blue: 31/255, alpha: 1.0)
     )
     static let bgGradientEndColor = dynamic(
-        light: UIColor(red: 242/255, green: 248/255, blue: 255/255, alpha: 1.0),
-        dark: UIColor(red: 9/255, green: 15/255, blue: 29/255, alpha: 1.0)
+        light: UIColor(red: 224/255, green: 246/255, blue: 255/255, alpha: 1.0),
+        dark: UIColor(red: 12/255, green: 23/255, blue: 38/255, alpha: 1.0)
     )
     
     static let heroStartColor = dynamic(
-        light: UIColor(red: 10/255, green: 126/255, blue: 255/255, alpha: 0.84),
-        dark: UIColor(red: 24/255, green: 108/255, blue: 236/255, alpha: 0.78)
-    )
-    static let heroMidColor = dynamic(
-        light: UIColor(red: 66/255, green: 102/255, blue: 242/255, alpha: 0.82),
-        dark: UIColor(red: 62/255, green: 76/255, blue: 214/255, alpha: 0.76)
+        light: UIColor(red: 0/255, green: 123/255, blue: 255/255, alpha: 0.95),
+        dark: UIColor(red: 22/255, green: 106/255, blue: 228/255, alpha: 0.92)
     )
     static let heroEndColor = dynamic(
-        light: UIColor(red: 124/255, green: 74/255, blue: 220/255, alpha: 0.84),
-        dark: UIColor(red: 104/255, green: 56/255, blue: 198/255, alpha: 0.78)
+        light: UIColor(red: 111/255, green: 66/255, blue: 193/255, alpha: 0.92),
+        dark: UIColor(red: 98/255, green: 54/255, blue: 184/255, alpha: 0.90)
     )
     static let heroActionBg = dynamic(
-        light: UIColor(white: 1.0, alpha: 0.90),
-        dark: UIColor(red: 22/255, green: 28/255, blue: 50/255, alpha: 0.80)
+        light: .white,
+        dark: UIColor(red: 27/255, green: 31/255, blue: 48/255, alpha: 0.92)
     )
     static let cardShadow = dynamic(
-        light: UIColor(red: 30/255, green: 84/255, blue: 186/255, alpha: 1.0),
-        dark: UIColor(red: 0/255, green: 0/255, blue: 8/255, alpha: 1.0)
-    )
-    static let tabBarGlassTint = dynamic(
-        light: UIColor(white: 1.0, alpha: 0.42),
-        dark: UIColor(red: 16/255, green: 20/255, blue: 36/255, alpha: 0.48)
-    )
-    static let tabBarGlassSeparator = dynamic(
-        light: UIColor(white: 1.0, alpha: 0.65),
-        dark: UIColor(white: 1.0, alpha: 0.14)
+        light: UIColor(red: 0/255, green: 123/255, blue: 255/255, alpha: 1.0),
+        dark: .black
     )
     
-    static let cornerRadius: CGFloat = 22.0
-    static let heroCornerRadius: CGFloat = 24.0
+    static let cornerRadius: CGFloat = 16.0
 }
 
 private final class MyAppsGradientBackgroundView: UIView {
-    private let baseGradientLayer = CAGradientLayer()
-    private let topLeftOrbLayer = CAGradientLayer()
-    private let midRightOrbLayer = CAGradientLayer()
-    private let bottomLeftOrbLayer = CAGradientLayer()
+    override class var layerClass: AnyClass {
+        return CAGradientLayer.self
+    }
     
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -169,608 +143,24 @@ private final class MyAppsGradientBackgroundView: UIView {
     }
     
     private func setupGradient() {
-        baseGradientLayer.startPoint = CGPoint(x: 0.0, y: 0.0)
-        baseGradientLayer.endPoint = CGPoint(x: 1.0, y: 1.0)
-        baseGradientLayer.locations = [0.0, 0.52, 1.0]
-        layer.addSublayer(baseGradientLayer)
-        
-        for orb in [topLeftOrbLayer, midRightOrbLayer, bottomLeftOrbLayer] {
-            orb.type = .radial
-            orb.startPoint = CGPoint(x: 0.5, y: 0.5)
-            orb.endPoint = CGPoint(x: 1.0, y: 1.0)
-            orb.locations = [0.0, 0.48, 1.0]
-            layer.addSublayer(orb)
-        }
-        
+        guard let gradientLayer = self.layer as? CAGradientLayer else { return }
+        gradientLayer.startPoint = CGPoint(x: 0.0, y: 0.0)
+        gradientLayer.endPoint = CGPoint(x: 1.0, y: 1.0)
         refreshGradient(for: self.traitCollection)
     }
     
-    override func layoutSubviews() {
-        super.layoutSubviews()
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        baseGradientLayer.frame = bounds
-        
-        let w = bounds.width
-        let h = bounds.height
-        let orb1Size = max(w * 0.95, 340)
-        topLeftOrbLayer.frame = CGRect(x: -orb1Size * 0.28, y: -orb1Size * 0.16, width: orb1Size, height: orb1Size)
-        
-        let orb2Size = max(w * 0.92, 320)
-        midRightOrbLayer.frame = CGRect(x: w - orb2Size * 0.62, y: h * 0.24, width: orb2Size, height: orb2Size)
-        
-        let orb3Size = max(w * 0.88, 300)
-        bottomLeftOrbLayer.frame = CGRect(x: -orb3Size * 0.22, y: h * 0.62, width: orb3Size, height: orb3Size)
-        CATransaction.commit()
-    }
-    
     func refreshGradient(for traits: UITraitCollection) {
-        let isDark = traits.userInterfaceStyle == .dark
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        
-        baseGradientLayer.colors = [
+        guard let gradientLayer = self.layer as? CAGradientLayer else { return }
+        gradientLayer.colors = [
             CSSTheme.cg(CSSTheme.bgGradientStartColor, for: traits),
-            CSSTheme.cg(CSSTheme.bgGradientMidColor, for: traits),
             CSSTheme.cg(CSSTheme.bgGradientEndColor, for: traits)
         ]
-        
-        if isDark {
-            topLeftOrbLayer.colors = [
-                UIColor(red: 112/255, green: 72/255, blue: 255/255, alpha: 0.34).cgColor,
-                UIColor(red: 78/255, green: 52/255, blue: 210/255, alpha: 0.13).cgColor,
-                UIColor.clear.cgColor
-            ]
-            midRightOrbLayer.colors = [
-                UIColor(red: 20/255, green: 138/255, blue: 255/255, alpha: 0.30).cgColor,
-                UIColor(red: 16/255, green: 102/255, blue: 216/255, alpha: 0.11).cgColor,
-                UIColor.clear.cgColor
-            ]
-            bottomLeftOrbLayer.colors = [
-                UIColor(red: 42/255, green: 196/255, blue: 222/255, alpha: 0.22).cgColor,
-                UIColor(red: 28/255, green: 136/255, blue: 178/255, alpha: 0.08).cgColor,
-                UIColor.clear.cgColor
-            ]
-        } else {
-            topLeftOrbLayer.colors = [
-                UIColor(red: 152/255, green: 126/255, blue: 255/255, alpha: 0.32).cgColor,
-                UIColor(red: 184/255, green: 164/255, blue: 255/255, alpha: 0.13).cgColor,
-                UIColor.clear.cgColor
-            ]
-            midRightOrbLayer.colors = [
-                UIColor(red: 64/255, green: 186/255, blue: 255/255, alpha: 0.30).cgColor,
-                UIColor(red: 122/255, green: 214/255, blue: 255/255, alpha: 0.12).cgColor,
-                UIColor.clear.cgColor
-            ]
-            bottomLeftOrbLayer.colors = [
-                UIColor(red: 236/255, green: 156/255, blue: 228/255, alpha: 0.24).cgColor,
-                UIColor(red: 246/255, green: 194/255, blue: 240/255, alpha: 0.09).cgColor,
-                UIColor.clear.cgColor
-            ]
-        }
-        CATransaction.commit()
     }
     
     override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
         super.traitCollectionDidChange(previousTraitCollection)
         if self.traitCollection.hasDifferentColorAppearance(comparedTo: previousTraitCollection) {
             refreshGradient(for: self.traitCollection)
-        }
-    }
-}
-
-private final class LiquidGlassBackdropView: UIView {
-    enum Style {
-        case hero
-        case card
-        case pill
-        case purplePill
-        case floatingButton
-        case footerPill
-    }
-    
-    let style: Style
-    var glassCornerRadius: CGFloat {
-        didSet {
-            if oldValue != glassCornerRadius {
-                setNeedsLayout()
-            }
-        }
-    }
-    var usesCapsuleCorners: Bool {
-        didSet {
-            if oldValue != usesCapsuleCorners {
-                setNeedsLayout()
-            }
-        }
-    }
-    
-    private let blurView: UIVisualEffectView
-    private let tintLayer = CAGradientLayer()
-    private let causticLayer = CAGradientLayer()
-    private let sheenLayer = CAGradientLayer()
-    private let bottomBounceLayer = CAGradientLayer()
-    private let rimGradientLayer = CAGradientLayer()
-    private let rimMaskLayer = CAShapeLayer()
-    
-    private static func preferredBlurStyle(for style: Style) -> UIBlurEffect.Style {
-        #if !os(tvOS)
-        switch style {
-        case .hero:
-            return .systemThinMaterial
-        case .card, .pill, .purplePill, .floatingButton, .footerPill:
-            return .systemUltraThinMaterial
-        }
-        #else
-        return .regular
-        #endif
-    }
-    
-    init(style: Style, cornerRadius: CGFloat, capsule: Bool = false) {
-        self.style = style
-        self.glassCornerRadius = cornerRadius
-        self.usesCapsuleCorners = capsule
-        self.blurView = UIVisualEffectView(effect: UIBlurEffect(style: Self.preferredBlurStyle(for: style)))
-        super.init(frame: .zero)
-        setupLayers()
-    }
-    
-    required init?(coder: NSCoder) {
-        self.style = .card
-        self.glassCornerRadius = CSSTheme.cornerRadius
-        self.usesCapsuleCorners = false
-        self.blurView = UIVisualEffectView(effect: UIBlurEffect(style: Self.preferredBlurStyle(for: .card)))
-        super.init(coder: coder)
-        setupLayers()
-    }
-    
-    private func setupLayers() {
-        isUserInteractionEnabled = false
-        backgroundColor = .clear
-        clipsToBounds = true
-        layer.cornerCurve = .continuous
-        
-        blurView.frame = bounds
-        blurView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        blurView.isUserInteractionEnabled = false
-        addSubview(blurView)
-        
-        tintLayer.startPoint = CGPoint(x: 0.0, y: 0.0)
-        tintLayer.endPoint = CGPoint(x: 1.0, y: 1.0)
-        layer.addSublayer(tintLayer)
-        
-        causticLayer.type = .radial
-        causticLayer.startPoint = CGPoint(x: 0.5, y: 0.5)
-        causticLayer.endPoint = CGPoint(x: 1.0, y: 1.0)
-        causticLayer.locations = [0.0, 0.55, 1.0]
-        layer.addSublayer(causticLayer)
-        
-        sheenLayer.startPoint = CGPoint(x: 0.25, y: 0.0)
-        sheenLayer.endPoint = CGPoint(x: 0.5, y: 1.0)
-        sheenLayer.locations = [0.0, 0.36, 0.72, 1.0]
-        layer.addSublayer(sheenLayer)
-        
-        bottomBounceLayer.startPoint = CGPoint(x: 0.5, y: 1.0)
-        bottomBounceLayer.endPoint = CGPoint(x: 0.5, y: 0.0)
-        bottomBounceLayer.locations = [0.0, 0.42, 1.0]
-        layer.addSublayer(bottomBounceLayer)
-        
-        rimGradientLayer.startPoint = CGPoint(x: 0.0, y: 0.0)
-        rimGradientLayer.endPoint = CGPoint(x: 1.0, y: 1.0)
-        rimGradientLayer.locations = [0.0, 0.24, 0.50, 0.76, 1.0]
-        rimMaskLayer.fillColor = UIColor.clear.cgColor
-        rimMaskLayer.strokeColor = UIColor.white.cgColor
-        rimMaskLayer.lineWidth = (style == .card || style == .hero) ? 1.35 : 1.15
-        rimGradientLayer.mask = rimMaskLayer
-        layer.addSublayer(rimGradientLayer)
-        
-        refreshColors(for: self.traitCollection)
-    }
-    
-    override func layoutSubviews() {
-        super.layoutSubviews()
-        let radius = usesCapsuleCorners ? (bounds.height * 0.5) : glassCornerRadius
-        
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        layer.cornerRadius = radius
-        tintLayer.frame = bounds
-        
-        if style == .hero {
-            causticLayer.frame = CGRect(x: bounds.width * 0.28, y: -bounds.height * 0.55, width: bounds.width * 0.95, height: bounds.height * 1.65)
-        } else {
-            causticLayer.frame = CGRect(x: -bounds.width * 0.15, y: -bounds.height * 0.60, width: bounds.width * 0.75, height: bounds.height * 1.35)
-        }
-        
-        sheenLayer.frame = CGRect(x: 0, y: 0, width: bounds.width, height: bounds.height * 0.58)
-        bottomBounceLayer.frame = CGRect(x: 0, y: bounds.height * 0.55, width: bounds.width, height: bounds.height * 0.45)
-        rimGradientLayer.frame = bounds
-        
-        let inset = rimMaskLayer.lineWidth * 0.5
-        let insetRect = bounds.insetBy(dx: inset, dy: inset)
-        if insetRect.width > 0 && insetRect.height > 0 {
-            rimMaskLayer.path = UIBezierPath(roundedRect: insetRect, cornerRadius: max(0, radius - inset)).cgPath
-        }
-        CATransaction.commit()
-    }
-    
-    func refreshColors(for traits: UITraitCollection) {
-        let isDark = traits.userInterfaceStyle == .dark
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        
-        switch style {
-        case .hero:
-            tintLayer.locations = [0.0, 0.48, 1.0]
-            tintLayer.colors = [
-                CSSTheme.cg(CSSTheme.heroStartColor, for: traits),
-                CSSTheme.cg(CSSTheme.heroMidColor, for: traits),
-                CSSTheme.cg(CSSTheme.heroEndColor, for: traits)
-            ]
-            causticLayer.colors = [
-                UIColor(red: 138/255, green: 232/255, blue: 255/255, alpha: isDark ? 0.24 : 0.34).cgColor,
-                UIColor(red: 210/255, green: 196/255, blue: 255/255, alpha: isDark ? 0.08 : 0.12).cgColor,
-                UIColor.clear.cgColor
-            ]
-            sheenLayer.colors = [
-                UIColor.white.withAlphaComponent(isDark ? 0.24 : 0.34).cgColor,
-                UIColor.white.withAlphaComponent(isDark ? 0.09 : 0.14).cgColor,
-                UIColor.white.withAlphaComponent(0.02).cgColor,
-                UIColor.clear.cgColor
-            ]
-            bottomBounceLayer.colors = [
-                UIColor(red: 194/255, green: 226/255, blue: 255/255, alpha: isDark ? 0.16 : 0.22).cgColor,
-                UIColor.white.withAlphaComponent(0.05).cgColor,
-                UIColor.clear.cgColor
-            ]
-            rimGradientLayer.colors = [
-                UIColor.white.withAlphaComponent(isDark ? 0.58 : 0.82).cgColor,
-                UIColor(red: 186/255, green: 234/255, blue: 255/255, alpha: isDark ? 0.28 : 0.42).cgColor,
-                UIColor.white.withAlphaComponent(isDark ? 0.12 : 0.20).cgColor,
-                UIColor(red: 222/255, green: 198/255, blue: 255/255, alpha: isDark ? 0.26 : 0.38).cgColor,
-                UIColor.white.withAlphaComponent(isDark ? 0.48 : 0.68).cgColor
-            ]
-            
-        case .card:
-            tintLayer.locations = [0.0, 0.55, 1.0]
-            if isDark {
-                tintLayer.colors = [
-                    UIColor(red: 34/255, green: 42/255, blue: 70/255, alpha: 0.56).cgColor,
-                    UIColor(red: 24/255, green: 30/255, blue: 52/255, alpha: 0.46).cgColor,
-                    UIColor(red: 28/255, green: 34/255, blue: 58/255, alpha: 0.52).cgColor
-                ]
-                causticLayer.colors = [
-                    UIColor(red: 112/255, green: 178/255, blue: 255/255, alpha: 0.11).cgColor,
-                    UIColor(red: 156/255, green: 132/255, blue: 255/255, alpha: 0.04).cgColor,
-                    UIColor.clear.cgColor
-                ]
-                sheenLayer.colors = [
-                    UIColor.white.withAlphaComponent(0.14).cgColor,
-                    UIColor.white.withAlphaComponent(0.05).cgColor,
-                    UIColor.white.withAlphaComponent(0.01).cgColor,
-                    UIColor.clear.cgColor
-                ]
-                bottomBounceLayer.colors = [
-                    UIColor(red: 120/255, green: 176/255, blue: 255/255, alpha: 0.10).cgColor,
-                    UIColor.white.withAlphaComponent(0.03).cgColor,
-                    UIColor.clear.cgColor
-                ]
-                rimGradientLayer.colors = [
-                    UIColor.white.withAlphaComponent(0.42).cgColor,
-                    UIColor(red: 148/255, green: 204/255, blue: 255/255, alpha: 0.18).cgColor,
-                    UIColor.white.withAlphaComponent(0.06).cgColor,
-                    UIColor(red: 184/255, green: 156/255, blue: 255/255, alpha: 0.16).cgColor,
-                    UIColor.white.withAlphaComponent(0.32).cgColor
-                ]
-            } else {
-                tintLayer.colors = [
-                    UIColor(red: 255/255, green: 255/255, blue: 255/255, alpha: 0.72).cgColor,
-                    UIColor(red: 244/255, green: 249/255, blue: 255/255, alpha: 0.56).cgColor,
-                    UIColor(red: 250/255, green: 246/255, blue: 255/255, alpha: 0.64).cgColor
-                ]
-                causticLayer.colors = [
-                    UIColor.white.withAlphaComponent(0.45).cgColor,
-                    UIColor(red: 214/255, green: 236/255, blue: 255/255, alpha: 0.16).cgColor,
-                    UIColor.clear.cgColor
-                ]
-                sheenLayer.colors = [
-                    UIColor.white.withAlphaComponent(0.54).cgColor,
-                    UIColor.white.withAlphaComponent(0.20).cgColor,
-                    UIColor.white.withAlphaComponent(0.03).cgColor,
-                    UIColor.clear.cgColor
-                ]
-                bottomBounceLayer.colors = [
-                    UIColor(red: 190/255, green: 220/255, blue: 255/255, alpha: 0.22).cgColor,
-                    UIColor.white.withAlphaComponent(0.08).cgColor,
-                    UIColor.clear.cgColor
-                ]
-                rimGradientLayer.colors = [
-                    UIColor.white.withAlphaComponent(0.96).cgColor,
-                    UIColor(red: 218/255, green: 236/255, blue: 255/255, alpha: 0.56).cgColor,
-                    UIColor(red: 174/255, green: 204/255, blue: 246/255, alpha: 0.26).cgColor,
-                    UIColor(red: 224/255, green: 214/255, blue: 255/255, alpha: 0.52).cgColor,
-                    UIColor.white.withAlphaComponent(0.88).cgColor
-                ]
-            }
-            
-        case .pill:
-            tintLayer.locations = [0.0, 1.0]
-            if isDark {
-                tintLayer.colors = [
-                    UIColor(red: 46/255, green: 122/255, blue: 236/255, alpha: 0.26).cgColor,
-                    UIColor(red: 30/255, green: 68/255, blue: 148/255, alpha: 0.20).cgColor
-                ]
-                causticLayer.colors = [UIColor.clear.cgColor, UIColor.clear.cgColor, UIColor.clear.cgColor]
-                sheenLayer.colors = [
-                    UIColor.white.withAlphaComponent(0.20).cgColor,
-                    UIColor.white.withAlphaComponent(0.05).cgColor,
-                    UIColor.clear.cgColor,
-                    UIColor.clear.cgColor
-                ]
-                bottomBounceLayer.colors = [
-                    UIColor(red: 100/255, green: 180/255, blue: 255/255, alpha: 0.14).cgColor,
-                    UIColor.clear.cgColor,
-                    UIColor.clear.cgColor
-                ]
-                rimGradientLayer.colors = [
-                    UIColor.white.withAlphaComponent(0.45).cgColor,
-                    UIColor(red: 106/255, green: 184/255, blue: 255/255, alpha: 0.28).cgColor,
-                    UIColor.white.withAlphaComponent(0.10).cgColor,
-                    UIColor(red: 106/255, green: 184/255, blue: 255/255, alpha: 0.24).cgColor,
-                    UIColor.white.withAlphaComponent(0.36).cgColor
-                ]
-            } else {
-                tintLayer.colors = [
-                    UIColor(red: 244/255, green: 250/255, blue: 255/255, alpha: 0.76).cgColor,
-                    UIColor(red: 222/255, green: 238/255, blue: 255/255, alpha: 0.62).cgColor
-                ]
-                causticLayer.colors = [UIColor.clear.cgColor, UIColor.clear.cgColor, UIColor.clear.cgColor]
-                sheenLayer.colors = [
-                    UIColor.white.withAlphaComponent(0.62).cgColor,
-                    UIColor.white.withAlphaComponent(0.22).cgColor,
-                    UIColor.clear.cgColor,
-                    UIColor.clear.cgColor
-                ]
-                bottomBounceLayer.colors = [
-                    UIColor(red: 156/255, green: 204/255, blue: 255/255, alpha: 0.22).cgColor,
-                    UIColor.clear.cgColor,
-                    UIColor.clear.cgColor
-                ]
-                rimGradientLayer.colors = [
-                    UIColor.white.withAlphaComponent(0.95).cgColor,
-                    UIColor(red: 112/255, green: 180/255, blue: 255/255, alpha: 0.42).cgColor,
-                    UIColor(red: 82/255, green: 156/255, blue: 255/255, alpha: 0.24).cgColor,
-                    UIColor(red: 132/255, green: 192/255, blue: 255/255, alpha: 0.40).cgColor,
-                    UIColor.white.withAlphaComponent(0.86).cgColor
-                ]
-            }
-            
-        case .purplePill:
-            tintLayer.locations = [0.0, 1.0]
-            if isDark {
-                tintLayer.colors = [
-                    UIColor(red: 142/255, green: 94/255, blue: 244/255, alpha: 0.28).cgColor,
-                    UIColor(red: 92/255, green: 56/255, blue: 178/255, alpha: 0.20).cgColor
-                ]
-                causticLayer.colors = [UIColor.clear.cgColor, UIColor.clear.cgColor, UIColor.clear.cgColor]
-                sheenLayer.colors = [
-                    UIColor.white.withAlphaComponent(0.20).cgColor,
-                    UIColor.white.withAlphaComponent(0.05).cgColor,
-                    UIColor.clear.cgColor,
-                    UIColor.clear.cgColor
-                ]
-                bottomBounceLayer.colors = [
-                    UIColor(red: 188/255, green: 146/255, blue: 255/255, alpha: 0.14).cgColor,
-                    UIColor.clear.cgColor,
-                    UIColor.clear.cgColor
-                ]
-                rimGradientLayer.colors = [
-                    UIColor.white.withAlphaComponent(0.45).cgColor,
-                    UIColor(red: 184/255, green: 146/255, blue: 255/255, alpha: 0.30).cgColor,
-                    UIColor.white.withAlphaComponent(0.10).cgColor,
-                    UIColor(red: 184/255, green: 146/255, blue: 255/255, alpha: 0.24).cgColor,
-                    UIColor.white.withAlphaComponent(0.36).cgColor
-                ]
-            } else {
-                tintLayer.colors = [
-                    UIColor(red: 250/255, green: 246/255, blue: 255/255, alpha: 0.78).cgColor,
-                    UIColor(red: 236/255, green: 224/255, blue: 255/255, alpha: 0.62).cgColor
-                ]
-                causticLayer.colors = [UIColor.clear.cgColor, UIColor.clear.cgColor, UIColor.clear.cgColor]
-                sheenLayer.colors = [
-                    UIColor.white.withAlphaComponent(0.62).cgColor,
-                    UIColor.white.withAlphaComponent(0.22).cgColor,
-                    UIColor.clear.cgColor,
-                    UIColor.clear.cgColor
-                ]
-                bottomBounceLayer.colors = [
-                    UIColor(red: 194/255, green: 164/255, blue: 255/255, alpha: 0.22).cgColor,
-                    UIColor.clear.cgColor,
-                    UIColor.clear.cgColor
-                ]
-                rimGradientLayer.colors = [
-                    UIColor.white.withAlphaComponent(0.95).cgColor,
-                    UIColor(red: 168/255, green: 132/255, blue: 248/255, alpha: 0.44).cgColor,
-                    UIColor(red: 138/255, green: 102/255, blue: 232/255, alpha: 0.24).cgColor,
-                    UIColor(red: 178/255, green: 144/255, blue: 252/255, alpha: 0.40).cgColor,
-                    UIColor.white.withAlphaComponent(0.86).cgColor
-                ]
-            }
-            
-        case .floatingButton, .footerPill:
-            tintLayer.locations = [0.0, 1.0]
-            if isDark {
-                tintLayer.colors = [
-                    UIColor(red: 40/255, green: 48/255, blue: 78/255, alpha: 0.66).cgColor,
-                    UIColor(red: 26/255, green: 32/255, blue: 56/255, alpha: 0.54).cgColor
-                ]
-                causticLayer.colors = [UIColor.clear.cgColor, UIColor.clear.cgColor, UIColor.clear.cgColor]
-                sheenLayer.colors = [
-                    UIColor.white.withAlphaComponent(0.20).cgColor,
-                    UIColor.white.withAlphaComponent(0.06).cgColor,
-                    UIColor.clear.cgColor,
-                    UIColor.clear.cgColor
-                ]
-                bottomBounceLayer.colors = [
-                    UIColor(red: 120/255, green: 184/255, blue: 255/255, alpha: 0.14).cgColor,
-                    UIColor.clear.cgColor,
-                    UIColor.clear.cgColor
-                ]
-                rimGradientLayer.colors = [
-                    UIColor.white.withAlphaComponent(0.48).cgColor,
-                    UIColor(red: 146/255, green: 204/255, blue: 255/255, alpha: 0.24).cgColor,
-                    UIColor.white.withAlphaComponent(0.08).cgColor,
-                    UIColor(red: 178/255, green: 154/255, blue: 255/255, alpha: 0.20).cgColor,
-                    UIColor.white.withAlphaComponent(0.36).cgColor
-                ]
-            } else {
-                tintLayer.colors = [
-                    UIColor(white: 1.0, alpha: 0.78).cgColor,
-                    UIColor(red: 238/255, green: 246/255, blue: 255/255, alpha: 0.62).cgColor
-                ]
-                causticLayer.colors = [UIColor.clear.cgColor, UIColor.clear.cgColor, UIColor.clear.cgColor]
-                sheenLayer.colors = [
-                    UIColor.white.withAlphaComponent(0.64).cgColor,
-                    UIColor.white.withAlphaComponent(0.24).cgColor,
-                    UIColor.clear.cgColor,
-                    UIColor.clear.cgColor
-                ]
-                bottomBounceLayer.colors = [
-                    UIColor(red: 178/255, green: 214/255, blue: 255/255, alpha: 0.22).cgColor,
-                    UIColor.clear.cgColor,
-                    UIColor.clear.cgColor
-                ]
-                rimGradientLayer.colors = [
-                    UIColor.white.withAlphaComponent(0.96).cgColor,
-                    UIColor(red: 184/255, green: 218/255, blue: 255/255, alpha: 0.50).cgColor,
-                    UIColor(red: 142/255, green: 186/255, blue: 246/255, alpha: 0.26).cgColor,
-                    UIColor(red: 204/255, green: 196/255, blue: 255/255, alpha: 0.46).cgColor,
-                    UIColor.white.withAlphaComponent(0.88).cgColor
-                ]
-            }
-        }
-        CATransaction.commit()
-    }
-    
-    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
-        super.traitCollectionDidChange(previousTraitCollection)
-        if traitCollection.hasDifferentColorAppearance(comparedTo: previousTraitCollection) {
-            refreshColors(for: self.traitCollection)
-        }
-    }
-}
-
-private final class LiquidPillSheenView: UIView {
-    private let sheenLayer = CAGradientLayer()
-    private let rimLayer = CAGradientLayer()
-    private let rimMaskLayer = CAShapeLayer()
-    
-    override init(frame: CGRect) {
-        super.init(frame: frame)
-        isUserInteractionEnabled = false
-        backgroundColor = .clear
-        clipsToBounds = true
-        layer.cornerCurve = .continuous
-        
-        sheenLayer.startPoint = CGPoint(x: 0.5, y: 0.0)
-        sheenLayer.endPoint = CGPoint(x: 0.5, y: 1.0)
-        sheenLayer.locations = [0.0, 0.44, 0.58, 1.0]
-        layer.addSublayer(sheenLayer)
-        
-        rimLayer.startPoint = CGPoint(x: 0.0, y: 0.0)
-        rimLayer.endPoint = CGPoint(x: 1.0, y: 1.0)
-        rimLayer.locations = [0.0, 0.34, 0.66, 1.0]
-        rimMaskLayer.fillColor = UIColor.clear.cgColor
-        rimMaskLayer.strokeColor = UIColor.white.cgColor
-        rimMaskLayer.lineWidth = 1.15
-        rimLayer.mask = rimMaskLayer
-        layer.addSublayer(rimLayer)
-        
-        refreshColors()
-    }
-    
-    required init?(coder: NSCoder) {
-        fatalError("init(coder:) has not been implemented")
-    }
-    
-    func refreshColors() {
-        let isDark = traitCollection.userInterfaceStyle == .dark
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        sheenLayer.colors = [
-            UIColor.white.withAlphaComponent(isDark ? 0.30 : 0.40).cgColor,
-            UIColor.white.withAlphaComponent(isDark ? 0.08 : 0.12).cgColor,
-            UIColor.clear.cgColor,
-            UIColor.white.withAlphaComponent(isDark ? 0.10 : 0.16).cgColor
-        ]
-        rimLayer.colors = [
-            UIColor.white.withAlphaComponent(isDark ? 0.56 : 0.78).cgColor,
-            UIColor.white.withAlphaComponent(isDark ? 0.16 : 0.28).cgColor,
-            UIColor.white.withAlphaComponent(isDark ? 0.14 : 0.24).cgColor,
-            UIColor.white.withAlphaComponent(isDark ? 0.44 : 0.64).cgColor
-        ]
-        CATransaction.commit()
-    }
-    
-    override func layoutSubviews() {
-        super.layoutSubviews()
-        let radius = bounds.height * 0.5
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        layer.cornerRadius = radius
-        sheenLayer.frame = bounds
-        rimLayer.frame = bounds
-        let inset = rimMaskLayer.lineWidth * 0.5
-        let insetRect = bounds.insetBy(dx: inset, dy: inset)
-        if insetRect.width > 0 && insetRect.height > 0 {
-            rimMaskLayer.path = UIBezierPath(roundedRect: insetRect, cornerRadius: max(0, radius - inset)).cgPath
-        }
-        CATransaction.commit()
-    }
-    
-    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
-        super.traitCollectionDidChange(previousTraitCollection)
-        if traitCollection.hasDifferentColorAppearance(comparedTo: previousTraitCollection) {
-            refreshColors()
-        }
-    }
-}
-
-private final class LiquidAccentBarView: UIView {
-    override class var layerClass: AnyClass {
-        return CAGradientLayer.self
-    }
-    
-    override init(frame: CGRect) {
-        super.init(frame: frame)
-        setupBar()
-    }
-    
-    required init?(coder: NSCoder) {
-        super.init(coder: coder)
-        setupBar()
-    }
-    
-    private func setupBar() {
-        guard let gradient = layer as? CAGradientLayer else { return }
-        gradient.startPoint = CGPoint(x: 0.0, y: 0.5)
-        gradient.endPoint = CGPoint(x: 1.0, y: 0.5)
-        layer.cornerRadius = 1.5
-        refreshColors(for: self.traitCollection)
-    }
-    
-    func refreshColors(for traits: UITraitCollection) {
-        guard let gradient = layer as? CAGradientLayer else { return }
-        gradient.colors = [
-            CSSTheme.cg(CSSTheme.blue, for: traits),
-            CSSTheme.cg(CSSTheme.purple, for: traits)
-        ]
-    }
-    
-    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
-        super.traitCollectionDidChange(previousTraitCollection)
-        if traitCollection.hasDifferentColorAppearance(comparedTo: previousTraitCollection) {
-            refreshColors(for: self.traitCollection)
         }
     }
 }
@@ -815,13 +205,13 @@ class MyAppsViewController: UICollectionViewController
     
     private var heroContainerView: UIView?
     private var heroCardView: UIView?
-    private var heroGlassView: LiquidGlassBackdropView?
+    private var heroGradientLayer: CAGradientLayer?
     private var heroSideloadButton: UIButton?
     private var heroSideloadSpinner: UIActivityIndicatorView?
     private var heroLiveContainerButton: UIButton?
     private var heroDoctorButton: UIButton?
     private var floatingBackButton: UIButton?
-    private let heroTopSpace: CGFloat = 146.0
+    private let heroTopSpace: CGFloat = 136.0
     
     private var _imagePickerInstalledApp: InstalledApp?
     private var _viewDidAppear = false
@@ -1037,6 +427,9 @@ class MyAppsViewController: UICollectionViewController
         if let heroContainer = self.heroContainerView {
             heroContainer.frame = CGRect(x: 0, y: -self.heroTopSpace, width: self.collectionView.bounds.width, height: self.heroTopSpace)
         }
+        if let heroCard = self.heroCardView {
+            self.heroGradientLayer?.frame = heroCard.bounds
+        }
     }
     
     override func viewDidAppear(_ animated: Bool)
@@ -1086,17 +479,14 @@ class MyAppsViewController: UICollectionViewController
             guard let self = self, let dot = self.statusDotView else { return }
             
             let targetColor: UIColor = isReady ? CSSTheme.green : CSSTheme.magenta
-            let glowColor = CSSTheme.cg(targetColor, for: dot.traitCollection)
             
             if dot.alpha == 0.0 {
                 dot.backgroundColor = targetColor
-                dot.layer.shadowColor = glowColor
                 UIView.animate(withDuration: 0.35, delay: 0.1, usingSpringWithDamping: 0.6, initialSpringVelocity: 0.8, options: [], animations: {
                     dot.transform = .identity
                     dot.alpha = 1.0
                 }, completion: nil)
             } else if dot.backgroundColor != targetColor {
-                dot.layer.shadowColor = glowColor
                 UIView.animate(withDuration: 0.25, delay: 0.0, options: [.beginFromCurrentState, .curveEaseInOut]) {
                     dot.backgroundColor = targetColor
                     dot.transform = CGAffineTransform(scaleX: 1.3, y: 1.3)
@@ -1173,27 +563,25 @@ extension MyAppsViewController: UINavigationControllerDelegate, UIGestureRecogni
             let btn = UIButton(type: .system)
             btn.translatesAutoresizingMaskIntoConstraints = false
             
-            let config = UIImage.SymbolConfiguration(pointSize: 15.5, weight: .bold)
+            let config = UIImage.SymbolConfiguration(pointSize: 15, weight: .bold)
             btn.setImage(UIImage(systemName: "chevron.left", withConfiguration: config), for: .normal)
             btn.tintColor = CSSTheme.blue
-            btn.backgroundColor = .clear
-            btn.clipsToBounds = false
+            btn.backgroundColor = CSSTheme.white.withAlphaComponent(0.92)
             
-            btn.layer.cornerRadius = 19
-            btn.layer.borderWidth = 0.0
-            btn.layer.shadowOffset = CGSize(width: 0, height: 5)
-            btn.layer.shadowRadius = 12
+            btn.layer.cornerRadius = 17
+            btn.layer.borderWidth = 1.0
+            btn.layer.shadowColor = UIColor.black.cgColor
+            btn.layer.shadowOffset = CGSize(width: 0, height: 2)
+            btn.layer.shadowRadius = 6
             
-            _ = self.attachLiquidGlass(to: btn, style: .floatingButton, cornerRadius: 19, capsule: true)
-            
-            btn.addTarget(self, action: #selector(handleFloatingBackTap(_:)), for: .touchUpInside)
+            btn.addTarget(self, action: #selector(handleFloatingBackTap), for: .touchUpInside)
             nav.view.addSubview(btn)
             
             NSLayoutConstraint.activate([
                 btn.leadingAnchor.constraint(equalTo: nav.view.safeAreaLayoutGuide.leadingAnchor, constant: 16),
                 btn.topAnchor.constraint(equalTo: nav.view.safeAreaLayoutGuide.topAnchor, constant: 6),
-                btn.widthAnchor.constraint(equalToConstant: 38),
-                btn.heightAnchor.constraint(equalToConstant: 38)
+                btn.widthAnchor.constraint(equalToConstant: 34),
+                btn.heightAnchor.constraint(equalToConstant: 34)
             ])
             
             self.floatingBackButton = btn
@@ -1201,19 +589,17 @@ extension MyAppsViewController: UINavigationControllerDelegate, UIGestureRecogni
         
         guard let btn = self.floatingBackButton else { return }
         let isDark = nav.traitCollection.userInterfaceStyle == .dark
-        btn.layer.shadowColor = CSSTheme.cg(CSSTheme.cardShadow, for: nav.traitCollection)
-        btn.layer.shadowOpacity = isDark ? 0.44 : 0.16
-        (btn.viewWithTag(9981) as? LiquidGlassBackdropView)?.refreshColors(for: nav.traitCollection)
+        btn.layer.borderColor = CSSTheme.cg(CSSTheme.border, for: nav.traitCollection)
+        btn.layer.shadowOpacity = isDark ? 0.38 : 0.15
         nav.view.bringSubviewToFront(btn)
         
-        UIView.animate(withDuration: 0.22) {
+        UIView.animate(withDuration: 0.2) {
             btn.alpha = show ? 1.0 : 0.0
             btn.isHidden = !show
         }
     }
     
-    @objc private func handleFloatingBackTap(_ sender: UIButton) {
-        self.animateButtonBounce(sender)
+    @objc private func handleFloatingBackTap() {
         self.navigationController?.popViewController(animated: true)
     }
     
@@ -1229,52 +615,6 @@ extension MyAppsViewController: UINavigationControllerDelegate, UIGestureRecogni
 
 private extension MyAppsViewController {
     
-    @discardableResult
-    func attachLiquidGlass(to view: UIView, style: LiquidGlassBackdropView.Style, cornerRadius: CGFloat, capsule: Bool = false, tag: Int = 9981) -> LiquidGlassBackdropView {
-        if let existing = view.viewWithTag(tag) as? LiquidGlassBackdropView {
-            existing.glassCornerRadius = cornerRadius
-            existing.usesCapsuleCorners = capsule
-            existing.refreshColors(for: view.traitCollection)
-            view.sendSubviewToBack(existing)
-            return existing
-        }
-        
-        let glass = LiquidGlassBackdropView(style: style, cornerRadius: cornerRadius, capsule: capsule)
-        glass.tag = tag
-        glass.translatesAutoresizingMaskIntoConstraints = false
-        view.insertSubview(glass, at: 0)
-        NSLayoutConstraint.activate([
-            glass.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            glass.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            glass.topAnchor.constraint(equalTo: view.topAnchor),
-            glass.bottomAnchor.constraint(equalTo: view.bottomAnchor)
-        ])
-        glass.refreshColors(for: view.traitCollection)
-        return glass
-    }
-    
-    @discardableResult
-    func attachLiquidPillSheen(to view: UIView, tag: Int = 9988) -> LiquidPillSheenView {
-        if let existing = view.viewWithTag(tag) as? LiquidPillSheenView {
-            existing.refreshColors()
-            view.sendSubviewToBack(existing)
-            return existing
-        }
-        
-        let sheen = LiquidPillSheenView()
-        sheen.tag = tag
-        sheen.translatesAutoresizingMaskIntoConstraints = false
-        view.insertSubview(sheen, at: 0)
-        NSLayoutConstraint.activate([
-            sheen.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            sheen.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            sheen.topAnchor.constraint(equalTo: view.topAnchor),
-            sheen.bottomAnchor.constraint(equalTo: view.bottomAnchor)
-        ])
-        sheen.refreshColors()
-        return sheen
-    }
-    
     func applySmartWebCSSTheme() {
         let bgView = MyAppsGradientBackgroundView(frame: UIScreen.main.bounds)
         bgView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
@@ -1282,20 +622,13 @@ private extension MyAppsViewController {
         self.collectionView.backgroundColor = .clear
         
         self.collectionView.contentInset.top = self.heroTopSpace
-        self.collectionView.contentInset.bottom = 44
+        self.collectionView.contentInset.bottom = 40
         
         setupCSSHeroBanner()
         
         #if !os(tvOS)
         if let tabAppearance = self.tabBarController?.tabBar.standardAppearance {
-            tabAppearance.backgroundEffect = UIBlurEffect(style: .systemUltraThinMaterial)
-            tabAppearance.backgroundColor = CSSTheme.tabBarGlassTint
-            tabAppearance.shadowColor = CSSTheme.tabBarGlassSeparator
             tabAppearance.stackedLayoutAppearance.normal.badgeBackgroundColor = CSSTheme.blue
-            self.tabBarController?.tabBar.standardAppearance = tabAppearance
-            if #available(iOS 15.0, *) {
-                self.tabBarController?.tabBar.scrollEdgeAppearance = tabAppearance
-            }
             self.navigationController?.tabBarItem.scrollEdgeAppearance = tabAppearance
         }
         #endif
@@ -1308,20 +641,18 @@ private extension MyAppsViewController {
         
         if let heroCard = self.heroCardView {
             heroCard.layer.shadowColor = CSSTheme.cg(CSSTheme.cardShadow, for: traits)
-            heroCard.layer.shadowOpacity = isDark ? 0.50 : 0.24
+            heroCard.layer.shadowOpacity = isDark ? 0.42 : 0.25
         }
-        self.heroGlassView?.refreshColors(for: traits)
-        
+        if let gradient = self.heroGradientLayer {
+            gradient.colors = [
+                CSSTheme.cg(CSSTheme.heroStartColor, for: traits),
+                CSSTheme.cg(CSSTheme.heroEndColor, for: traits)
+            ]
+            gradient.borderColor = CSSTheme.pureWhite.withAlphaComponent(isDark ? 0.20 : 0.32).cgColor
+        }
         if let addBtn = self.heroSideloadButton {
-            addBtn.layer.borderWidth = 1.0
-            addBtn.layer.borderColor = CSSTheme.pureWhite.withAlphaComponent(isDark ? 0.36 : 0.85).cgColor
-            (addBtn.viewWithTag(9988) as? LiquidPillSheenView)?.refreshColors()
-        }
-        if let lcBtn = self.heroLiveContainerButton {
-            (lcBtn.viewWithTag(9988) as? LiquidPillSheenView)?.refreshColors()
-        }
-        if let doctorBtn = self.heroDoctorButton {
-            (doctorBtn.viewWithTag(9988) as? LiquidPillSheenView)?.refreshColors()
+            addBtn.layer.borderWidth = isDark ? 1.0 : 0.0
+            addBtn.layer.borderColor = CSSTheme.pureWhite.withAlphaComponent(0.32).cgColor
         }
     }
     
@@ -1333,64 +664,61 @@ private extension MyAppsViewController {
         
         let heroCard = UIView()
         heroCard.translatesAutoresizingMaskIntoConstraints = false
-        heroCard.backgroundColor = .clear
-        heroCard.layer.cornerRadius = CSSTheme.heroCornerRadius
-        heroCard.layer.cornerCurve = .continuous
+        heroCard.layer.cornerRadius = CSSTheme.cornerRadius
         heroCard.layer.masksToBounds = false
-        heroCard.layer.shadowOffset = CGSize(width: 0, height: 10)
-        heroCard.layer.shadowRadius = 22
+        heroCard.layer.shadowOffset = CGSize(width: 0, height: 6)
+        heroCard.layer.shadowRadius = 16
         self.heroCardView = heroCard
         
-        let heroGlass = self.attachLiquidGlass(to: heroCard, style: .hero, cornerRadius: CSSTheme.heroCornerRadius, capsule: false, tag: 9980)
-        self.heroGlassView = heroGlass
+        let gradient = CAGradientLayer()
+        gradient.startPoint = CGPoint(x: 0, y: 0)
+        gradient.endPoint = CGPoint(x: 1, y: 1)
+        gradient.cornerRadius = CSSTheme.cornerRadius
+        gradient.borderWidth = 1.1
+        heroCard.layer.insertSublayer(gradient, at: 0)
+        self.heroGradientLayer = gradient
         
         let titleStack = UIStackView()
         titleStack.translatesAutoresizingMaskIntoConstraints = false
         titleStack.axis = .horizontal
         titleStack.alignment = .center
-        titleStack.spacing = 7
+        titleStack.spacing = 6
         
         let appIconView = UIImageView(image: UIImage(named: "AppIcon60x60") ?? UIImage(systemName: "square.stack.3d.up.fill"))
         appIconView.tintColor = CSSTheme.pureWhite
         appIconView.contentMode = .scaleAspectFill
-        appIconView.layer.cornerRadius = 7.5
-        appIconView.layer.cornerCurve = .continuous
+        appIconView.layer.cornerRadius = 7
         appIconView.layer.masksToBounds = true
-        appIconView.layer.borderWidth = 1.1
-        appIconView.layer.borderColor = CSSTheme.pureWhite.withAlphaComponent(0.72).cgColor
+        appIconView.layer.borderWidth = 1.0
+        appIconView.layer.borderColor = CSSTheme.pureWhite.withAlphaComponent(0.6).cgColor
         appIconView.translatesAutoresizingMaskIntoConstraints = false
         
         let titleLabel = UILabel()
         titleLabel.text = "Ứng dụng của tôi"
-        titleLabel.font = UIFont.systemFont(ofSize: 18.5, weight: .heavy)
+        titleLabel.font = UIFont.systemFont(ofSize: 19, weight: .heavy)
         titleLabel.textColor = CSSTheme.pureWhite
         titleLabel.adjustsFontSizeToFitWidth = true
         titleLabel.minimumScaleFactor = 0.75
         titleLabel.layer.shadowColor = UIColor.black.cgColor
-        titleLabel.layer.shadowOffset = CGSize(width: 0, height: 2)
-        titleLabel.layer.shadowRadius = 5
-        titleLabel.layer.shadowOpacity = 0.24
+        titleLabel.layer.shadowOffset = CGSize(width: 1, height: 2)
+        titleLabel.layer.shadowRadius = 4
+        titleLabel.layer.shadowOpacity = 0.35
         
         let dot = UIView()
         dot.translatesAutoresizingMaskIntoConstraints = false
-        dot.layer.cornerRadius = 4.75
+        dot.layer.cornerRadius = 4.5
         dot.backgroundColor = CSSTheme.green
         dot.layer.borderWidth = 1.5
         dot.layer.borderColor = CSSTheme.pureWhite.cgColor
-        dot.layer.masksToBounds = false
-        dot.layer.shadowColor = CSSTheme.cg(CSSTheme.green, for: self.traitCollection)
-        dot.layer.shadowOffset = .zero
-        dot.layer.shadowRadius = 4.5
-        dot.layer.shadowOpacity = 0.85
         dot.transform = CGAffineTransform(scaleX: 0.01, y: 0.01)
         dot.alpha = 0.0
         self.statusDotView = dot
         
         NSLayoutConstraint.activate([
-            appIconView.widthAnchor.constraint(equalToConstant: 26),
-            appIconView.heightAnchor.constraint(equalToConstant: 26),
-            dot.widthAnchor.constraint(equalToConstant: 9.5),
-            dot.heightAnchor.constraint(equalToConstant: 9.5)
+            appIconView.widthAnchor.constraint(equalToConstant: 24),
+            appIconView.heightAnchor.constraint(equalToConstant: 24),
+            dot.widthAnchor.constraint(equalToConstant: 9),
+            dot.heightAnchor.constraint(equalToConstant: 9)
         ])
         
         titleStack.addArrangedSubview(appIconView)
@@ -1401,15 +729,10 @@ private extension MyAppsViewController {
         subLabel.translatesAutoresizingMaskIntoConstraints = false
         subLabel.text = "Quản lý, cài đặt tệp .ipa & gia hạn ứng dụng dễ dàng"
         subLabel.font = UIFont.systemFont(ofSize: 12.2, weight: .medium)
-        subLabel.textColor = CSSTheme.pureWhite.withAlphaComponent(0.92)
+        subLabel.textColor = CSSTheme.pureWhite.withAlphaComponent(0.95)
         subLabel.textAlignment = .center
         subLabel.numberOfLines = 1
         subLabel.adjustsFontSizeToFitWidth = true
-        subLabel.minimumScaleFactor = 0.82
-        subLabel.layer.shadowColor = UIColor.black.cgColor
-        subLabel.layer.shadowOffset = CGSize(width: 0, height: 1)
-        subLabel.layer.shadowRadius = 3
-        subLabel.layer.shadowOpacity = 0.16
         
         let addBtn = UIButton(type: .system)
         addBtn.translatesAutoresizingMaskIntoConstraints = false
@@ -1420,14 +743,12 @@ private extension MyAppsViewController {
         addBtn.tintColor = CSSTheme.blue
         addBtn.setTitleColor(CSSTheme.blue, for: .normal)
         addBtn.backgroundColor = CSSTheme.heroActionBg
-        addBtn.layer.cornerRadius = 15
-        addBtn.layer.cornerCurve = .continuous
-        addBtn.contentEdgeInsets = UIEdgeInsets(top: 5, left: 10, bottom: 5, right: 11)
+        addBtn.layer.cornerRadius = 14
+        addBtn.contentEdgeInsets = UIEdgeInsets(top: 5, left: 9, bottom: 5, right: 10)
         addBtn.layer.shadowColor = UIColor.black.cgColor
-        addBtn.layer.shadowOffset = CGSize(width: 0, height: 3)
-        addBtn.layer.shadowRadius = 7
-        addBtn.layer.shadowOpacity = 0.16
-        self.attachLiquidPillSheen(to: addBtn)
+        addBtn.layer.shadowOffset = CGSize(width: 0, height: 2)
+        addBtn.layer.shadowRadius = 4
+        addBtn.layer.shadowOpacity = 0.18
         addBtn.addTarget(self, action: #selector(handleHeroSideloadButtonTap(_:)), for: .touchUpInside)
         self.heroSideloadButton = addBtn
         
@@ -1446,14 +767,14 @@ private extension MyAppsViewController {
         lcBtn.setImage(lcIcon, for: .normal)
         lcBtn.setTitle(nil, for: .normal)
         lcBtn.tintColor = CSSTheme.pureWhite
-        lcBtn.backgroundColor = CSSTheme.pureWhite.withAlphaComponent(0.18)
-        lcBtn.layer.cornerRadius = 15
-        lcBtn.layer.cornerCurve = .continuous
+        lcBtn.backgroundColor = CSSTheme.pureWhite.withAlphaComponent(0.24)
+        lcBtn.layer.cornerRadius = 14
+        lcBtn.layer.borderWidth = 1.0
+        lcBtn.layer.borderColor = CSSTheme.pureWhite.withAlphaComponent(0.55).cgColor
         lcBtn.layer.shadowColor = UIColor.black.cgColor
-        lcBtn.layer.shadowOffset = CGSize(width: 0, height: 3)
-        lcBtn.layer.shadowRadius = 6
-        lcBtn.layer.shadowOpacity = 0.14
-        self.attachLiquidPillSheen(to: lcBtn)
+        lcBtn.layer.shadowOffset = CGSize(width: 0, height: 2)
+        lcBtn.layer.shadowRadius = 4
+        lcBtn.layer.shadowOpacity = 0.12
         lcBtn.accessibilityLabel = "Chuyển qua LiveContainer"
         lcBtn.addTarget(self, action: #selector(handleHeroLiveContainerTap(_:)), for: .touchUpInside)
         self.heroLiveContainerButton = lcBtn
@@ -1462,29 +783,23 @@ private extension MyAppsViewController {
         doctorBtn.translatesAutoresizingMaskIntoConstraints = false
         let docIconCfg = UIImage.SymbolConfiguration(pointSize: 12, weight: .bold)
         doctorBtn.setImage(UIImage(systemName: "stethoscope", withConfiguration: docIconCfg), for: .normal)
-        doctorBtn.setTitle("  Bác Sĩ Hệ Thống • Khám lỗi VPN, Pairing & Chứng chỉ", for: .normal)
+        doctorBtn.setTitle("  Bác Sĩ Hệ Thống • Khám lỗi VPN, Pairing & Chứng chỉ  ", for: .normal)
         doctorBtn.titleLabel?.font = UIFont.systemFont(ofSize: 11.5, weight: .bold)
         doctorBtn.titleLabel?.adjustsFontSizeToFitWidth = true
-        doctorBtn.titleLabel?.minimumScaleFactor = 0.78
+        doctorBtn.titleLabel?.minimumScaleFactor = 0.8
         doctorBtn.tintColor = CSSTheme.pureWhite
         doctorBtn.setTitleColor(CSSTheme.pureWhite, for: .normal)
-        doctorBtn.backgroundColor = CSSTheme.pureWhite.withAlphaComponent(0.18)
-        doctorBtn.layer.cornerRadius = 15
-        doctorBtn.layer.cornerCurve = .continuous
-        doctorBtn.contentEdgeInsets = UIEdgeInsets(top: 5, left: 13, bottom: 5, right: 13)
-        doctorBtn.layer.shadowColor = UIColor.black.cgColor
-        doctorBtn.layer.shadowOffset = CGSize(width: 0, height: 3)
-        doctorBtn.layer.shadowRadius = 7
-        doctorBtn.layer.shadowOpacity = 0.12
-        self.attachLiquidPillSheen(to: doctorBtn)
+        doctorBtn.backgroundColor = CSSTheme.pureWhite.withAlphaComponent(0.20)
+        doctorBtn.layer.cornerRadius = 13.5
+        doctorBtn.layer.borderWidth = 1.0
+        doctorBtn.layer.borderColor = CSSTheme.pureWhite.withAlphaComponent(0.48).cgColor
+        doctorBtn.contentEdgeInsets = UIEdgeInsets(top: 5, left: 10, bottom: 5, right: 10)
         doctorBtn.addTarget(self, action: #selector(openSystemDiagnostic(_:)), for: .touchUpInside)
         self.heroDoctorButton = doctorBtn
         
         self.refreshHeroBannerColors()
         
-        self.sideloadingProgressView.progressTintColor = CSSTheme.pureWhite
-        self.sideloadingProgressView.trackTintColor = CSSTheme.pureWhite.withAlphaComponent(0.22)
-        self.sideloadingProgressView.layer.cornerRadius = 1.75
+        self.sideloadingProgressView.layer.cornerRadius = 2
         self.sideloadingProgressView.clipsToBounds = true
         
         heroCard.addSubview(titleStack)
@@ -1499,45 +814,45 @@ private extension MyAppsViewController {
         NSLayoutConstraint.activate([
             heroCard.leadingAnchor.constraint(equalTo: headerContainer.leadingAnchor, constant: 16),
             heroCard.trailingAnchor.constraint(equalTo: headerContainer.trailingAnchor, constant: -16),
-            heroCard.topAnchor.constraint(equalTo: headerContainer.topAnchor, constant: 6),
-            heroCard.bottomAnchor.constraint(equalTo: headerContainer.bottomAnchor, constant: -8),
+            heroCard.topAnchor.constraint(equalTo: headerContainer.topAnchor, constant: 4),
+            heroCard.bottomAnchor.constraint(equalTo: headerContainer.bottomAnchor, constant: -6),
             
-            addBtn.leadingAnchor.constraint(equalTo: heroCard.leadingAnchor, constant: 12),
-            addBtn.topAnchor.constraint(equalTo: heroCard.topAnchor, constant: 13),
-            addBtn.heightAnchor.constraint(equalToConstant: 30),
+            addBtn.leadingAnchor.constraint(equalTo: heroCard.leadingAnchor, constant: 10),
+            addBtn.topAnchor.constraint(equalTo: heroCard.topAnchor, constant: 11),
+            addBtn.heightAnchor.constraint(equalToConstant: 28),
             
             spinner.centerXAnchor.constraint(equalTo: addBtn.centerXAnchor),
             spinner.centerYAnchor.constraint(equalTo: addBtn.centerYAnchor),
             
-            lcBtn.trailingAnchor.constraint(equalTo: heroCard.trailingAnchor, constant: -12),
+            lcBtn.trailingAnchor.constraint(equalTo: heroCard.trailingAnchor, constant: -10),
             lcBtn.centerYAnchor.constraint(equalTo: addBtn.centerYAnchor),
-            lcBtn.widthAnchor.constraint(equalToConstant: 32),
-            lcBtn.heightAnchor.constraint(equalToConstant: 30),
+            lcBtn.widthAnchor.constraint(equalToConstant: 30),
+            lcBtn.heightAnchor.constraint(equalToConstant: 28),
             
             titleStack.centerXAnchor.constraint(equalTo: heroCard.centerXAnchor),
             titleStack.centerYAnchor.constraint(equalTo: addBtn.centerYAnchor),
             titleStack.leadingAnchor.constraint(greaterThanOrEqualTo: addBtn.trailingAnchor, constant: 8),
             titleStack.trailingAnchor.constraint(lessThanOrEqualTo: lcBtn.leadingAnchor, constant: -8),
             
-            subLabel.topAnchor.constraint(equalTo: addBtn.bottomAnchor, constant: 10),
-            subLabel.leadingAnchor.constraint(equalTo: heroCard.leadingAnchor, constant: 14),
-            subLabel.trailingAnchor.constraint(equalTo: heroCard.trailingAnchor, constant: -14),
+            subLabel.topAnchor.constraint(equalTo: addBtn.bottomAnchor, constant: 8),
+            subLabel.leadingAnchor.constraint(equalTo: heroCard.leadingAnchor, constant: 12),
+            subLabel.trailingAnchor.constraint(equalTo: heroCard.trailingAnchor, constant: -12),
             
-            doctorBtn.topAnchor.constraint(equalTo: subLabel.bottomAnchor, constant: 11),
+            doctorBtn.topAnchor.constraint(equalTo: subLabel.bottomAnchor, constant: 8),
             doctorBtn.centerXAnchor.constraint(equalTo: heroCard.centerXAnchor),
             doctorBtn.leadingAnchor.constraint(greaterThanOrEqualTo: heroCard.leadingAnchor, constant: 12),
             doctorBtn.trailingAnchor.constraint(lessThanOrEqualTo: heroCard.trailingAnchor, constant: -12),
-            doctorBtn.heightAnchor.constraint(equalToConstant: 30),
+            doctorBtn.heightAnchor.constraint(equalToConstant: 27),
             
-            self.sideloadingProgressView.leadingAnchor.constraint(equalTo: heroCard.leadingAnchor, constant: 16),
-            self.sideloadingProgressView.trailingAnchor.constraint(equalTo: heroCard.trailingAnchor, constant: -16),
-            self.sideloadingProgressView.bottomAnchor.constraint(equalTo: heroCard.bottomAnchor, constant: -5),
-            self.sideloadingProgressView.heightAnchor.constraint(equalToConstant: 3.5)
+            self.sideloadingProgressView.leadingAnchor.constraint(equalTo: heroCard.leadingAnchor, constant: 12),
+            self.sideloadingProgressView.trailingAnchor.constraint(equalTo: heroCard.trailingAnchor, constant: -12),
+            self.sideloadingProgressView.bottomAnchor.constraint(equalTo: heroCard.bottomAnchor, constant: -3),
+            self.sideloadingProgressView.heightAnchor.constraint(equalToConstant: 3)
         ])
         
         heroCard.alpha = 0
-        heroCard.transform = CGAffineTransform(translationX: 0, y: -12).scaledBy(x: 0.98, y: 0.98)
-        UIView.animate(withDuration: 0.55, delay: 0.04, usingSpringWithDamping: 0.84, initialSpringVelocity: 0.5, options: .curveEaseOut) {
+        heroCard.transform = CGAffineTransform(translationX: 0, y: -10)
+        UIView.animate(withDuration: 0.5, delay: 0.05, usingSpringWithDamping: 0.85, initialSpringVelocity: 0.5, options: .curveEaseOut) {
             heroCard.alpha = 1
             heroCard.transform = .identity
         }
@@ -1679,15 +994,13 @@ private extension MyAppsViewController {
         pillButton.layer.backgroundColor = CSSTheme.cg(bgColor, for: pillButton.traitCollection)
         pillButton.layer.borderWidth = 0.0
         
-        self.attachLiquidPillSheen(to: pillButton)
-        
         pillButton.setTitleColor(CSSTheme.pureWhite, for: .normal)
         pillButton.setTitleColor(CSSTheme.pureWhite.withAlphaComponent(0.85), for: .highlighted)
         pillButton.setTitleColor(CSSTheme.pureWhite, for: .selected)
         pillButton.setTitleColor(CSSTheme.pureWhite.withAlphaComponent(0.75), for: .disabled)
         
         pillButton.titleLabel?.textColor = CSSTheme.pureWhite
-        pillButton.titleLabel?.font = UIFont.systemFont(ofSize: 12.5, weight: .bold)
+        pillButton.titleLabel?.font = UIFont.systemFont(ofSize: 13, weight: .bold)
         pillButton.activityIndicatorView.color = CSSTheme.pureWhite
         
         for subview in pillButton.subviews {
@@ -1804,10 +1117,6 @@ private extension MyAppsViewController {
     
     func applyWhiteCardAndBlackText(in rootView: UIView, preservingSubtitleLabel: UILabel? = nil) {
         for subview in rootView.subviews {
-            if subview is LiquidGlassBackdropView || subview is LiquidPillSheenView {
-                continue
-            }
-            
             if let effectView = subview as? UIVisualEffectView {
                 effectView.effect = nil
                 effectView.backgroundColor = .clear
@@ -1833,7 +1142,7 @@ private extension MyAppsViewController {
             }
             
             if !(subview is UIControl) && !(subview is UIImageView) && !(subview is UILabel) && !(subview is UITextView) && !(subview is UIStackView) {
-                if subview.backgroundColor != nil && subview.backgroundColor != .clear {
+                if subview.backgroundColor != nil && subview.backgroundColor != .clear && subview.backgroundColor != CSSTheme.white {
                     subview.backgroundColor = .clear
                 }
             }
@@ -1863,43 +1172,41 @@ private extension MyAppsViewController {
             cell.selectedBackgroundView = nil
             
             cell.layer.masksToBounds = false
-            cell.layer.shadowOffset = CGSize(width: 0, height: 8)
-            cell.layer.shadowRadius = 16
+            cell.layer.shadowOffset = CGSize(width: 0, height: 5)
+            cell.layer.shadowRadius = 12
         }
         
         cell.layer.shadowColor = CSSTheme.cg(CSSTheme.cardShadow, for: traits)
-        cell.layer.shadowOpacity = isDark ? 0.44 : 0.11
+        cell.layer.shadowOpacity = isDark ? 0.34 : 0.08
         
         if let appCell = cell as? InstalledAppCollectionViewCell {
             let banner = appCell.bannerView!
             if !isAlreadyStaticStyled {
-                applyWhiteCardAndBlackTextOnce(in: banner, preservingSubtitleLabel: banner.subtitleLabel)
-                
-                banner.backgroundColor = .clear
+                banner.backgroundColor = CSSTheme.white
                 banner.tintColor = CSSTheme.blue
                 banner.layer.cornerRadius = CSSTheme.cornerRadius
                 banner.layer.cornerCurve = .continuous
                 banner.layer.masksToBounds = true
-                banner.layer.borderWidth = 0.0
                 
-                self.attachLiquidGlass(to: banner, style: .card, cornerRadius: CSSTheme.cornerRadius, capsule: false, tag: 9980)
+                applyWhiteCardAndBlackTextOnce(in: banner, preservingSubtitleLabel: banner.subtitleLabel)
                 
                 banner.titleLabel.textColor = CSSTheme.textPrimary
                 banner.titleLabel.font = UIFont.systemFont(ofSize: 15.5, weight: .bold)
                 banner.buttonLabel.textColor = CSSTheme.textSecondary
-                banner.buttonLabel.font = UIFont.systemFont(ofSize: 10.2, weight: .semibold)
+                banner.buttonLabel.font = UIFont.systemFont(ofSize: 10.5, weight: .semibold)
                 
                 banner.iconImageView.backgroundColor = CSSTheme.light
-                banner.iconImageView.layer.cornerRadius = 14.5
+                banner.iconImageView.layer.cornerRadius = 13.5
                 banner.iconImageView.layer.cornerCurve = .continuous
                 banner.iconImageView.layer.masksToBounds = true
-                banner.iconImageView.layer.borderWidth = 1.0
+                banner.iconImageView.layer.borderWidth = 0.8
                 
                 objc_setAssociatedObject(cell, &hasAppliedStaticWhiteCardThemeKey, true, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
             }
             
-            (banner.viewWithTag(9980) as? LiquidGlassBackdropView)?.refreshColors(for: traits)
-            banner.iconImageView.layer.borderColor = CSSTheme.cg(CSSTheme.iconGlassBorder, for: traits)
+            banner.layer.borderWidth = isDark ? 1.1 : 1.0
+            banner.layer.borderColor = CSSTheme.cg(CSSTheme.border, for: traits)
+            banner.iconImageView.layer.borderColor = CSSTheme.cg(CSSTheme.border, for: traits)
             
             if let btnTitle = banner.button.title(for: .normal) {
                 let translated = translateDynamicAppText(btnTitle)
@@ -1917,39 +1224,37 @@ private extension MyAppsViewController {
         } else if let updateCell = cell as? UpdateCollectionViewCell {
             let banner = updateCell.bannerView!
             if !isAlreadyStaticStyled {
-                applyWhiteCardAndBlackTextOnce(in: updateCell.contentView, preservingSubtitleLabel: banner.subtitleLabel)
-                
-                updateCell.contentView.backgroundColor = .clear
+                updateCell.contentView.backgroundColor = CSSTheme.white
                 updateCell.contentView.layer.cornerRadius = CSSTheme.cornerRadius
                 updateCell.contentView.layer.cornerCurve = .continuous
                 updateCell.contentView.layer.masksToBounds = true
-                updateCell.contentView.layer.borderWidth = 0.0
                 
-                banner.backgroundColor = .clear
+                banner.backgroundColor = CSSTheme.white
                 banner.tintColor = CSSTheme.blue
                 banner.layer.cornerRadius = CSSTheme.cornerRadius
                 banner.layer.cornerCurve = .continuous
                 banner.layer.masksToBounds = true
                 banner.layer.borderWidth = 0.0
                 
-                self.attachLiquidGlass(to: updateCell.contentView, style: .card, cornerRadius: CSSTheme.cornerRadius, capsule: false, tag: 9980)
+                applyWhiteCardAndBlackTextOnce(in: updateCell.contentView, preservingSubtitleLabel: banner.subtitleLabel)
                 
                 banner.titleLabel.textColor = CSSTheme.textPrimary
                 banner.titleLabel.font = UIFont.systemFont(ofSize: 15.5, weight: .bold)
                 
                 banner.iconImageView.backgroundColor = CSSTheme.light
-                banner.iconImageView.layer.cornerRadius = 14.5
+                banner.iconImageView.layer.cornerRadius = 13.5
                 banner.iconImageView.layer.cornerCurve = .continuous
                 banner.iconImageView.layer.masksToBounds = true
-                banner.iconImageView.layer.borderWidth = 1.0
+                banner.iconImageView.layer.borderWidth = 0.8
                 
                 updateCell.versionDescriptionTextView.toggleButton.setTitleColor(CSSTheme.blue, for: .normal)
                 
                 objc_setAssociatedObject(cell, &hasAppliedStaticWhiteCardThemeKey, true, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
             }
             
-            (updateCell.contentView.viewWithTag(9980) as? LiquidGlassBackdropView)?.refreshColors(for: traits)
-            banner.iconImageView.layer.borderColor = CSSTheme.cg(CSSTheme.iconGlassBorder, for: traits)
+            updateCell.contentView.layer.borderWidth = isDark ? 1.1 : 1.0
+            updateCell.contentView.layer.borderColor = CSSTheme.cg(CSSTheme.border, for: traits)
+            banner.iconImageView.layer.borderColor = CSSTheme.cg(CSSTheme.border, for: traits)
             
             for subview in updateCell.versionDescriptionTextView.subviews {
                 if let innerTextView = subview as? UITextView {
@@ -1980,28 +1285,22 @@ private extension MyAppsViewController {
     }
     
     func styleSectionHeader(_ headerView: InstalledAppsCollectionHeaderView, showDoctorShortcut: Bool = false) {
-        let traits = headerView.traitCollection
-        let isDark = traits.userInterfaceStyle == .dark
-        
-        headerView.textLabel.textColor = CSSTheme.sectionTitle
-        headerView.textLabel.font = UIFont.systemFont(ofSize: 15.0, weight: .heavy)
-        headerView.textLabel.adjustsFontSizeToFitWidth = true
-        headerView.textLabel.minimumScaleFactor = 0.8
+        headerView.textLabel.textColor = CSSTheme.blue
+        headerView.textLabel.font = UIFont.systemFont(ofSize: 16, weight: .heavy)
         
         let underlineTag = 9991
-        if let existingUnderline = headerView.viewWithTag(underlineTag) as? LiquidAccentBarView {
-            existingUnderline.refreshColors(for: traits)
-        } else {
-            headerView.viewWithTag(underlineTag)?.removeFromSuperview()
-            let underline = LiquidAccentBarView()
+        if headerView.viewWithTag(underlineTag) == nil {
+            let underline = UIView()
             underline.tag = underlineTag
+            underline.backgroundColor = CSSTheme.blue
+            underline.layer.cornerRadius = 1.5
             underline.translatesAutoresizingMaskIntoConstraints = false
             headerView.addSubview(underline)
             
             NSLayoutConstraint.activate([
                 underline.leadingAnchor.constraint(equalTo: headerView.textLabel.leadingAnchor),
-                underline.topAnchor.constraint(equalTo: headerView.textLabel.bottomAnchor, constant: 3),
-                underline.widthAnchor.constraint(equalToConstant: 36),
+                underline.topAnchor.constraint(equalTo: headerView.textLabel.bottomAnchor, constant: 2),
+                underline.widthAnchor.constraint(equalToConstant: 38),
                 underline.heightAnchor.constraint(equalToConstant: 3)
             ])
         }
@@ -2015,42 +1314,30 @@ private extension MyAppsViewController {
                 let newBtn = UIButton(type: .system)
                 newBtn.tag = doctorHeaderTag
                 newBtn.translatesAutoresizingMaskIntoConstraints = false
-                let iconCfg = UIImage.SymbolConfiguration(pointSize: 11.5, weight: .bold)
-                newBtn.setImage(UIImage(systemName: "stethoscope", withConfiguration: iconCfg), for: .normal)
-                newBtn.setTitle(" Bác Sĩ", for: .normal)
-                newBtn.tintColor = CSSTheme.purple
+                newBtn.setTitle("  🩺 Bác Sĩ  ", for: .normal)
                 newBtn.setTitleColor(CSSTheme.purple, for: .normal)
                 newBtn.titleLabel?.font = UIFont.systemFont(ofSize: 12.0, weight: .bold)
-                newBtn.contentEdgeInsets = UIEdgeInsets(top: 0, left: 10, bottom: 0, right: 11)
-                newBtn.backgroundColor = .clear
-                newBtn.clipsToBounds = false
-                newBtn.layer.cornerRadius = 13.5
-                newBtn.layer.borderWidth = 0.0
-                newBtn.layer.shadowOffset = CGSize(width: 0, height: 3)
-                newBtn.layer.shadowRadius = 8
+                newBtn.backgroundColor = CSSTheme.purplePillBg
+                newBtn.layer.cornerRadius = 12
+                newBtn.layer.borderWidth = 1.0
                 newBtn.addTarget(self, action: #selector(openSystemDiagnostic(_:)), for: .touchUpInside)
                 headerView.addSubview(newBtn)
                 
                 NSLayoutConstraint.activate([
-                    newBtn.trailingAnchor.constraint(equalTo: headerView.button.leadingAnchor, constant: -8),
+                    newBtn.trailingAnchor.constraint(equalTo: headerView.button.leadingAnchor, constant: -6),
                     newBtn.centerYAnchor.constraint(equalTo: headerView.button.centerYAnchor),
                     newBtn.heightAnchor.constraint(equalTo: headerView.button.heightAnchor),
                     newBtn.leadingAnchor.constraint(greaterThanOrEqualTo: headerView.textLabel.trailingAnchor, constant: 8)
                 ])
                 docBtn = newBtn
             }
-            docBtn.layer.shadowColor = CSSTheme.cg(CSSTheme.cardShadow, for: traits)
-            docBtn.layer.shadowOpacity = isDark ? 0.36 : 0.10
-            self.attachLiquidGlass(to: docBtn, style: .purplePill, cornerRadius: 13.5, capsule: true)
+            docBtn.layer.borderColor = CSSTheme.cg(CSSTheme.purplePillBorder, for: headerView.traitCollection)
         } else {
             headerView.viewWithTag(doctorHeaderTag)?.removeFromSuperview()
         }
     }
     
     func styleCompactAppIDsFooter(_ footerView: InstalledAppsCollectionFooterView) {
-        let traits = footerView.traitCollection
-        let isDark = traits.userInterfaceStyle == .dark
-        
         footerView.isHidden = false
         footerView.textLabel.textColor = CSSTheme.textSecondary
         footerView.textLabel.font = UIFont.systemFont(ofSize: 12.0, weight: .semibold)
@@ -2058,35 +1345,29 @@ private extension MyAppsViewController {
         guard let btn = footerView.button else { return }
         btn.isHidden = false
         btn.tintColor = CSSTheme.blue
-        btn.clipsToBounds = false
-        btn.layer.shadowColor = CSSTheme.cg(CSSTheme.cardShadow, for: traits)
-        btn.layer.shadowOffset = CGSize(width: 0, height: 4)
-        btn.layer.shadowRadius = 10
-        btn.layer.shadowOpacity = isDark ? 0.38 : 0.12
         
         let vietnameseTitle = "Xem danh sách App ID"
         if #available(iOS 15.0, *), var config = btn.configuration {
             var attrTitle = AttributedString(vietnameseTitle)
-            attrTitle.font = UIFont.systemFont(ofSize: 11.8, weight: .bold)
+            attrTitle.font = UIFont.systemFont(ofSize: 11.5, weight: .bold)
             attrTitle.foregroundColor = CSSTheme.blue
             config.attributedTitle = attrTitle
-            config.contentInsets = NSDirectionalEdgeInsets(top: 5, leading: 14, bottom: 5, trailing: 14)
-            config.background.backgroundColor = .clear
-            config.background.strokeColor = .clear
-            config.background.strokeWidth = 0.0
-            config.background.cornerRadius = 14
+            config.contentInsets = NSDirectionalEdgeInsets(top: 4, leading: 12, bottom: 4, trailing: 12)
+            config.background.backgroundColor = CSSTheme.white.withAlphaComponent(0.92)
+            config.background.strokeColor = CSSTheme.pillBorder
+            config.background.strokeWidth = 1.0
+            config.background.cornerRadius = 13
             btn.configuration = config
         } else {
             btn.setTitle(vietnameseTitle, for: .normal)
             btn.setTitleColor(CSSTheme.blue, for: .normal)
-            btn.titleLabel?.font = UIFont.systemFont(ofSize: 11.8, weight: .bold)
-            btn.contentEdgeInsets = UIEdgeInsets(top: 5, left: 14, bottom: 5, right: 14)
-            btn.backgroundColor = .clear
-            btn.layer.cornerRadius = 14
-            btn.layer.borderWidth = 0.0
+            btn.titleLabel?.font = UIFont.systemFont(ofSize: 11.5, weight: .bold)
+            btn.contentEdgeInsets = UIEdgeInsets(top: 4, left: 12, bottom: 4, right: 12)
+            btn.backgroundColor = CSSTheme.white.withAlphaComponent(0.92)
+            btn.layer.cornerRadius = 13
+            btn.layer.borderWidth = 1.0
+            btn.layer.borderColor = CSSTheme.cg(CSSTheme.pillBorder, for: footerView.traitCollection)
         }
-        
-        self.attachLiquidGlass(to: btn, style: .footerPill, cornerRadius: 14, capsule: true)
         
         let compactTag = 9992
         if btn.viewWithTag(compactTag) == nil {
@@ -2109,7 +1390,7 @@ private extension MyAppsViewController {
             btn.translatesAutoresizingMaskIntoConstraints = false
             let centerX = btn.centerXAnchor.constraint(equalTo: footerView.centerXAnchor)
             centerX.priority = .required
-            let heightConstraint = btn.heightAnchor.constraint(equalToConstant: 28)
+            let heightConstraint = btn.heightAnchor.constraint(equalToConstant: 26)
             heightConstraint.priority = .required
             NSLayoutConstraint.activate([centerX, heightConstraint])
         }
@@ -2125,9 +1406,8 @@ private extension MyAppsViewController {
         
         if let nav = self.navigationController, let btn = self.floatingBackButton {
             let isDark = nav.traitCollection.userInterfaceStyle == .dark
-            btn.layer.shadowColor = CSSTheme.cg(CSSTheme.cardShadow, for: nav.traitCollection)
-            btn.layer.shadowOpacity = isDark ? 0.44 : 0.16
-            (btn.viewWithTag(9981) as? LiquidGlassBackdropView)?.refreshColors(for: nav.traitCollection)
+            btn.layer.borderColor = CSSTheme.cg(CSSTheme.border, for: nav.traitCollection)
+            btn.layer.shadowOpacity = isDark ? 0.38 : 0.15
         }
         
         for cell in self.collectionView.visibleCells {
@@ -2136,22 +1416,13 @@ private extension MyAppsViewController {
         
         for header in self.collectionView.visibleSupplementaryViews(ofKind: UICollectionView.elementKindSectionHeader) {
             if let updatesHeader = header as? UpdatesCollectionHeaderView {
-                let isDark = updatesHeader.traitCollection.userInterfaceStyle == .dark
-                updatesHeader.button.layer.shadowColor = CSSTheme.cg(CSSTheme.cardShadow, for: updatesHeader.traitCollection)
-                updatesHeader.button.layer.shadowOpacity = isDark ? 0.36 : 0.10
-                (updatesHeader.button.viewWithTag(9981) as? LiquidGlassBackdropView)?.refreshColors(for: updatesHeader.traitCollection)
+                updatesHeader.button.layer.borderColor = CSSTheme.cg(CSSTheme.pillBorder, for: updatesHeader.traitCollection)
             } else if let appsHeader = header as? InstalledAppsCollectionHeaderView {
-                let isDark = appsHeader.traitCollection.userInterfaceStyle == .dark
-                (appsHeader.viewWithTag(9991) as? LiquidAccentBarView)?.refreshColors(for: appsHeader.traitCollection)
-                if let btnGlass = appsHeader.button.viewWithTag(9981) as? LiquidGlassBackdropView {
-                    appsHeader.button.layer.shadowColor = CSSTheme.cg(CSSTheme.cardShadow, for: appsHeader.traitCollection)
-                    appsHeader.button.layer.shadowOpacity = isDark ? 0.36 : 0.10
-                    btnGlass.refreshColors(for: appsHeader.traitCollection)
+                if appsHeader.button.layer.borderWidth > 0 {
+                    appsHeader.button.layer.borderColor = CSSTheme.cg(CSSTheme.pillBorder, for: appsHeader.traitCollection)
                 }
                 if let docBtn = appsHeader.viewWithTag(9995) {
-                    docBtn.layer.shadowColor = CSSTheme.cg(CSSTheme.cardShadow, for: appsHeader.traitCollection)
-                    docBtn.layer.shadowOpacity = isDark ? 0.36 : 0.10
-                    (docBtn.viewWithTag(9981) as? LiquidGlassBackdropView)?.refreshColors(for: appsHeader.traitCollection)
+                    docBtn.layer.borderColor = CSSTheme.cg(CSSTheme.purplePillBorder, for: appsHeader.traitCollection)
                 }
             }
         }
@@ -3744,19 +3015,11 @@ extension MyAppsViewController
             let headerView = collectionView.dequeueReusableSupplementaryView(ofKind: UICollectionView.elementKindSectionHeader, withReuseIdentifier: "UpdatesHeader", for: indexPath) as! UpdatesCollectionHeaderView
             
             UIView.performWithoutAnimation {
-                let isDark = headerView.traitCollection.userInterfaceStyle == .dark
-                headerView.button.backgroundColor = .clear
-                headerView.button.layer.backgroundColor = UIColor.clear.cgColor
-                headerView.button.layer.borderWidth = 0.0
-                headerView.button.clipsToBounds = false
-                headerView.button.layer.shadowColor = CSSTheme.cg(CSSTheme.cardShadow, for: headerView.traitCollection)
-                headerView.button.layer.shadowOffset = CGSize(width: 0, height: 3)
-                headerView.button.layer.shadowRadius = 8
-                headerView.button.layer.shadowOpacity = isDark ? 0.36 : 0.10
-                self.attachLiquidGlass(to: headerView.button, style: .pill, cornerRadius: 14, capsule: true)
-                
+                headerView.button.backgroundColor = CSSTheme.pillBg
+                headerView.button.layer.borderWidth = 1.0
+                headerView.button.layer.borderColor = CSSTheme.cg(CSSTheme.pillBorder, for: headerView.traitCollection)
                 headerView.button.setTitle("▾", for: .normal)
-                headerView.button.titleLabel?.font = UIFont.boldSystemFont(ofSize: 24)
+                headerView.button.titleLabel?.font = UIFont.boldSystemFont(ofSize: 28)
                 headerView.button.setTitleColor(CSSTheme.blue, for: .normal)
                 headerView.button.removeTarget(self, action: nil, for: .primaryActionTriggered)
                 headerView.button.addTarget(self, action: #selector(MyAppsViewController.toggleAppUpdates), for: .primaryActionTriggered)
@@ -3781,7 +3044,6 @@ extension MyAppsViewController
             let headerView = collectionView.dequeueReusableSupplementaryView(ofKind: UICollectionView.elementKindSectionHeader, withReuseIdentifier: "ActiveAppsHeader", for: indexPath) as! InstalledAppsCollectionHeaderView
             
             UIView.performWithoutAnimation {
-                let isDark = headerView.traitCollection.userInterfaceStyle == .dark
                 headerView.layoutMargins.left = self.view.layoutMargins.left
                 headerView.layoutMargins.right = self.view.layoutMargins.right
                 
@@ -3798,17 +3060,11 @@ extension MyAppsViewController
                 headerView.button.activityIndicatorView.color = CSSTheme.blue
                 headerView.button.setTitle("  Làm mới tất cả  ", for: .normal)
                 headerView.button.setTitleColor(CSSTheme.blue, for: .normal)
-                headerView.button.titleLabel?.font = UIFont.systemFont(ofSize: 12.2, weight: .bold)
-                headerView.button.backgroundColor = .clear
-                headerView.button.layer.backgroundColor = UIColor.clear.cgColor
-                headerView.button.layer.cornerRadius = 13.5
-                headerView.button.layer.borderWidth = 0.0
-                headerView.button.clipsToBounds = false
-                headerView.button.layer.shadowColor = CSSTheme.cg(CSSTheme.cardShadow, for: headerView.traitCollection)
-                headerView.button.layer.shadowOffset = CGSize(width: 0, height: 3)
-                headerView.button.layer.shadowRadius = 8
-                headerView.button.layer.shadowOpacity = isDark ? 0.36 : 0.10
-                self.attachLiquidGlass(to: headerView.button, style: .pill, cornerRadius: 13.5, capsule: true)
+                headerView.button.titleLabel?.font = UIFont.systemFont(ofSize: 12.5, weight: .bold)
+                headerView.button.backgroundColor = CSSTheme.pillBg
+                headerView.button.layer.cornerRadius = 12
+                headerView.button.layer.borderWidth = 1.0
+                headerView.button.layer.borderColor = CSSTheme.cg(CSSTheme.pillBorder, for: headerView.traitCollection)
                 headerView.button.removeTarget(self, action: nil, for: .primaryActionTriggered)
                 headerView.button.addTarget(self, action: #selector(MyAppsViewController.refreshAllApps(_:)), for: .primaryActionTriggered)
                 
@@ -3841,15 +3097,11 @@ extension MyAppsViewController
                 headerView.textLabel.text = "KHÔNG HOẠT ĐỘNG"
                 self.styleSectionHeader(headerView, showDoctorShortcut: false)
                 
-                headerView.button.viewWithTag(9981)?.removeFromSuperview()
                 headerView.button.setTitle(nil, for: .normal)
-                let helpIconCfg = UIImage.SymbolConfiguration(pointSize: 18, weight: .semibold)
-                headerView.button.setImage(UIImage(systemName: "questionmark.circle.fill", withConfiguration: helpIconCfg), for: .normal)
+                headerView.button.setImage(UIImage(systemName: "questionmark.circle.fill"), for: .normal)
                 headerView.button.tintColor = CSSTheme.purple
                 headerView.button.backgroundColor = .clear
-                headerView.button.layer.backgroundColor = UIColor.clear.cgColor
                 headerView.button.layer.borderWidth = 0
-                headerView.button.layer.shadowOpacity = 0
                 headerView.button.removeTarget(self, action: nil, for: .primaryActionTriggered)
                 headerView.button.addTarget(self, action: #selector(MyAppsViewController.presentInactiveAppsAlert), for: .primaryActionTriggered)
                 
@@ -4284,7 +3536,7 @@ extension MyAppsViewController: UICollectionViewDelegateFlowLayout
             return size
             
         case .activeApps, .inactiveApps:
-            return CGSize(width: collectionView.bounds.width, height: 92)
+            return CGSize(width: collectionView.bounds.width, height: 88)
         }
     }
     
@@ -4295,12 +3547,12 @@ extension MyAppsViewController: UICollectionViewDelegateFlowLayout
         {
         case .noUpdates: return .zero
         case .updates:
-            let height: CGFloat = (self.updatesDataSource.fetchedResultsController.fetchedObjects?.count ?? 0 > maximumCollapsedUpdatesCount) ? 32 : 0
+            let height: CGFloat = (self.updatesDataSource.fetchedResultsController.fetchedObjects?.count ?? 0 > maximumCollapsedUpdatesCount) ? 28 : 0
             return CGSize(width: collectionView.bounds.width, height: height)
             
-        case .activeApps: return CGSize(width: collectionView.bounds.width, height: 38)
+        case .activeApps: return CGSize(width: collectionView.bounds.width, height: 34)
         case .inactiveApps where self.inactiveAppsDataSource.itemCount == 0: return .zero
-        case .inactiveApps: return CGSize(width: collectionView.bounds.width, height: 38)
+        case .inactiveApps: return CGSize(width: collectionView.bounds.width, height: 34)
         }
     }
     
@@ -4311,7 +3563,7 @@ extension MyAppsViewController: UICollectionViewDelegateFlowLayout
         func appIDsFooterSize() -> CGSize
         {
             guard self.activeTeam != nil || !self.cachedTeamIdentifiers.isEmpty else { return .zero }
-            return CGSize(width: collectionView.bounds.width, height: 54.0)
+            return CGSize(width: collectionView.bounds.width, height: 48.0)
         }
         
         switch section
@@ -4334,7 +3586,7 @@ extension MyAppsViewController: UICollectionViewDelegateFlowLayout
         {
         case .noUpdates: return .zero
         case .updates where self.updatesDataSource.itemCount == 0: return .zero
-        default: return UIEdgeInsets(top: 10, left: 0, bottom: 22, right: 0)
+        default: return UIEdgeInsets(top: 12, left: 0, bottom: 20, right: 0)
         }
     }
 }

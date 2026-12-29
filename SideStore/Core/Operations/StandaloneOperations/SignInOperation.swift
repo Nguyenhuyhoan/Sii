@@ -62,10 +62,6 @@ final class SignInOperation: BaseStandaloneOperation<StandaloneOperationContext,
         """)
     }
 
-    private func getAnisetteData() async throws -> ALTAnisetteData {
-        try await AnisetteProvider.fetch(handler: self.anisetteServerHandler)
-    }
-    
     // Main Pipeline Execution
     override func execute(parentProgress: Progress?) async throws -> SignInResult {
         let startTime = CFAbsoluteTimeGetCurrent()
@@ -136,21 +132,81 @@ final class SignInOperation: BaseStandaloneOperation<StandaloneOperationContext,
                 self.requiresPostAuthFlow = true
                 return (account, session)
             } catch {
+                if self.isCancelled || error is CancellationError { throw OperationError.cancelled }
                 self.debugLog("[SignInOperation] authenticationLoop: Attempt failed with error: \(error)")
                 await handler.handleSignInResult(.failure(error))
             }
         }
     }
-    
+
     private func signIn(appleID: String, password: String) async throws -> (ALTAccount, ALTAppleAPISession) {
         self.appleIDEmailAddress = appleID
-        
-        let anisetteData = try await self.getAnisetteData()
+
+        let (account, session) = try await self.signInWithFailover(appleID: appleID, password: password)
+
+        AuthManager.shared.adsid = session.dsid
+        AuthManager.shared.xcodeToken = session.authToken
+        AuthManager.shared.currentAppleID = appleID
+        AuthManager.shared.password = password
+
+        return (account, session)
+    }
+
+    private func signInWithFailover(appleID: String, password: String) async throws -> (ALTAccount, ALTAppleAPISession) {
+        let config = AnisetteConfigManager.shared
+        let servers = await Self.signInServers()
+        let customClient = await Self.customSignInClient()
+
+        var saved: (server: URL, client: SignInClient)?
+        let ud = UserDefaults.standard
+        let savedServerStr = ud.menuAnisetteURL
+        if let server = URL(string: savedServerStr),
+           let info = ud.string(forKey: "signInAnisetteClientInfo"), !info.isEmpty,
+           let agent = ud.string(forKey: "signInAnisetteUserAgent"), !agent.isEmpty,
+           config.hasProvisionedAdiBlob(forServerURL: savedServerStr) || config.anisetteAdiBlob != nil {
+            saved = (server, SignInClient(clientInfo: info, userAgent: agent))
+        }
+
+        do {
+            return try await SignInFailover.run(
+                servers: servers,
+                saved: saved,
+                clients: { advertised in
+                    customClient.map { [$0] } ?? SignInFailover.defaultClients(advertised)
+                },
+                log: { [weak self] msg in self?.debugLog(msg) }
+            ) { attempt in
+                if self.isCancelled { throw CancellationError() }
+                let (anisetteData, identity) = try await Self.fetchForSignIn(attempt)
+                do {
+                    let result = try await self.authenticate(appleID: appleID, password: password, anisetteData: anisetteData)
+                    await Self.saveAcceptedIdentity(identity, from: attempt)
+                    return result
+                } catch OperationError.cancelled {
+                    throw CancellationError()
+                }
+            }
+        } catch {
+            guard UserDefaults.standard.useOnDeviceAnisette,
+                  SignInFailure.classify(error) != .stop else { throw error }
+            if self.isCancelled { throw CancellationError() }
+
+            self.debugLog("[SignInOperation] No server signed in. Trying On-Device Anisette once...")
+            do {
+                let anisetteData = try await OnDeviceAnisetteManager.shared.fetchAnisetteData()
+                return try await self.authenticate(appleID: appleID, password: password, anisetteData: anisetteData)
+            } catch let onDeviceError {
+                self.debugLog("[SignInOperation] On-Device Anisette failed: \(onDeviceError)")
+                throw SignInFailure.classify(onDeviceError) == .stop ? onDeviceError : error
+            }
+        }
+    }
+
+    private func authenticate(appleID: String, password: String, anisetteData: ALTAnisetteData) async throws -> (ALTAccount, ALTAppleAPISession) {
         let handler = self.signInHandler
-        
         let xcodeVersion = await AnisetteConfigManager.shared.resolvedXcodeVersion()
 
-        let (account, session) = try await AuthManager.shared.signIn(
+        return try await AuthManager.shared.signIn(
             appleID: appleID,
             password: password,
             anisetteData: anisetteData,
@@ -162,13 +218,6 @@ final class SignInOperation: BaseStandaloneOperation<StandaloneOperationContext,
                 try await handler.verificationCode(for: request)
             }
         )
-        
-        AuthManager.shared.adsid = session.dsid
-        AuthManager.shared.xcodeToken = session.authToken
-        AuthManager.shared.currentAppleID = appleID
-        AuthManager.shared.password = password
-        
-        return (account, session)
     }
 
 
@@ -344,5 +393,131 @@ private extension SignInOperation {
         
         self.debugLog("[SignInOperation] fetchTeam completed successfully ('\(selectedTeam.name)').")
         return selectedTeam
+    }
+}
+
+private struct SignInIdentityRecord: Sendable {
+    let identifier: UUID
+    let adiBlob: Data
+}
+
+private extension SignInOperation {
+    static let preferredSignInServers = [
+        "https://ani.sidestore.io",
+        "https://new.ani.sidestore.io",
+        "https://mac-ani.jkcoxson.com",
+        "https://ani.sidestore.app",
+        "https://ani.sidestore.zip",
+        "https://ani.846969.xyz"
+    ]
+
+    static func customSignInClient() async -> SignInClient? {
+        let config = await AnisetteConfigManager.shared.loadConfig()
+        let client = SignInClient(clientInfo: config.clientInfo, userAgent: config.userAgent)
+        let savedInfo = UserDefaults.standard.string(forKey: "signInAnisetteClientInfo").map(SignInClient.normalize)
+        if client.clientInfo == SignInClient.currentMac.clientInfo || client.clientInfo == savedInfo {
+            return nil
+        }
+        return client
+    }
+
+    static func signInServers() async -> [URL] {
+        var active = await AnisetteServersManager.shared.getActiveServerURLs()
+        if active.isEmpty {
+            _ = try? await AnisetteServersManager.shared.syncWithRemote()
+            active = await AnisetteServersManager.shared.getActiveServerURLs()
+        }
+        if active.isEmpty { active = preferredSignInServers }
+
+        let selected = UserDefaults.standard.menuAnisetteURL
+        if UserDefaults.standard.disableAnisetteRotation, let url = URL(string: selected) {
+            return [url]
+        }
+
+        let remaining = AnisetteConfigManager.shared.rankServersForHedgedV3Stream(
+            active.filter { $0 != selected && !preferredSignInServers.contains($0) },
+            preferredCurrentURL: selected
+        )
+        let ordered = active.filter { $0 == selected }
+            + preferredSignInServers.filter { $0 != selected && active.contains($0) }
+            + remaining
+        return ordered.compactMap { URL(string: $0) }
+    }
+
+    static func fetchForSignIn(_ attempt: SignInAttempt) async throws -> (data: ALTAnisetteData, identity: SignInIdentityRecord) {
+        let config = AnisetteConfigManager.shared
+        let provider = SideSign.AnisetteDataManager.shared
+
+        var identifier = UUID()
+        var savedBlob: Data?
+        if attempt.reusesSavedIdentity {
+            let serverStr = attempt.server.absoluteString
+            if config.hasProvisionedAdiBlob(forServerURL: serverStr) {
+                let snap = config.identitySnapshot(forServerURL: serverStr, activateAsCurrent: false)
+                if let blob = snap.adiBlob {
+                    identifier = snap.identifier
+                    savedBlob = blob
+                }
+            } else if let blob = config.anisetteAdiBlob.flatMap({ Data(base64Encoded: $0) }) {
+                identifier = await config.resolveDeviceIdentifier()
+                savedBlob = blob
+            }
+        }
+
+        var headers = await config.makeRequestHeaders()
+        headers.clientInfo = attempt.client.clientInfo
+        headers.userAgent = attempt.client.userAgent
+        let signInSerial = headers.serialNumber ?? "0"
+        if savedBlob == nil && attempt.sendsSetUpSerial && headers.serialNumber == nil {
+            headers.serialNumber = SignInFailover.setUpSerial
+        }
+
+        provider.clearCache()
+        var (data, newBlob) = try await provider.fetchAnisetteData(
+            mode: .remote(server: attempt.server),
+            identifier: identifier,
+            existingAdiBlob: savedBlob,
+            headers: headers
+        )
+        data.serialNumber = signInSerial
+        guard let blob = newBlob ?? savedBlob else {
+            throw SideSign.AnisetteError.invalidAnisetteData
+        }
+        return (data, SignInIdentityRecord(identifier: identifier, adiBlob: blob))
+    }
+
+    static func saveAcceptedIdentity(_ identity: SignInIdentityRecord, from attempt: SignInAttempt) async {
+        let config = AnisetteConfigManager.shared
+        let serverURL = attempt.server.absoluteString
+
+        config.commitIdentity(
+            forServerURL: serverURL,
+            identifier: identity.identifier,
+            newAdiBlob: identity.adiBlob,
+            clearExistingBlobIfNil: false,
+            syncAsActiveLegacySlot: true
+        )
+        config.storeGoldenIdentity(
+            slot: .primary,
+            identifier: identity.identifier,
+            adiBlob: identity.adiBlob,
+            clientInfo: attempt.client.clientInfo,
+            sourceServerURL: serverURL,
+            appleVerified: true
+        )
+        config.saveCachedV3ClientMeta(
+            CachedV3ServerClientMeta(clientInfo: attempt.client.clientInfo, userAgent: attempt.client.userAgent),
+            forServerURL: serverURL
+        )
+        config.markServerAppleVerified(serverURL)
+
+        let ud = UserDefaults.standard
+        ud.set(attempt.client.clientInfo, forKey: "signInAnisetteClientInfo")
+        ud.set(attempt.client.userAgent, forKey: "signInAnisetteUserAgent")
+        ud.menuAnisetteURL = serverURL
+        ud.useOnDeviceAnisette = false
+
+        SideSign.AnisetteDataManager.shared.clearCache()
+        await AnisetteProvider.invalidateHotCache()
     }
 }

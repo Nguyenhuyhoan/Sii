@@ -1047,6 +1047,11 @@ private extension MyAppsViewController {
         return trimmed
     }
     
+    func trackingIdentifier(for installedApp: InstalledApp) -> String {
+        let signedID = installedApp.resignedBundleIdentifier.trimmingCharacters(in: .whitespacesAndNewlines)
+        return signedID.isEmpty ? installedApp.bundleIdentifier : signedID
+    }
+    
     func cleanSignedBundleID(for installedApp: InstalledApp) -> String {
         let signedID = installedApp.resignedBundleIdentifier.trimmingCharacters(in: .whitespacesAndNewlines)
         if !signedID.isEmpty {
@@ -1476,10 +1481,11 @@ private extension MyAppsViewController
             cell.versionDescriptionTextView.maximumNumberOfLines = 3
             cell.versionDescriptionTextView.text = latestSupportedVersion.localizedDescription ?? "Không có mô tả chi tiết cho bản cập nhật này."
             
+            let trackingID = self.trackingIdentifier(for: installedApp)
             let signedCleanID = self.cleanSignedBundleID(for: installedApp)
-            if cell.bundleIdentifier != signedCleanID
+            if cell.bundleIdentifier != trackingID
             {
-                cell.bundleIdentifier = signedCleanID
+                cell.bundleIdentifier = trackingID
                 cell.bannerView.iconImageView.image = nil
                 cell.bannerView.iconImageView.isIndicatingActivity = true
             }
@@ -1517,7 +1523,7 @@ private extension MyAppsViewController
             cell.bannerView.button.addTarget(self, action: #selector(MyAppsViewController.updateApp(_:)), for: .primaryActionTriggered)
             cell.bannerView.button.accessibilityLabel = String(format: "Cập nhật %@", installedApp.name)
             
-            if self.expandedAppUpdates.contains(app.bundleIdentifier)
+            if self.expandedAppUpdates.contains(trackingID)
             {
                 cell.mode = .expanded
             }
@@ -1591,10 +1597,11 @@ private extension MyAppsViewController
             cell.bannerView.button.isIndicatingActivity = false
             cell.bannerView.configure(for: installedApp, action: .custom(translatedButtonTitle))
             
+            let trackingID = self.trackingIdentifier(for: installedApp)
             let signedCleanID = self.cleanSignedBundleID(for: installedApp)
-            if cell.bundleIdentifier != signedCleanID
+            if cell.bundleIdentifier != trackingID
             {
-                cell.bundleIdentifier = signedCleanID
+                cell.bundleIdentifier = trackingID
                 cell.bannerView.iconImageView.image = nil
                 cell.bannerView.iconImageView.isIndicatingActivity = true
             }
@@ -1666,10 +1673,11 @@ private extension MyAppsViewController
             cell.layoutMargins.right = self.view.layoutMargins.right
             cell.tintColor = CSSTheme.blue
             
+            let trackingID = self.trackingIdentifier(for: installedApp)
             let signedCleanID = self.cleanSignedBundleID(for: installedApp)
-            if cell.bundleIdentifier != signedCleanID
+            if cell.bundleIdentifier != trackingID
             {
-                cell.bundleIdentifier = signedCleanID
+                cell.bundleIdentifier = trackingID
                 cell.bannerView.iconImageView.image = nil
                 cell.bannerView.iconImageView.isIndicatingActivity = true
             }
@@ -1868,11 +1876,7 @@ private extension MyAppsViewController
         }
         
         self.refreshGroup = group
-        
-        if self.isRefreshingAllApps
-        {
-            self.reconfigureVisibleCells()
-        }
+        self.reconfigureVisibleCells()
     }
 }
 
@@ -1923,18 +1927,19 @@ private extension MyAppsViewController
         
         let cell = self.collectionView.cellForItem(at: indexPath) as? UpdateCollectionViewCell
         
-        if self.expandedAppUpdates.contains(installedApp.bundleIdentifier)
+        let trackingID = self.trackingIdentifier(for: installedApp)
+        if self.expandedAppUpdates.contains(trackingID)
         {
-            self.expandedAppUpdates.remove(installedApp.bundleIdentifier)
+            self.expandedAppUpdates.remove(trackingID)
             cell?.mode = .collapsed
         }
         else
         {
-            self.expandedAppUpdates.insert(installedApp.bundleIdentifier)
+            self.expandedAppUpdates.insert(trackingID)
             cell?.mode = .expanded
         }
         
-        self.cachedUpdateSizes[installedApp.bundleIdentifier] = nil
+        self.cachedUpdateSizes[trackingID] = nil
         
         UIView.animate(withDuration: 0.25) {
             self.collectionView.performBatchUpdates({
@@ -2253,11 +2258,8 @@ private extension MyAppsViewController
             guard previousProgress == nil else { return }
             
             self.refresh([installedApp]) { (results) in
-                if results.values.contains(where: { $0.error != nil })
-                {
-                    DispatchQueue.main.async {
-                        self.reconfigureVisibleCells()
-                    }
+                DispatchQueue.main.async {
+                    self.reconfigureVisibleCells()
                 }
                 
                 debugLog("Finished refreshing with results: \(results.map { ($0, $1.error?.localizedDescription ?? "success") })")
@@ -2821,7 +2823,8 @@ private extension MyAppsViewController
                   let iconData = icon.pngData()
             else { return }
             
-            let tempURL = FileManager.default.temporaryDirectory.appendingPathComponent("Staged_\(installedApp.bundleIdentifier)_Icon.png")
+            let trackingID = self.trackingIdentifier(for: installedApp)
+            let tempURL = FileManager.default.temporaryDirectory.appendingPathComponent("Staged_\(trackingID)_Icon.png")
             do
             {
                 try iconData.write(to: tempURL, options: .atomic)
@@ -3184,7 +3187,7 @@ extension MyAppsViewController
         
         let openMenu = UIMenu(title: "", options: .displayInline, children: [openAction])
         
-        let refreshAction = UIAction(title: "Làm mới (Gia hạn)", image: UIImage(systemName: "arrow.clockwise")) { (action) in
+        let refreshAction = UIAction(title: "Gia hạn", image: UIImage(systemName: "arrow.clockwise")) { (action) in
             self.refresh(installedApp)
         }
         
@@ -3248,7 +3251,7 @@ extension MyAppsViewController
             self.importBackup(for: installedApp, isZip: true)
         }
         
-        let importBackupMenu = UIMenu(title: "Nhập bản sao lưu", image: UIImage(systemName: "arrow.down.doc"), children: [importRawBackupAction, importZipBackupAction])
+        let importBackupMenu = UIMenu(title: "Nhập sao lưu", image: UIImage(systemName: "arrow.down.doc"), children: [importRawBackupAction, importZipBackupAction])
         
         let restoreBackupAction = UIAction(title: "Khôi phục bản sao lưu", image: UIImage(systemName: "arrow.down.doc")) { (action) in
             self.restore(installedApp)
@@ -3280,7 +3283,7 @@ extension MyAppsViewController
             changeIconActions.append(removeIconAction)
         }
         
-        let changeIconMenu = UIMenu(title: "Đổi biểu tượng (Icon)", image: UIImage(systemName: "photo"), children: changeIconActions)
+        let changeIconMenu = UIMenu(title: "Đổi Icon", image: UIImage(systemName: "photo"), children: changeIconActions)
         
         var backupSubmenuActions = [UIMenuElement]()
         
@@ -3333,9 +3336,9 @@ extension MyAppsViewController
             backupSubmenuActions.append(restorePreviousBackupAction)
         }
         
-        let backupMenu = UIMenu(title: "Sao lưu & Khôi phục", image: UIImage(systemName: "archivebox"), children: backupSubmenuActions)
+        let backupMenu = UIMenu(title: "Sao lưu Khôi phục", image: UIImage(systemName: "archivebox"), children: backupSubmenuActions)
         
-        let setProfileAction = UIAction(title: "Đổi hồ sơ cấu hình (Profile)", image: UIImage(systemName: "doc.badge.gearshape")) { [weak self] _ in
+        let setProfileAction = UIAction(title: "Đổi hồ sơ cấu hình", image: UIImage(systemName: "doc.badge.gearshape")) { [weak self] _ in
             self?.presentSetProfileAlert(for: installedApp)
         }
         
@@ -3477,7 +3480,8 @@ extension MyAppsViewController
         case .updates, .noUpdates: return nil
         case .activeApps, .inactiveApps:
             let installedApp = self.dataSource.item(at: indexPath)
-            guard !AppManager.shared.isActivelyManagingApp(withBundleID: installedApp.bundleIdentifier) else { return nil }
+            let trackingID = self.trackingIdentifier(for: installedApp)
+            guard !AppManager.shared.isActivelyManagingApp(withBundleID: trackingID) else { return nil }
             
             return UIContextMenuConfiguration(identifier: indexPath as NSIndexPath, previewProvider: nil) { (suggestedActions) -> UIMenu? in
                 let menu = self.contextMenu(for: installedApp)
@@ -3518,8 +3522,9 @@ extension MyAppsViewController: UICollectionViewDelegateFlowLayout
             
         case .updates:
             let item = self.dataSource.item(at: indexPath)
+            let trackingID = self.trackingIdentifier(for: item)
             
-            if let previousHeight = self.cachedUpdateSizes[item.bundleIdentifier]
+            if let previousHeight = self.cachedUpdateSizes[trackingID]
             {
                 return previousHeight
             }
@@ -3532,7 +3537,7 @@ extension MyAppsViewController: UICollectionViewDelegateFlowLayout
                                                                         withHorizontalFittingPriority: .required,
                                                                         verticalFittingPriority: .fittingSizeLevel)
             
-            self.cachedUpdateSizes[item.bundleIdentifier] = size
+            self.cachedUpdateSizes[trackingID] = size
             return size
             
         case .activeApps, .inactiveApps:
